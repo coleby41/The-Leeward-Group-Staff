@@ -21517,3 +21517,5 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 }
 .coi-pop__msg:empty { display: none; }
 .pav-work .workbook-btn { flex: 0 0 auto; }
+.pav-unlock-link { background: none; border: 0; padding: 6px 0 0; margin-top: 4px; font: inherit; font-size: 13px; color: #475569; text-decoration: underline; cursor: pointer; }
+.pav-unlock-link:hover { color: #0f172a; }

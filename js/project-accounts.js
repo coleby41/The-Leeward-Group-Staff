@@ -926,6 +926,10 @@
     async function loadBidLock() {
         bidLock = null;
         try {
+            // Unlocked early with the password (sql/supabase-accounts-unlock-password.sql).
+            const { data: early, error: earlyErr } = await db().from("project_accounts_unlocks")
+                .select("unlocked_at, unlocked_by_name").eq("project_id", currentProject.id).maybeSingle();
+            if (!earlyErr && early) return;
             const [codesRes, hiddenRes, pkgRes] = await Promise.all([
                 db().from("bid_cost_codes").select("code, description, sort_order").eq("active", true).order("sort_order"),
                 db().from("bid_project_hidden_codes").select("cost_code").eq("project_id", currentProject.id),
@@ -973,8 +977,62 @@
             <div class="pav-locked-bar"><span style="width:${pct}%"></span></div>
             <p class="pav-locked-count"><strong>${bidLock.awarded} of ${bidLock.total}</strong> cost codes awarded</p>
             <a class="auth-button pav-locked-btn" href="/pages/project-bids.html?id=${encodeURIComponent(currentProject.id)}">Go to Bids</a>
-            <p class="pav-locked-note">Utility Accounts is open any time.</p>`;
+            <p class="pav-locked-note">Utility Accounts is open any time.</p>
+            <button type="button" class="pav-unlock-link" id="vendorsUnlockBtn">Unlock with password</button>`;
+        $("vendorsUnlockBtn").addEventListener("click", askUnlockPassword);
         if (window.HelpBuddies) window.HelpBuddies.refresh();
+    }
+
+    // Unlock early: the database checks the password (the page never has it)
+    // and opens Vendors on this project for everyone.
+    function askUnlockPassword() {
+        const overlay = document.createElement("div");
+        overlay.className = "popup-overlay";
+        overlay.id = "unlockOverlay";
+        overlay.innerHTML = `
+            <div class="popup workbook-popup" role="dialog" aria-modal="true" aria-labelledby="unlockTitle">
+                <h2 id="unlockTitle">Unlock Vendors early</h2>
+                <form class="auth-form" novalidate>
+                    <p class="auth-inline-copy" style="margin:0">This opens contracts, W-9s and COIs on ${esc(currentProject.name || "this project")} for everyone, before bidding is done. Your name is saved with it.</p>
+                    <label class="auth-field">Password<input type="password" name="pw" autocomplete="off"></label>
+                    <p class="auth-message" id="unlockMsg" role="alert"></p>
+                    <div class="popup-buttons">
+                        <button type="button" class="auth-button auth-button--secondary" data-unlock-cancel>Cancel</button>
+                        <button type="submit" class="auth-button">Unlock</button>
+                    </div>
+                </form>
+            </div>`;
+        document.body.appendChild(overlay);
+        document.body.classList.add("popup-active");
+        const form = overlay.querySelector("form");
+        const msg = overlay.querySelector("#unlockMsg");
+        const close = () => {
+            overlay.remove();
+            if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active");
+        };
+        overlay.addEventListener("click", e => { if (e.target === overlay || e.target.closest("[data-unlock-cancel]")) close(); });
+        overlay.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+        form.addEventListener("submit", async e => {
+            e.preventDefault();
+            const btn = form.querySelector("[type=submit]");
+            const pw = form.elements.pw.value;
+            if (!pw) { msg.textContent = "Enter the password."; msg.className = "auth-message error"; return; }
+            btn.disabled = true; btn.textContent = "Checking…";
+            const { data, error } = await db().rpc("unlock_project_accounts", { p_project_id: currentProject.id, p_password: pw });
+            btn.disabled = false; btn.textContent = "Unlock";
+            const text = error ? (/unlock_project_accounts/.test(error.message || "") ? "Run sql/supabase-accounts-unlock-password.sql in Supabase first." : error.message)
+                : data === "wrong" ? "That's not the password."
+                : data === "wait" ? "Too many wrong tries. Wait 15 minutes and try again."
+                : data === "not_set" ? "No password has been set yet. Ask IT to set one."
+                : data === "ok" ? "" : "Couldn't unlock.";
+            if (text) { msg.textContent = text; msg.className = "auth-message error"; form.elements.pw.select(); return; }
+            close();
+            await loadBidLock();
+            applyBidLock();
+            renderVendors();
+            setPageMessage("Vendors unlocked for this project.", "success");
+        });
+        form.elements.pw.focus();
     }
 
     /* ---------- tabs + wiring ---------- */
