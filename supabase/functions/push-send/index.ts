@@ -33,7 +33,7 @@
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { CORS_HEADERS, SERVICE_ROLE_KEY, SUPABASE_URL, json, serviceClient } from "../_shared/bid-common.ts";
-import { addDays, occurrencesBetween, reminderAt, reminderLabel, timeLabel, zonedToUtc, zonedToday } from "../_shared/my-calendar.ts";
+import { addDays, occurrencesBetween, reminderAt, zonedToUtc, zonedToday } from "../_shared/my-calendar.ts";
 
 // deno-lint-ignore no-explicit-any
 type Row = any;
@@ -150,6 +150,31 @@ async function notify(admin: Row, body: Row) {
 // makes sure each reminder goes out once).
 const LOOKBACK_MS = 15 * 60000;
 const MAX_REMINDER_MS = 7 * 86400000;
+// Short, Apple Calendar–style reminder text (2026-11-30):
+//   Starts in 5 minutes
+//   10:00 AM – 10:30 AM
+//   Monday, November 30
+// The title is the event name; the icon is the portal's app icon.
+function clock(t: string | null | undefined): string {
+  if (!t) return "";
+  const [h, m] = String(t).slice(0, 5).split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+function startsIn(minutes: number): string {
+  if (minutes === 0) return "Starting now";
+  if (minutes < 60) return `Starts in ${minutes} minutes`;
+  if (minutes === 60) return "Starts in 1 hour";
+  if (minutes < 1440) return `Starts in ${Math.round(minutes / 60)} hours`;
+  if (minutes === 1440) return "Tomorrow";
+  if (minutes === 10080) return "In 1 week";
+  return `In ${Math.round(minutes / 1440)} days`;
+}
+function reminderBody(ev: Row, date: string, minutes: number): string {
+  const when = ev.all_day ? "All day" : [clock(ev.start_time), clock(ev.end_time)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" – ");
+  const day = new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
+  return [startsIn(minutes), when, day].join("\n");
+}
+
 async function reminders(admin: Row) {
   const now = new Date();
   // Who gets reminded about what: the organizer (their own reminders, when
@@ -193,7 +218,7 @@ async function reminders(admin: Row) {
         const ev = t.ev;
         const r = await sendAll(admin, subs, async () => ({
           title: ev.title || "Event",
-          body: [reminderLabel(Number(m)), timeLabel(ev, occ.start), ev.location || ""].filter(Boolean).join(" · "),
+          body: reminderBody(ev, occ.date, Number(m)),
           url: absolute(`/pages/calendar.html?event=${ev.id}`),
           tag: `cal-${ev.id}-${occ.date}-${m}`,
         }));

@@ -908,16 +908,6 @@
     closeCreateMenu();
     if (open && open.dataset.for === btn.className) return;
     const pick = (what) => { closeCreateMenu(); if (isPhone()) closePanel(); if (what === "calendar") openCalendarEditor(null); else openEditor(null); };
-    if (btn.classList.contains("cal-fab")) {
-      // Phone: a small sheet with the two choices.
-      const box = popup(`<h2>Create</h2>
-        <div class="cal-create-sheet">
-          <button type="button" data-what="event"><b aria-hidden="true">◷</b><span>Event<small>Add something to a calendar</small></span></button>
-          <button type="button" data-what="calendar"><b aria-hidden="true">▦</b><span>Calendar<small>Make a new calendar of your own</small></span></button>
-        </div>`, "cal-pop--create");
-      box.querySelectorAll("[data-what]").forEach((b) => b.addEventListener("click", () => { closePopup(); pick(b.dataset.what); }));
-      return;
-    }
     const menu = document.createElement("div");
     menu.className = "cal-create-menu";
     menu.dataset.for = btn.className;
@@ -933,6 +923,50 @@
     if (!e.target.closest(".cal-create-menu, [data-create]")) { closeCreateMenu(); document.querySelectorAll("[data-create]").forEach((b) => b.setAttribute("aria-expanded", "false")); }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCreateMenu(); });
+
+  // Phone: the same round bubble + option cards as the project Overview's
+  // camera button (styles.css "PROJECT PHOTOS"); shown on phones only.
+  function buildPhoneCreate() {
+    const icon = (d, size) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const fab = document.createElement("button");
+    fab.type = "button";
+    fab.className = "photo-fab cal-create-fab";
+    fab.setAttribute("aria-label", "Create");
+    fab.setAttribute("aria-expanded", "false");
+    fab.innerHTML = `<span class="photo-fab-icon photo-fab-icon--camera">${icon('<path d="M12 5v14M5 12h14"/>', 26)}</span><span class="photo-fab-icon photo-fab-icon--close">${icon('<path d="M18 6 6 18M6 6l12 12"/>', 24)}</span>`;
+    const scrim = document.createElement("div");
+    scrim.className = "photo-scrim";
+    const menu = document.createElement("div");
+    menu.className = "photo-menu";
+    menu.setAttribute("role", "menu");
+    menu.innerHTML = `
+      <button type="button" class="photo-menu-opt" role="menuitem" data-what="event">
+        <span class="photo-menu-icon">${icon('<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M12 13v5M9.5 15.5h5"/>', 22)}</span>
+        <span><strong>Event</strong><small>Add something to a calendar</small></span>
+      </button>
+      <button type="button" class="photo-menu-opt" role="menuitem" data-what="calendar">
+        <span class="photo-menu-icon">${icon('<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="M7 13h3M7 17h3M14 13h3M14 17h3"/>', 22)}</span>
+        <span><strong>Calendar</strong><small>Make a new calendar of your own</small></span>
+      </button>`;
+    document.body.append(fab, scrim, menu);
+    document.body.classList.add("has-photo-fab");
+    const close = () => { document.body.classList.remove("photo-menu-open"); fab.setAttribute("aria-expanded", "false"); fab.setAttribute("aria-label", "Create"); };
+    fab.addEventListener("click", () => {
+      if (document.body.classList.contains("photo-menu-open")) { close(); return; }
+      closePanel();
+      document.body.classList.add("photo-menu-open");
+      fab.setAttribute("aria-expanded", "true");
+      fab.setAttribute("aria-label", "Close create options");
+    });
+    scrim.addEventListener("click", close);
+    menu.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-what]");
+      if (!b) return;
+      close();
+      if (b.dataset.what === "calendar") openCalendarEditor(null); else openEditor(null);
+    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  }
 
   function openCalendarEditor(k) {
     let color = k?.color || PALETTE[(state.calendars.length + 1) % PALETTE.length];
@@ -1333,6 +1367,7 @@
       else if (e.key === "d") setView("day"); else if (e.key === "w") setView("week"); else if (e.key === "m") setView("month"); else if (e.key === "a") setView("agenda");
     });
 
+    buildPhoneCreate();
     await loadCalendars();
     await loadAccounts();
     refresh();
