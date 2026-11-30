@@ -21482,3 +21482,14 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 #povBody.pov-onboarding > :not(#povChecklist) { display: none !important; }
 .pcl-activate { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid #f0f2f5; }
 .pcl-activate p { margin: 0; font-size: 0.85rem; color: var(--text-soft); }
+
+/* Projects: team popup from the PM name + "you only see your projects" banner (2026-11-27) */
+.pg-pm[data-team] { cursor: pointer; border-radius: 999px; padding: 2px 8px 2px 2px; margin-left: -2px; transition: background 0.15s ease; }
+.pg-pm[data-team]:hover, .pg-pm[data-team]:focus-visible { background: var(--accent-soft); outline: none; text-decoration: underline; }
+.pg-access-banner { position: relative; display: flex; align-items: flex-start; gap: 12px; margin: 0 0 18px; padding: 14px 44px 16px 16px; border-radius: 12px; background: #fdeceb; border: 1px solid #f3c2c0; color: #6b1d1d; overflow: hidden; animation: hc-bubble-in 0.3s ease-out both; transition: opacity 0.3s ease, transform 0.3s ease; }
+.pg-access-banner.is-leaving { opacity: 0; transform: translateY(-6px); }
+.pg-access-banner p { margin: 0; line-height: 1.5; font-size: 0.92rem; }
+.pg-access-icon { flex: 0 0 auto; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #c43d3d; color: #fff; font-weight: 800; font-size: 0.85rem; }
+.pg-access-banner button { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; border: none; border-radius: 50%; background: rgba(196, 61, 61, 0.12); color: #6b1d1d; cursor: pointer; }
+.pg-access-timer { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: #c43d3d; transform-origin: left; animation: pg-access-timer 20s linear forwards; }
+@keyframes pg-access-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }

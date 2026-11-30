@@ -64,14 +64,14 @@
             <div class="popup pm-popup" role="dialog" aria-modal="true" aria-labelledby="pmTitle">
                 <div class="pm-header">
                     <div>
-                        <p class="pm-eyebrow">Project Members</p>
+                        <p class="pm-eyebrow">Project team</p>
                         <h2 id="pmTitle">Project</h2>
                     </div>
                     <button type="button" class="file-preview-close-btn" id="pmCloseBtn" aria-label="Close">✕</button>
                 </div>
 
                 <p class="pm-readonly-note hidden" id="pmReadOnlyNote">
-                    You can view who's on this project. Only a Project Admin, IT, or Super Admin can change members.
+                    You can see who's on this project. Only Super Admin, IT, or this project's Project Admin or Project Manager can change the team.
                 </p>
 
                 <div class="pm-add hidden" id="pmAddRow">
@@ -180,7 +180,7 @@
         const profile = getProfile();
         const inGroup = g => window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, g) : false;
         const myMembership = pmMembers.find(m => m.user_id === profile?.auth_user_id);
-        pmCanEdit = inGroup("Super Admin") || inGroup("IT") || myMembership?.role === "project_admin";
+        pmCanEdit = inGroup("Super Admin") || inGroup("IT") || ["project_admin", "project_manager"].includes(myMembership?.role);
 
         render();
         loadSettings();
@@ -311,12 +311,25 @@
         if (error) { console.error(error); setMessage("Couldn't add that person: " + error.message, true); return; }
         setMessage("");
         await loadData();
+        if (role === "project_manager") await syncPmName();
+    }
+
+    // projects.project_manager_name (shown on the cards and Overview) follows
+    // whoever has the Project Manager role here (2026-11-27).
+    async function syncPmName() {
+        const pm = pmMembers.find(m => m.role === "project_manager");
+        const s = pm && staffForAuthId(pm.user_id);
+        const name = s ? (s.full_name || s.username) : null;
+        const { error } = await window.supabaseClient.from("projects").update({ project_manager_name: name }).eq("id", pmProjectId);
+        if (error) console.warn("Couldn't update the project manager name:", error);
+        else window.dispatchEvent(new CustomEvent("project-members:changed", { detail: { projectId: pmProjectId, projectManagerName: name } }));
     }
 
     async function updateMember(memberId, changes) {
         const { error } = await window.supabaseClient.from("project_members").update(changes).eq("id", memberId);
         if (error) { console.error(error); setMessage("Couldn't save that change: " + error.message, true); }
         await loadData();
+        if (!error && changes.role) await syncPmName();
     }
 
     async function removeMember(memberId) {
@@ -331,6 +344,7 @@
         if (error) { console.error(error); setMessage("Couldn't remove " + (s?.full_name || "them") + ": " + error.message, true); return; }
         setMessage("");
         await loadData();
+        if (m && m.role === "project_manager") await syncPmName();
     }
 
     /* ---------- right-click on a project card ---------- */
@@ -349,8 +363,55 @@
         });
     }
 
+    // Click the project manager's name on a card to see the team (2026-11-27).
+    // Capture phase, so the card doesn't open the project.
+    function wireNameClick() {
+        const grid = document.getElementById("projectsGrid");
+        if (!grid) return;
+        grid.addEventListener("click", e => {
+            const pmEl = e.target.closest(".pg-pm");
+            if (!pmEl) return;
+            const card = pmEl.closest("[data-project-id]");
+            if (!card) return;
+            e.stopPropagation();
+            e.preventDefault();
+            openPopup(card.dataset.projectId, card.querySelector(".pg-name")?.textContent.trim());
+        }, true);
+        grid.addEventListener("keydown", e => {
+            if ((e.key === "Enter" || e.key === " ") && e.target.closest(".pg-pm")) { e.preventDefault(); e.stopPropagation(); e.target.closest(".pg-pm").click(); }
+        }, true);
+        // Make the names focusable buttons as cards are (re)drawn.
+        new MutationObserver(() => grid.querySelectorAll(".pg-pm:not([data-team])").forEach(el => {
+            el.dataset.team = "1"; el.setAttribute("role", "button"); el.tabIndex = 0; el.title = "See who's on this project";
+        })).observe(grid, { childList: true, subtree: true });
+    }
+
+    // "You only see projects you're on" banner (2026-11-27). 20 seconds, every
+    // visit, for anyone who doesn't see every project (not Super Admin / IT).
+    async function showAccessBanner() {
+        const main = document.querySelector("main.main-content");
+        if (!main) return;
+        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) { /* ignore */ }
+        const profile = getProfile();
+        const inGroup = g => window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, g) : false;
+        const blocked = new URLSearchParams(location.search).get("noaccess") === "1";
+        if (!blocked && (!profile || inGroup("Super Admin") || inGroup("IT"))) return;
+        if (blocked) history.replaceState(null, "", location.pathname);
+        const bar = document.createElement("div");
+        bar.className = "pg-access-banner";
+        bar.setAttribute("role", "status");
+        bar.innerHTML = `<span class="pg-access-icon" aria-hidden="true">!</span>
+            <p>${blocked ? "<strong>You're not on that project.</strong> " : ""}Just because you can't see a project doesn't mean it doesn't exist. You only see projects you've been added to. If you need one, please contact IT to fix this.</p>
+            <button type="button" aria-label="Close">✕</button><span class="pg-access-timer"></span>`;
+        main.prepend(bar);
+        const close = () => { bar.classList.add("is-leaving"); setTimeout(() => bar.remove(), 300); };
+        bar.querySelector("button").addEventListener("click", close);
+        setTimeout(close, 20000);
+    }
+
     window.openProjectMembers = openPopup;
 
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wireGrid);
-    else wireGrid();
+    function start() { wireGrid(); wireNameClick(); showAccessBanner(); }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
 })();

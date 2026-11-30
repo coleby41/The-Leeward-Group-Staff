@@ -840,6 +840,13 @@
             .eq("id", projectId)
             .maybeSingle();
 
+        // Not on this project (supabase-project-visibility-lock.sql hides it):
+        // back to the Projects list, which explains why (2026-11-27).
+        if (!error && !data) {
+            window.location.replace("/pages/project-home.html?noaccess=1");
+            return;
+        }
+
         if (error || !data) {
             renderHeaderError();
             wireSidebarSearch(null);
