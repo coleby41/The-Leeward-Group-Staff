@@ -1,17 +1,17 @@
 /* ===========================================================
    HELP BUDDIES (help center + guides) — 2026-11-26
 
-   Theo, our little hard-hat helper (full body: boots, jeans, safety vest) (in a few colors), and the soft
+   Theo, our little hard-hat helper (full body: boots, jeans, safety vest) (always blue), and the soft
    background color blobs for the help pages. Put
    <span class="hc-buddy" data-buddy="search"></span>
    where you want one; this swaps in the drawing. Hover him and he says
    "Hi, I'm Theo!" (change it with data-say="...").
 
-     search     blue, holding a magnifying glass (help center top)
-     clipboard  teal, holding a clipboard (guide headers)
-     cone       orange, next to a traffic cone ("On the way")
-     shrug      purple, arms up (no search results)
-     wave       green, waving
+     search     holding a magnifying glass (help center top)
+     clipboard  holding a clipboard (guide headers)
+     cone       next to a traffic cone ("On the way")
+     shrug      arms up (no search results)
+     wave       waving
 
    Also adds the background blobs (.hc-blobs) once per page.
    Motion is off for people who ask for reduced motion (see CSS).
@@ -19,18 +19,13 @@
 (function () {
     "use strict";
 
-    const COLORS = {
-        search: ["#3d8fd1", "#2a72b0"],
-        clipboard: ["#20a090", "#14806f"],
-        cone: ["#e98a3a", "#c96d22"],
-        shrug: ["#8b6fd6", "#6a4bb5"],
-        wave: ["#4fa257", "#2f7d32"],
-    };
+    // Theo is always blue (2026-11-30), whatever pose he's in.
+    const THEO_BLUE = ["#3d8fd1", "#2a72b0"];
 
     let uid = 0;
 
     function body(kind) {
-        const [light, dark] = COLORS[kind] || COLORS.search;
+        const [light, dark] = THEO_BLUE;
         const id = `hcb${++uid}`;
         return `
             <defs>
