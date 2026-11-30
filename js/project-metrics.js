@@ -246,7 +246,7 @@
 
         const sched = schedule(project, tasks, today);
         const cash = money(project, invoices, vpos, today);
-        const attention = buildAttention({ sched, cash, packages, invites, assignments, contracts, companies, today });
+        const attention = buildAttention({ sched, cash, packages, invites, assignments, contracts, companies, today, finishedIds });
         if (untagged.length) {
             attention.push({ level: "blue", title: `${untagged.length} invoice${untagged.length === 1 ? " needs" : "s need"} a budget line`, meta: latestDraw && latestDraw.status === "draft" ? `Before Draw #${latestDraw.draw_number} is submitted` : "So they count in the next draw", href: "/pages/project-accounting.html#draws" });
         }
@@ -273,7 +273,7 @@
         return (Number(n) || 0).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
     }
 
-    function buildAttention({ sched, cash, packages, invites, assignments, contracts, companies, today }) {
+    function buildAttention({ sched, cash, packages, invites, assignments, contracts, companies, today, finishedIds = new Set() }) {
         const items = [];
         const byId = new Map(companies.map(c => [c.id, c]));
 
