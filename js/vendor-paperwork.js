@@ -107,6 +107,7 @@
             overlay.addEventListener("input", e => {
                 const t = e.target;
                 if (t.dataset.note) { choice[t.dataset.note] = { ...(choice[t.dataset.note] || {}), note: t.value }; updateSend(); }
+                if (t.dataset.coidate) { choice.coi = { ...(choice.coi || {}), [t.dataset.coidate]: t.value }; updateSend(); }
             });
             document.addEventListener("keydown", e => { if (e.key === "Escape" && !overlay.classList.contains("hidden")) close(); });
             return overlay;
@@ -133,6 +134,7 @@
                             ${it.file?.url ? `<button type="button" class="workbook-btn" data-pw="view" data-key="${i.key}">View</button>` : ""}
                         </div>
                         ${exempt ? `<p class="bid-cell-sub" style="margin:0">Not required for this vendor — counts as approved.</p>` : ""}
+                        ${i.key === "coi" && !exempt && it.file ? coiDates(it, c, decide) : ""}
                         ${!exempt && it.state === "returned" && it.note ? `<p class="vp-paper-note">Returned: ${esc(it.note)}</p>` : ""}
                         ${decide && !exempt ? `
                             <div class="vp-paper-choice" role="radiogroup" aria-label="${esc(i.label)}">
@@ -160,6 +162,25 @@
                 </div>`;
         }
 
+        // The General Liability dates the vendor typed in. Approving the COI
+        // verifies them, so they can be corrected here first.
+        function coiDates(it, c, decide) {
+            const from = c.gl_effective_on ?? it.gl_effective_on ?? "";
+            const to = c.gl_expires_on ?? it.gl_expires_on ?? "";
+            const entered = it.gl_effective_on && it.gl_expires_on
+                ? `General Liability ${esc(day(it.gl_effective_on + "T12:00"))} – ${esc(day(it.gl_expires_on + "T12:00"))}, as entered by the vendor.`
+                : "The vendor didn't enter the policy dates.";
+            if (!(decide && c.decision === "approved")) return `<p class="bid-cell-sub" style="margin:0">${entered}</p>`;
+            return `
+                <p class="bid-cell-sub" style="margin:0">${entered} Check them against the certificate before approving.</p>
+                <div class="vp-paper-dates">
+                    <label class="auth-field">General Liability start <span class="bid-required">*</span>
+                        <input type="date" data-coidate="gl_effective_on" value="${esc(from)}"></label>
+                    <label class="auth-field">General Liability end <span class="bid-required">*</span>
+                        <input type="date" data-coidate="gl_expires_on" value="${esc(to)}"></label>
+                </div>`;
+        }
+
         function draw() { if (target) { overlay.querySelector("#paperworkBody").innerHTML = popupHtml(target); updateSend(); } }
 
         function missingChoice() {
@@ -168,6 +189,13 @@
                 const c = choice[i.key] || {};
                 if (!c.decision) return `Choose Approve or Return for the ${i.label}.`;
                 if (c.decision === "returned" && !String(c.note || "").trim()) return `Add a note for the returned ${i.label}.`;
+                if (i.key === "coi" && c.decision === "approved") {
+                    const it = target.items.coi;
+                    const from = c.gl_effective_on ?? it.gl_effective_on ?? "";
+                    const to = c.gl_expires_on ?? it.gl_expires_on ?? "";
+                    if (!from || !to) return "Enter the COI's General Liability start and end dates.";
+                    if (to <= from) return "The COI's end date has to be after its start date.";
+                }
             }
             return null;
         }
@@ -199,6 +227,10 @@
             const msg = overlay.querySelector("#paperworkMessage");
             const items = {};
             ITEMS.forEach(i => { if (choice[i.key]) items[i.key] = { decision: choice[i.key].decision, note: choice[i.key].note || "" }; });
+            if (items.coi && items.coi.decision === "approved") {
+                items.coi.gl_effective_on = choice.coi.gl_effective_on ?? target.items.coi.gl_effective_on ?? "";
+                items.coi.gl_expires_on = choice.coi.gl_expires_on ?? target.items.coi.gl_expires_on ?? "";
+            }
             const { data, error: err } = await call({ action: "paperwork_decide", project_id: project.id, company_id: target.company_id, items, note: choice._general?.note || "" });
             sending = false;
             if (err) { msg.textContent = err; msg.className = "auth-message error"; updateSend(); return; }

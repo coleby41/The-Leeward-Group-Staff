@@ -462,13 +462,23 @@ async function handlePaperwork(body: Row) {
   if (!projectId) return json({ ok: false, error: "project_id is required" }, 400);
   const admin = serviceClient();
   const list = await loadPaperwork(admin, projectId);
+  // General Liability dates the vendor entered for each COI (vendor_cois).
+  const coiIds = list.map((v: Row) => v.state.items.coi.ref).filter(Boolean);
+  const { data: certRows } = coiIds.length
+    ? await admin.from("vendor_cois").select("file_id, gl_effective_on, gl_expires_on, status").in("file_id", coiIds)
+    : { data: [] };
+  const certBy = new Map<string, Row>((certRows || []).map((r: Row) => [String(r.file_id), r]));
   const vendors = await Promise.all(list.map(async (v: Row) => {
     const doc = async (key: ItemKey) => {
       const it = v.state.items[key];
       let file = null;
       if (key === "w9" && v.company.W9FilePath) file = { name: "W-9.pdf", url: await signedUrl(admin, W9_BUCKET, v.company.W9FilePath), uploaded_at: v.company.W9UpdatedAt || null };
       else if (key !== "w9" && v.files[key]) file = { name: v.files[key].file_name, url: await signedUrl(admin, v.files[key].bucket || DOCS_BUCKET, v.files[key].storage_path), uploaded_at: key === "contract" ? v.contract?.signed_at || null : v.files[key].created_at };
-      return { state: it.state, decision: it.decision, note: v.review?.[`${key}_note`] || null, file };
+      const cert = key === "coi" && it.ref ? certBy.get(String(it.ref)) : null;
+      return {
+        state: it.state, decision: it.decision, note: v.review?.[`${key}_note`] || null, file,
+        ...(cert ? { gl_effective_on: cert.gl_effective_on, gl_expires_on: cert.gl_expires_on, cert_status: cert.status } : {}),
+      };
     };
     return {
       company_id: v.company.id,
@@ -510,6 +520,31 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
   const now = new Date().toISOString();
   const ref = (key: ItemKey) => decisions[key].decision === "returned" ? v.state.items[key].ref : null;
 
+  // The COI certificate itself (vendor_cois): approving it verifies its
+  // General Liability dates (staff can correct them); returning it marks it
+  // sent back with the note. Checked before anything is saved.
+  const coiRef = v.state.items.coi.state === "exempt" ? null : v.state.items.coi.ref;
+  let coiPatch: Row | null = null;
+  if (coiRef) {
+    const isDay = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
+    const coiIn = input.coi || {};
+    coiPatch = decisions.coi.decision === "approved"
+      ? { status: "verified", verified_at: now, verified_by_name: staffName, reject_reason: null }
+      : { status: "rejected", verified_at: now, verified_by_name: staffName, reject_reason: decisions.coi.note };
+    if (isDay(coiIn.gl_effective_on)) coiPatch.gl_effective_on = coiIn.gl_effective_on;
+    if (isDay(coiIn.gl_expires_on)) coiPatch.gl_expires_on = coiIn.gl_expires_on;
+    if (coiPatch.status === "verified") {
+      const { data: cur, error: curError } = await admin.from("vendor_cois").select("gl_effective_on, gl_expires_on").eq("file_id", coiRef).maybeSingle();
+      if (curError && curError.code === "42P01") coiPatch = null;   // setup SQL not run yet
+      else {
+        const from = coiPatch.gl_effective_on || cur?.gl_effective_on;
+        const to = coiPatch.gl_expires_on || cur?.gl_expires_on;
+        if (!from || !to) return json({ ok: false, error: "Enter the COI's General Liability start and end dates before approving it." }, 400);
+        if (String(to) <= String(from)) return json({ ok: false, error: "The COI's end date has to be after its start date." }, 400);
+      }
+    }
+  }
+
   const { error } = await admin.from("project_vendor_reviews").upsert({
     project_id: projectId, company_id: companyId,
     contract_status: decisions.contract.decision, w9_status: decisions.w9.decision, coi_status: decisions.coi.decision,
@@ -522,6 +557,11 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
     updated_at: now,
   }, { onConflict: "project_id,company_id" });
   if (error) throw error;
+
+  if (coiPatch) {
+    const { error: certError } = await admin.from("vendor_cois").update(coiPatch).eq("file_id", coiRef);
+    if (certError && certError.code !== "42P01") throw certError;
+  }
 
   // Email the vendor: the awarded invite contacts who have a portal login,
   // else the account holder. Each gets a sign-in link to the project.

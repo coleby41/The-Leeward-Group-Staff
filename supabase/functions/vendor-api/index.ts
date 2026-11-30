@@ -21,7 +21,9 @@
 //   projects                   "My Projects": one folder per awarded project
 //   project { id }             one project folder (awarded scopes, COI status)
 //   project_coi_upload_url { project_id, file_name }
-//   save_project_coi { project_id, path, file_name }
+//   save_project_coi { project_id, path, file_name, gl_effective_on, gl_expires_on }
+//                 the General Liability policy dates printed on this certificate
+//                 (2026-11-30, COI coverage plan). Leeward staff verify them.
 //       the COI PDF for that project: filed in the project's Files ›
 //       Contracts & Procurement › Vendors, answers the "COI needed" request
 //   project_file_url { project_id, file_id, download? }   their COI / proposal / contract on that project
@@ -724,11 +726,46 @@ function validProjectId(id: unknown): string | null {
   return /^[0-9a-f-]{36}$/i.test(s) ? s : null;
 }
 
+// One vendor_cois row per certificate (supabase-coi-coverage-setup.sql). The
+// database usually creates the row itself when coi_file_id is set; this fills
+// in the policy dates, or adds the row if it isn't there.
+async function saveCertificate(ctx: VendorContext, projectId: string, fileId: string, glFrom: string, glTo: string, at: string) {
+  const patch = {
+    gl_effective_on: glFrom, gl_expires_on: glTo,
+    uploaded_by_name: `${ctx.user.name || ctx.user.email} (${companyName(ctx)})`,
+  };
+  const { data, error } = await ctx.admin.from("vendor_cois").update(patch).eq("file_id", fileId).select("id");
+  if (error) {
+    if (error.code === "42P01") { console.error("vendor_cois missing: run supabase-coi-coverage-setup.sql"); return; }
+    throw error;
+  }
+  if (!data?.length) {
+    must(await ctx.admin.from("vendor_cois").insert({
+      ...patch, company_id: ctx.company!.id, project_id: projectId, file_id: fileId, source: "vendor_portal", uploaded_at: at,
+    }));
+  }
+}
+
+// Every certificate this vendor has uploaded for one project, newest first.
+async function certificates(ctx: VendorContext, projectId: string) {
+  const { data, error } = await ctx.admin.from("vendor_cois")
+    .select("id, file_id, gl_effective_on, gl_expires_on, status, reject_reason, uploaded_at, project_files!file_id(file_name)")
+    .eq("company_id", ctx.company!.id).eq("project_id", projectId)
+    .order("uploaded_at", { ascending: false });
+  if (error) { console.error("certificates:", error.message); return []; }
+  return (data || []).map((r: Row) => ({
+    file_id: r.file_id, name: one(r.project_files)?.file_name || null,
+    gl_effective_on: r.gl_effective_on, gl_expires_on: r.gl_expires_on,
+    status: r.status, reject_reason: r.status === "rejected" ? r.reject_reason : null, uploaded_at: r.uploaded_at,
+  }));
+}
+
 async function projectOne(ctx: VendorContext, body: Row) {
   const gate = needsCompany(ctx); if (gate) return gate;
   const id = validProjectId(body.id);
   const [project] = id ? await awardedProjects(ctx, id) : [];
   if (!project) return fail("not_found", 404);
+  project.coi.certificates = await certificates(ctx, project.id);
   return json({
     ok: true, project: lockedView(project),
     company_coi: { expires_on: ctx.company!.COIExpiresOn || null, exempt: Boolean(ctx.company!.COIExempt) },
@@ -763,6 +800,15 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
   const prefix = `${project.id}/${BIDS_CATEGORY}/${VENDOR_FILES_SUBFOLDER}/`;
   if (!path.startsWith(prefix) || !path.includes(`-coi-${ctx.company!.id}-`) || path.includes("..")) return fail("missing_file", 400, { fields: ["file"] });
   if (!(await fileExists(ctx, DOCS_BUCKET, path))) return fail("missing_file", 400, { fields: ["file"] });
+  // General Liability policy dates from the certificate (both required).
+  const glFrom = String(body.gl_effective_on || "");
+  const glTo = String(body.gl_expires_on || "");
+  const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!isDay(glFrom) || !isDay(glTo)) {
+    return fail("missing_fields", 400, { fields: [!isDay(glFrom) ? "gl_effective_on" : "", !isDay(glTo) ? "gl_expires_on" : ""].filter(Boolean) });
+  }
+  if (glTo <= glFrom) return fail("bad_dates", 400, { fields: ["gl_expires_on"] });
+  const renewal = project.review?.status === "approved";
 
   const original = safeFileName(body.file_name || path.split("/").pop());
   const fileName = `${companyName(ctx)} - COI - ${original}`.replace(/[\\/]/g, "-").slice(0, 200);
@@ -784,6 +830,7 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
     const { error } = await ctx.admin.from("vendor_project_assignments").update({ coi_file_id: fileRow.id, coi_received_at: now }).in("id", assignmentIds);
     if (error) throw error;
   }
+  await saveCertificate(ctx, project.id, fileRow.id, glFrom, glTo, now);
 
   // Bell for whoever set up those bid packages.
   // (Separate queries: bid_invites → bid_packages has two FKs, so an embed is ambiguous.)
@@ -795,8 +842,10 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
   const creators = [...new Set([...(pkgs || []).map((r: Row) => r.created_by), ...(asgRows || []).map((r: Row) => r.added_by)].filter(Boolean))];
   if (creators.length) {
     await notifyStaff(ctx.admin, creators, {
-      title: "COI received",
-      message: `${companyName(ctx)} uploaded their COI for ${project.name}.`,
+      title: renewal ? "COI renewal to verify" : "COI received",
+      message: renewal
+        ? `${companyName(ctx)} uploaded a renewed COI for ${project.name} (General Liability ${glFrom} to ${glTo}). Check the dates against the certificate.`
+        : `${companyName(ctx)} uploaded their COI for ${project.name}.`,
       type: "vendor_document",
       link_url: inviteIds.length ? `${STAFF_PORTAL_URL}/pages/project-bids.html?id=${project.id}` : `${STAFF_PORTAL_URL}/pages/vendor.html?id=${ctx.company!.id}`,
       link_label: inviteIds.length ? "View bids" : "View vendor",
@@ -816,7 +865,8 @@ async function projectFileUrl(ctx: VendorContext, body: Row) {
     || project.contract.file?.id === fileId || project.contract.signed_file?.id === fileId
     || project.contract.countersigned_file?.id === fileId
     || (!project.locked && project.scopes.some((sc: Row) => sc.proposal?.id === fileId));
-  if (!allowed) return fail("not_found", 404);
+  // Older certificates on this project (kept for audits) can be opened too.
+  if (!allowed && !(await certificates(ctx, project.id)).some((c: Row) => c.file_id === fileId)) return fail("not_found", 404);
   const { data: file } = await ctx.admin.from("project_files").select("bucket, storage_path, file_name").eq("id", fileId).maybeSingle();
   if (!file) return fail("not_found", 404);
   const { data, error } = await ctx.admin.storage.from(file.bucket || DOCS_BUCKET).createSignedUrl(file.storage_path, LINK_SECONDS, { download: body.download ? file.file_name : undefined });

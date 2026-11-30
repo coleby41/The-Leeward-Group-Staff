@@ -44,6 +44,7 @@
     let projectSources = new Map();  // project_id -> Set of sources (awarded / assigned / invoice)
     let projectScopes = new Map();   // project_id -> Set of scope names (awarded bid packages + Manage Projects scope)
     let assignments = [];     // vendor_project_assignments rows (Manage Projects)
+    let coi = { ready: false, certs: new Map(), work: new Map() };   // js/coi-coverage.js (2026-11-30)
     let allProjects = null;   // active projects for the Manage Projects picker
     let projectBusy = false;
     let duplicatePairs = [];  // [[contactA, contactB], ...]
@@ -118,10 +119,8 @@
         if (blank(company.Zip)) missing.push("Zip");
         if (blank(company["SSN/FID"]) && !company.W9Exempt) missing.push("SSN / FID");
         if (!company.W9FilePath && !company.W9Exempt) missing.push("W9");
-        if (!company.COIExempt) {
-            const s = coiState().state;
-            if (s === "missing" || s === "expired") missing.push("Valid COI date");
-        }
+        // The COI isn't part of approval anymore (2026-11-30): it's checked per
+        // project, when a vendor is awarded and while they're working.
         if (!categories.length) missing.push("Tags");
         categories.forEach(cat => {
             if (!tags.some(t => String(t.category_id) === String(cat.id))) missing.push(`${cat.name} tag`);
@@ -163,8 +162,9 @@
         projects = allRows.filter(p => !seen.has(p.project_id) && seen.add(p.project_id));
         const { data: asg, error: asgErr } = await db.from("vendor_project_assignments").select("*").eq("company_id", Number(id));
         assignments = asgErr ? [] : asg || [];
+        coi = window.CoiCoverage ? await window.CoiCoverage.loadCompany(id) : { ready: false, certs: new Map(), work: new Map() };
         // Each awarded project's COI PDF (filed in that project's Contracts & Procurement › Vendors).
-        const fileIds = projects.map(p => p.coi_file_id).filter(Boolean);
+        const fileIds = [...new Set([...projects.map(p => p.coi_file_id), ...[...coi.certs.values()].flat().map(c => c.file_id)].filter(Boolean))];
         projectCoiFiles = new Map();
         if (fileIds.length) {
             const { data: files } = await db.from("project_files").select("id, file_name, bucket, storage_path").in("id", fileIds);
@@ -302,10 +302,65 @@
         return text;
     }
 
+    // Projects card with certificates and work dates (2026-11-30).
+    function renderProjectsNew() {
+        const C = window.CoiCoverage;
+        const all = [...coi.certs.values()].flat();
+        const now = C.covering(all, C.today());
+        const lastEnd = all.filter(c => c.status === "verified" && C.isDay(c.gl_expires_on)).map(c => c.gl_expires_on).sort().pop();
+        const headText = company.COIExempt ? `COI exempt${company.COIExemptBy ? ` · marked by ${company.COIExemptBy}${company.COIExemptAt ? ` on ${dateOnly(String(company.COIExemptAt).slice(0, 10))}` : ""}` : ""}`
+            : now ? `Newest COI covers through ${C.fmt(now.gl_expires_on)}`
+            : lastEnd ? `COI expired ${C.fmt(lastEnd)} · they'll need a new one before their next job`
+            : "No verified COI yet · asked for when they're awarded";
+        const headCls = company.COIExempt || now ? "vd-status--ok" : lastEnd ? "vd-status--warn" : "";
+        const canEditWork = true;
+        $("vdProjectsCount").textContent = String(projects.length);
+        $("vdManageProjectsBtn").classList.toggle("hidden", !can("vendors.add_edit_vendor"));
+        const head = `<div class="vd-proj__meta" style="padding-bottom:8px;"><span class="vd-status ${headCls}">${esc(headText)}</span></div>`;
+        $("vdProjects").innerHTML = head + (projects.length
+            ? projects.map(p => {
+                const k = String(p.project_id);
+                const certs = coi.certs.get(k) || [];
+                const work = coi.work.get(k) || null;
+                const working = p.source === "awarded" || p.source === "assigned";
+                const st = working || certs.length ? C.projectStatus(certs, work, company.COIExempt) : null;
+                const cls = !st ? "" : st.tone === "ok" || st.tone === "na" ? "vd-status--ok" : st.tone === "warn" ? "vd-status--warn" : "vd-status--bad";
+                const workLine = !work || !work.work_started_on ? "Work dates not set"
+                    : `On site ${C.fmt(work.work_started_on)} – ${work.work_completed_on ? C.fmt(work.work_completed_on) : "still working"}`;
+                const latest = C.newest(certs);
+                const canUpload = can("vendors.add_edit_vendor") && !company.COIExempt && p.source !== "invoice";
+                const links = [
+                    latest && latest.file_id && projectCoiFiles.get(String(latest.file_id)) ? `<a href="#" data-act="view-proj-coi" data-file="${esc(latest.file_id)}">View COI</a>` : "",
+                    canUpload ? `<a href="#" data-act="upload-proj-coi" data-project="${esc(p.project_id)}">${certs.length ? "Upload renewal" : "Upload COI"}</a>` : "",
+                    working && canEditWork ? `<a href="#" data-act="work-dates" data-project="${esc(p.project_id)}">Work dates</a>` : "",
+                ].filter(Boolean).join("·");
+                return `
+                <div class="vd-proj">
+                    <div class="vd-proj__top"><a class="vd-proj__name" href="/pages/project-home.html?id=${encodeURIComponent(p.project_id)}">${esc(p.project_name || "Project")}</a>${st ? `<span class="vd-status ${cls}" title="${esc(st.note)}">${esc(st.label)}</span>` : ""}</div>
+                    <div class="vd-proj__meta"><span>${esc(projectScopeLine(p, { file: null }))}</span></div>
+                    ${working ? `<div class="vd-proj__meta"><span>${esc(workLine)}${st && st.note ? ` · ${esc(st.note)}` : ""}</span>${links ? `<span class="vd-proj__links">${links}</span>` : ""}</div>` : ""}
+                </div>`;
+            }).join("")
+            : `<p class="vd-empty">No projects yet — projects show here once this vendor is awarded a bid, has an invoice on a project, or is added with Manage Projects.</p>`);
+    }
+
+    async function editProjectWork(projectId) {
+        const p = projects.find(x => String(x.project_id) === String(projectId));
+        const saved = await window.CoiCoverage.editWork({
+            companyId: company.id, projectId, title: `${company.Name || "Vendor"} · ${p ? p.project_name : ""}`,
+            work: coi.work.get(String(projectId)) || null,
+        });
+        if (!saved) return;
+        await load(company.id);
+        renderProjects();
+        toast("Work dates saved");
+    }
+
     function renderProjects() {
-        const coi = coiState();
-        const expires = company.COIExpiresOn ? `Company COI expires ${dateOnly(company.COIExpiresOn)}` : coi.state === "exempt" ? "Exempt from the COI requirement" : "No COI expiration on file";
-        const dateCls = coi.state === "ok" || coi.state === "exempt" ? "vd-status--ok" : coi.state === "expiring" ? "vd-status--warn" : "vd-status--bad";
+        if (coi.ready) { renderProjectsNew(); return; }
+        const coiNow = coiState();
+        const expires = company.COIExpiresOn ? `Company COI expires ${dateOnly(company.COIExpiresOn)}` : coiNow.state === "exempt" ? "Exempt from the COI requirement" : "No COI expiration on file";
+        const dateCls = coiNow.state === "ok" || coiNow.state === "exempt" ? "vd-status--ok" : coiNow.state === "expiring" ? "vd-status--warn" : "vd-status--bad";
         $("vdProjectsCount").textContent = String(projects.length);
         $("vdManageProjectsBtn").classList.toggle("hidden", !can("vendors.add_edit_vendor"));
         const head = `<div class="vd-proj__meta" style="padding-bottom:8px;"><span class="vd-status ${dateCls}">${esc(expires)}</span></div>`;
@@ -432,10 +487,11 @@
         }
         let note = `Added to ${projectName}.`;
         const coiFile = !company.COIExempt && $("vdProjectCoiFile").files && $("vdProjectCoiFile").files[0];
-        if (coiFile) {
+        const coiDates = coiFile ? await askCoiDates() : null;
+        if (coiFile && coiDates) {
             projectMessage("Uploading the COI…");
             await load(company.id);   // picks up the new assignment row
-            const up = await uploadProjectCoi(projectId, coiFile, $("vdProjectCoiDate").value);
+            const up = await uploadProjectCoi(projectId, coiFile, coiDates);
             note = up.error ? `Added to ${projectName}, but the COI didn't upload: ${up.error}` : `Added to ${projectName} with the COI on file.`;
         } else if ($("vdProjectEmail").checked && !company.COIExempt) {
             const res = await emailProjectCoi(projectId);
@@ -454,7 +510,7 @@
     // Back-fill: staff upload a COI they already have for a project. Filed in the
     // project's Files › Contracts & Procurement › Vendors (same as a vendor's
     // upload) and marked On file on the assignment / awarded bid invite(s).
-    async function uploadProjectCoi(projectId, file, expiresOn) {
+    async function uploadProjectCoi(projectId, file, dates) {
         if (!/\.pdf$/i.test(file.name)) return { error: "The COI has to be a PDF." };
         const db = client();
         const me = profile();
@@ -484,11 +540,29 @@
                 if (error) return { error: `${error.message} (updating the awarded bid needs Manage Bid Invites)` };
             }
         }
-        if (expiresOn && expiresOn !== company.COIExpiresOn) {
-            const { error } = await db.from("Companies").update({ COIExpiresOn: expiresOn }).eq("id", company.id);
-            if (error) return { error: error.message };
+        // The certificate's General Liability dates (2026-11-30). Staff typed
+        // them in from the PDF, so it counts as verified.
+        if (coi.ready && dates && dates.from && dates.to) {
+            const certPatch = {
+                gl_effective_on: dates.from, gl_expires_on: dates.to, source: "staff",
+                uploaded_by_name: (me && (me.full_name || me.username)) || "Staff",
+                status: "verified", verified_at: now, verified_by_name: (me && (me.full_name || me.username)) || "Staff",
+            };
+            const { data: upd, error: certErr } = await db.from("vendor_cois").update(certPatch).eq("file_id", row.id).select("id");
+            if (certErr) return { error: certErr.message };
+            if (!upd || !upd.length) {
+                const { error } = await db.from("vendor_cois").insert({ ...certPatch, company_id: Number(company.id), project_id: projectId, file_id: row.id, uploaded_at: now });
+                if (error) return { error: error.message };
+            }
         }
         return { ok: true };
+    }
+
+    // The General Liability dates on a COI staff are about to upload.
+    // Resolves { from, to }, {} when certificates aren't set up yet, or null (cancelled).
+    async function askCoiDates() {
+        if (!coi.ready) return {};
+        return window.CoiCoverage.askDates({ title: "Policy dates on this COI", submit: "Upload COI" });
     }
 
     // Projects card › Upload COI: pick the PDF, file it on that project.
@@ -501,9 +575,11 @@
         input.addEventListener("change", async () => {
             const file = input.files && input.files[0];
             if (!file) return;
+            const dates = await askCoiDates();
+            if (!dates) return;
             projectBusy = true;
             toast(`Uploading the COI for ${name}…`);
-            const up = await uploadProjectCoi(projectId, file, "");
+            const up = await uploadProjectCoi(projectId, file, dates);
             projectBusy = false;
             await load(company.id);
             renderProjects();
@@ -523,9 +599,11 @@
             input.addEventListener("change", async () => {
                 const file = input.files && input.files[0];
                 if (!file) return;
+                const dates = await askCoiDates();
+                if (!dates) return;
                 projectBusy = true; renderProjectsManager();
                 projectMessage(`Uploading the COI for ${name}…`);
-                const up = await uploadProjectCoi(projectId, file, "");
+                const up = await uploadProjectCoi(projectId, file, dates);
                 projectBusy = false;
                 await reloadProjects();
                 projectMessage(up.error ? `The COI didn't upload: ${up.error}` : `COI on file for ${name}.`, up.error ? "error" : "success");
@@ -966,6 +1044,7 @@
             else if (act === "view-doc" || act === "download-doc") { e.preventDefault(); openDoc(el.dataset.doc, act === "download-doc"); }
             else if (act === "view-proj-coi" || act === "download-proj-coi") { e.preventDefault(); openProjectCoi(el.dataset.file, act === "download-proj-coi"); }
             else if (act === "upload-proj-coi") { e.preventDefault(); pickProjectCoi(el.dataset.project); }
+            else if (act === "work-dates") { e.preventDefault(); editProjectWork(el.dataset.project); }
             else if (act === "vcf") {
                 const c = contacts.find(x => String(x.id) === String(el.dataset.contact));
                 if (c) downloadVcf(vcardFor(c), `${c.Name || "Contact"}.vcf`);
@@ -985,7 +1064,6 @@
             const has = Boolean($("vdProjectCoiFile").files && $("vdProjectCoiFile").files.length);
             $("vdProjectEmail").checked = !has && !company.COIExempt;
             $("vdProjectEmail").disabled = has;
-            $("vdProjectCoiDateField").classList.toggle("hidden", !has);
         });
         $("vdProjectsOverlay").addEventListener("click", e => {
             if (e.target === $("vdProjectsOverlay")) { closeProjectsManager(); return; }

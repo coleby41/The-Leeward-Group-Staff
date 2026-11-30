@@ -65,11 +65,18 @@
             const ex = await safe(db().from("Companies").select("id, ContractExempt").in("id", working.map(v => v.company_id)));
             exempt = new Set((ex || []).filter(r => r.ContractExempt).map(r => String(r.id)));
         }
+        // Certificates + work dates (2026-11-30): vendors whose work is complete
+        // don't count, and a verified COI has to cover today.
+        const C = window.CoiCoverage;
+        const cov = C ? await C.loadProject(id) : { ready: false };
         const notCleared = working.filter(v => {
+            if (cov.ready && C.isDay(cov.work.get(String(v.company_id))?.work_completed_on)) return false;
             const c = (contracts || []).find(x => String(x.company_id) === String(v.company_id));
             const contractOk = c && (c.signed_file_id || c.countersigned_file_id || c.not_needed) || exempt.has(String(v.company_id));
             const w9Ok = v.w9_file_path || v.w9_exempt;
-            const coiOk = v.coi_exempt || (v.coi_file_id && !isPast(v.coi_expires_on));
+            const coiOk = v.coi_exempt || (cov.ready
+                ? Boolean(C.covering(cov.certs.get(String(v.company_id)) || [], C.today()))
+                : (v.coi_file_id && !isPast(v.coi_expires_on)));
             return !(contractOk && w9Ok && coiOk);
         });
 

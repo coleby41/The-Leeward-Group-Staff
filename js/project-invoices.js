@@ -150,18 +150,12 @@
             if (!catsByCompany.has(key)) catsByCompany.set(key, new Set());
             catsByCompany.get(key).add(String(tag.category_id));
         });
-        const today = new Date(); today.setHours(0, 0, 0, 0);
         const approved = (companiesRes.data || []).filter(c => {
             if (["Name", "Street", "City", "State", "Zip"].some(k => isBlank(c[k]))) return false;
             if (isBlank(c["SSN/FID"]) && !c.W9Exempt) return false;
             if (!c.W9FilePath && !c.W9Exempt) return false;
-            // Same rules as the Vendors page: a COI expiration date that
-            // hasn't passed (no PDF needed), unless COI-exempt.
-            if (!c.COIExempt) {
-                if (!c.COIExpiresOn) return false;
-                const exp = new Date(`${c.COIExpiresOn}T00:00:00`);
-                if (Number.isNaN(exp.getTime()) || exp < today) return false;
-            }
+            // Same rules as the Vendors page. The COI isn't part of approval
+            // anymore (2026-11-30): it's checked per project.
             if (!cats.length) return false;
             const have = catsByCompany.get(String(c.id)) || new Set();
             return cats.every(cat => have.has(String(cat.id)));

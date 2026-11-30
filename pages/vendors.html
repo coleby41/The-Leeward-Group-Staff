@@ -955,6 +955,17 @@
                 </button>
             </div>
 
+            <div class="report-option-card">
+                <div class="report-card-icon">
+                    <span class="report-card-icon-glyph report-card-icon-glyph--approval"></span>
+                </div>
+                <h3>COI Coverage Report</h3>
+                <p>Every vendor on site during a date range, checked against their insurance, with the certificates attached.</p>
+                <button type="button" class="auth-button auth-button--secondary" id="reportCoiCoverageBtn">
+                    Choose Dates
+                </button>
+            </div>
+
         </div>
 
         <p id="startReportMessage" class="auth-message" style="display:none;"></p>
@@ -1454,6 +1465,9 @@
      window.pdfMake as soon as it runs. -->
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/pdfmake.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/vfs_fonts.js"></script>
+<script src="/js/coi-coverage.js"></script>
+<script src="/js/coi-report.js"></script>
+<script>document.getElementById("reportCoiCoverageBtn")?.addEventListener("click", () => { document.getElementById("startReportModalOverlay")?.classList.add("hidden"); window.CoiReport && window.CoiReport.openAll(); });</script>
 
 <script src="/js/companies.js"></script>
 <script src="/js/project-fields.js"></script>

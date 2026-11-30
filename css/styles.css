@@ -21493,3 +21493,27 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .pg-access-banner button { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; border: none; border-radius: 50%; background: rgba(196, 61, 61, 0.12); color: #6b1d1d; cursor: pointer; }
 .pg-access-timer { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: #c43d3d; transform-origin: left; animation: pg-access-timer 20s linear forwards; }
 @keyframes pg-access-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* ===========================================================
+   COI coverage (2026-11-30): certificates, work dates, report
+   js/coi-coverage.js · js/coi-report.js · Project › Accounts
+=========================================================== */
+.pav-onsite--done { background: #EEF1F4; color: #3D4F62; }
+.pav-report-btn { margin-left: auto; white-space: nowrap; }
+.pav-work { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; margin-bottom: 8px; }
+.pav-work strong { display: block; font-size: 14px; }
+.pav-cov { display: block; margin-top: 2px; }
+.pav-cov--ok { color: #166534; }
+.pav-cov--gap { color: #b91c1c; font-weight: 600; }
+.pav-cert .pav-file-name .doc-badge-trigger { margin-left: 6px; vertical-align: middle; }
+.coi-pop__row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.vp-paper-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
+.coi-report { width: min(980px, 96vw); max-width: none; }
+.coi-report__frame { width: 100%; height: min(70vh, 760px); border: 1px solid var(--border, #e2e8f0); border-radius: 8px; background: #f3f4f6; }
+.coi-report .popup-buttons { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .coi-pop__row, .vp-paper-dates { grid-template-columns: 1fr; }
+  .pav-report-btn { margin-left: 0; width: 100%; }
+}
+.coi-pop__msg:empty { display: none; }
+.pav-work .workbook-btn { flex: 0 0 auto; }

@@ -231,6 +231,9 @@
         const companies = companyIds.length
             ? await safe(sb.from("Companies").select("id, Name, COIExpiresOn").in("id", companyIds), "companies")
             : [];
+        // Vendors whose work on this project is complete (vendor_project_work; [] until its SQL runs).
+        const finished = await safe(sb.from("vendor_project_work").select("company_id, work_completed_on").eq("project_id", id).not("work_completed_on", "is", null), "work dates");
+        const finishedIds = new Set(finished.map(r => String(r.company_id)));
 
         // Latest draw, once the Draws feature exists (table missing → [])
         const draws = await safe(sb.from("draws").select("id, draw_number, status, period_to, is_opening_balance").eq("project_id", id).order("draw_number", { ascending: false }).limit(5), "draws");
@@ -285,9 +288,10 @@
             items.push({ level: "orange", title: `${cash.unpaid30.length} invoice${cash.unpaid30.length === 1 ? "" : "s"} unpaid 30+ days`, meta: `${fmtMoney(cash.unpaid30Total)} · oldest from ${top.vendor_name}`, href: "/pages/project-accounting.html" });
         }
 
-        // COIs expired or expiring in the next 30 days
+        // COIs expired or expiring in the next 30 days — only for vendors still
+        // working (2026-11-30: once work is complete, expiry doesn't matter here).
         const soon = addDays(today, 30);
-        assignments.filter(a => !a.hidden).forEach(a => {
+        assignments.filter(a => !a.hidden && !finishedIds.has(String(a.company_id))).forEach(a => {
             const c = byId.get(a.company_id);
             const exp = c && c.COIExpiresOn;
             if (!exp || exp > soon) return;

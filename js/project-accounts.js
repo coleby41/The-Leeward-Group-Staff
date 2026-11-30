@@ -181,7 +181,22 @@
         return { text: "Missing", tone: "missing", meta: "Not on vendor record" };
     }
 
+    // COI for this project (2026-11-30): the certificates' General Liability
+    // dates against the vendor's work dates. See js/coi-coverage.js.
     function coiStatus(v) {
+        if (coi.ready) {
+            if (v.coi_exempt) return { text: "Exempt", tone: "na", meta: v.coi_exempt_by ? `Marked by ${v.coi_exempt_by}` : "" };
+            if (isPending(v)) return { text: "Pending", tone: "na", meta: "Not awarded yet" };
+            const certs = certsFor(v);
+            if (!certs.length && !needsPaperwork(v)) return { text: "Not needed", tone: "na", meta: "" };
+            if (!certs.length && v.coi_requested_at) return { text: "Requested", tone: "warn", meta: `Asked ${fmtDay(v.coi_requested_at)}` };
+            const st = window.CoiCoverage.projectStatus(certs, workFor(v), false);
+            return { text: st.label, tone: st.tone, meta: st.note };
+        }
+        return oldCoiStatus(v);
+    }
+
+    function oldCoiStatus(v) {
         const dateNote = v.coi_expires_on ? `${isPast(v.coi_expires_on) ? "Expired" : "Expires"} ${fmtDay(v.coi_expires_on)}` : "No company COI date";
         if (v.coi_exempt) return { text: "Exempt", tone: "na", meta: "" };
         if (isPending(v)) return { text: "Pending", tone: "na", meta: "Not awarded yet" };
@@ -199,6 +214,10 @@
 
     /* ---------- load ---------- */
 
+    let coi = { ready: false, certs: new Map(), work: new Map() };
+    const certsFor = v => coi.certs.get(String(v.company_id)) || [];
+    const workFor = v => coi.work.get(String(v.company_id)) || null;
+
     async function loadVendors() {
         const [vRes, cRes] = await Promise.all([
             db().rpc("project_vendors", { p_project_id: currentProject.id }),
@@ -213,12 +232,17 @@
         // Vendor-wide contract exemption (vendor record, 2026-11-19).
         const ids = vendors.map(v => v.company_id);
         if (ids.length) {
-            const { data: ex, error: exError } = await db().from("Companies").select("id, ContractExempt").in("id", ids);
+            // COIExemptBy exists once sql/supabase-coi-coverage-setup.sql has run.
+            let { data: ex, error: exError } = await db().from("Companies").select("id, ContractExempt, COIExemptBy").in("id", ids);
+            if (exError) ({ data: ex, error: exError } = await db().from("Companies").select("id, ContractExempt").in("id", ids));
             if (exError) console.warn("Couldn't load contract exemptions:", exError);
             const exempt = new Set((ex || []).filter(r => r.ContractExempt).map(r => String(r.id)));
-            vendors.forEach(v => { v.contract_exempt = exempt.has(String(v.company_id)); });
+            const exemptBy = new Map((ex || []).map(r => [String(r.id), r.COIExemptBy || null]));
+            vendors.forEach(v => { v.contract_exempt = exempt.has(String(v.company_id)); v.coi_exempt_by = exemptBy.get(String(v.company_id)) || null; });
         }
         contracts = cRes.data || [];
+        // Certificates + work dates (sql/supabase-coi-coverage-setup.sql, 2026-11-30).
+        coi = window.CoiCoverage ? await window.CoiCoverage.loadProject(currentProject.id) : { ready: false, certs: new Map(), work: new Map() };
 
         const fileIds = [...new Set(contracts.flatMap(c => [c.file_id, c.signed_file_id, c.countersigned_file_id]).filter(Boolean))];
         contractFiles = {};
@@ -284,22 +308,28 @@
     function siteClearance(v) {
         const missing = [];
         if (isPending(v)) return { yes: false, missing: ["Not awarded yet"] };
+        if (coi.ready && window.CoiCoverage.isDay(workFor(v)?.work_completed_on)) return { yes: false, done: true, missing: [] };
         const c = contractFor(v);
         if (!(c?.signed_file_id || c?.not_needed || v.contract_exempt)) missing.push("Contract");
         if (!(v.w9_file_path || v.w9_exempt)) missing.push("W-9");
-        const coiOk = v.coi_exempt || (v.coi_file_id && !(v.coi_expires_on && isPast(v.coi_expires_on)));
+        // With certificates on (2026-11-30): a verified COI has to cover today.
+        const coiOk = v.coi_exempt || (coi.ready
+            ? Boolean(window.CoiCoverage.covering(certsFor(v), window.CoiCoverage.today()))
+            : (v.coi_file_id && !(v.coi_expires_on && isPast(v.coi_expires_on))));
         if (!coiOk) missing.push("COI");
         return { yes: missing.length === 0, missing };
     }
 
     function siteClearedPill(v) {
         const s = siteClearance(v);
+        if (s.done) return `<span class="pav-onsite pav-onsite--done" title="Work complete ${esc(window.CoiCoverage.fmt(workFor(v).work_completed_on))}">Done</span>`;
         const tip = s.yes ? "Contract, W-9 and COI are all done" : `Still needed: ${s.missing.join(", ")}`;
         return `<span class="pav-onsite ${s.yes ? "pav-onsite--yes" : ""}" title="${esc(tip)}">${s.yes ? "Yes" : "No"}</span>`;
     }
 
     function renderVendors() {
         renderStats();
+        $("coiReportBtn")?.classList.toggle("hidden", !(coi.ready && window.CoiReport));
         const rows = filteredVendors();
         $("vendorsEmpty").style.display = rows.length ? "none" : "block";
         if (!vendors.length) $("vendorsEmpty").textContent = "No vendors on this project yet. Vendors show up here once they're awarded a bid, added in Manage Projects on the vendor page, invited to bid, or have an invoice on this job.";
@@ -433,6 +463,7 @@
     }
 
     function coiSection(v) {
+        if (coi.ready) return coiSectionNew(v);
         const st = coiStatus(v);
         const company = v.coi_expires_on ? `Company COI ${isPast(v.coi_expires_on) ? "expired" : "expires"} ${fmtDay(v.coi_expires_on)}` : "No company COI date on file";
         const canRequest = v.awarded_invite_id && can("projects.manage_bid_invites") && !v.coi_exempt;
@@ -454,6 +485,89 @@
             </div>
             ${body}
         </div>`;
+    }
+
+    // COI section with certificates and work dates (2026-11-30).
+    function coiSectionNew(v) {
+        const C = window.CoiCoverage;
+        const st = coiStatus(v);
+        const work = workFor(v);
+        const certs = certsFor(v);
+        const canVerify = can("projects.manage_bid_invites") || can("vendors.add_edit_vendor");
+        const canRequest = v.awarded_invite_id && can("projects.manage_bid_invites") && !v.coi_exempt;
+        const site = C.onSite(work);
+        const workLine = !work || !work.work_started_on ? "Work dates not set"
+            : `On site ${C.fmt(work.work_started_on)} – ${work.work_completed_on ? C.fmt(work.work_completed_on) : "still working"}`;
+        const cov = site && certs.length ? C.coverage(certs, site.from, site.to) : null;
+        const covLine = !cov ? "" : cov.covered ? `<span class="pav-sub pav-cov pav-cov--ok">Covered every day on site${work.work_completed_on ? "" : " so far"}</span>`
+            : `<span class="pav-sub pav-cov pav-cov--gap">Gap: ${esc(C.gapText(cov.gaps))}</span>`;
+        const certRow = c => {
+            const dates = C.isDay(c.gl_effective_on) && C.isDay(c.gl_expires_on) ? `General Liability ${C.fmt(c.gl_effective_on)} – ${C.fmt(c.gl_expires_on)}` : "Policy dates needed";
+            const who = c.status === "verified" ? `Verified${c.verified_by_name ? ` by ${c.verified_by_name}` : ""} ${fmtDay(c.verified_at)}`
+                : c.status === "rejected" ? `Sent back${c.reject_reason ? `: ${c.reject_reason}` : ""}`
+                : "Not verified yet";
+            const tone = c.status === "verified" ? "ok" : c.status === "rejected" ? "bad" : "warn";
+            const label = c.status === "verified" ? "Verified" : c.status === "rejected" ? "Sent back" : "Check";
+            const acts = (c.file_id ? viewBtns("file", c.file_id) : "")
+                + (canVerify && c.status !== "verified" ? `<button type="button" class="workbook-btn workbook-btn--preview" data-coi-verify="${esc(c.id)}">${C.isDay(c.gl_expires_on) ? "Verify dates" : "Enter dates"}</button>` : "")
+                + (canVerify && c.status === "pending" ? `<button type="button" class="workbook-btn workbook-btn--preview" data-coi-reject="${esc(c.id)}">Send back</button>` : "")
+                + (canVerify && c.status === "verified" ? `<button type="button" class="workbook-btn workbook-btn--preview" data-coi-verify="${esc(c.id)}">Fix dates</button>` : "");
+            return `<div class="pav-file pav-cert">
+                <span class="pav-file-name">${esc(dates)} ${badge(label, tone)}
+                    <span class="pav-sub">Uploaded ${esc(fmtDay(c.uploaded_at))}${c.uploaded_by_name ? ` · ${esc(c.uploaded_by_name)}` : ""} · ${esc(who)}</span></span>
+                <div class="pav-btn-row">${acts}</div>
+            </div>`;
+        };
+        let body = `<div class="pav-work">
+                <div><strong>${esc(workLine)}</strong>${covLine}</div>
+                ${isPending(v) ? "" : `<button type="button" class="workbook-btn workbook-btn--preview" data-coi-work="${esc(v.company_id)}">${work && work.work_started_on ? "Edit work dates" : "Set work dates"}</button>`}
+            </div>`;
+        if (v.coi_exempt) body += `<p class="pav-note">This vendor is COI exempt${v.coi_exempt_by ? ` (marked by ${esc(v.coi_exempt_by)})` : ""}.</p>`;
+        else if (certs.length) body += certs.map(certRow).join("") + (certs.length > 1 ? `<p class="pav-note">Every certificate is kept on file for audits.</p>` : "");
+        else if (isPending(v)) body += `<p class="pav-note">Asked for once the vendor is awarded.</p>`;
+        else body += `<p class="pav-note">${v.coi_requested_at ? `Asked ${fmtDay(v.coi_requested_at)} · not uploaded yet.` : "Not uploaded yet. The vendor uploads it in the Vendor Portal under My Projects."}</p>`;
+        if (canRequest) body += `<div class="pav-btn-row"><button type="button" class="auth-button" data-request-coi="${esc(v.awarded_invite_id)}">${certs.length ? "Request renewed COI" : v.coi_requested_at ? "Request COI Again" : "Request COI"}</button></div>`;
+        return `<div class="pav-doc">
+            <div class="pav-doc-head">
+                <div><span class="pav-doc-title">COI</span><span class="pav-sub">This project · General Liability dates</span></div>
+                ${badge(st.text, st.tone)}
+            </div>
+            ${body}
+        </div>`;
+    }
+
+    async function coiAction(kind, id) {
+        if (busy) return;
+        const C = window.CoiCoverage;
+        const v = vendors.find(x => String(x.company_id) === String(openVendorId));
+        if (!v) return;
+        let changed = false;
+        if (kind === "work") {
+            changed = Boolean(await C.editWork({ companyId: v.company_id, projectId: currentProject.id, title: `${v.company_name} · ${currentProject.name || ""}`, work: workFor(v) }));
+        } else {
+            const cert = certsFor(v).find(c => String(c.id) === String(id));
+            if (!cert) return;
+            if (kind === "verify") {
+                changed = Boolean(await C.askDates({
+                    title: "Verify COI dates",
+                    intro: "Open the certificate and check its General Liability policy dates (Policy Eff and Policy Exp). Fix them here if they're wrong, then verify.",
+                    from: cert.gl_effective_on, to: cert.gl_expires_on, submit: "Dates match · Verify",
+                    onSave: (from, to) => C.verify(cert, from, to),
+                }));
+            } else if (kind === "reject") {
+                const reason = await C.sendBack({ name: `${v.company_name} · uploaded ${fmtDay(cert.uploaded_at)}` });
+                if (reason) {
+                    const { error } = await C.reject(cert, reason);
+                    if (error) { setPopupMessage(error.message, "error"); return; }
+                    changed = true;
+                }
+            }
+        }
+        if (!changed) return;
+        await loadVendors();
+        renderVendors();
+        renderVendorPopup();
+        setPopupMessage(kind === "work" ? "Work dates saved." : kind === "reject" ? "Sent back. The vendor sees your note in the Vendor Portal." : "COI verified.", "success");
     }
 
     function renderVendorPopup() {
@@ -892,6 +1006,7 @@
         $("cancelUtilityAccountBtn").addEventListener("click", closeUtilityModal);
         $("utilityAccountModalOverlay").addEventListener("click", e => { if (e.target === e.currentTarget) closeUtilityModal(); });
 
+        $("coiReportBtn")?.addEventListener("click", () => window.CoiReport && window.CoiReport.openProject(currentProject));
         $("closeVendorDocsBtn").addEventListener("click", closeVendorPopup);
         $("doneVendorDocsBtn").addEventListener("click", closeVendorPopup);
         $("vendorDocsOverlay").addEventListener("click", e => { if (e.target === e.currentTarget) closeVendorPopup(); });
@@ -924,6 +1039,12 @@
             if (ca) { setContractNeeded(ca.dataset.contractAction === "needed"); return; }
             const rc = e.target.closest("[data-request-coi]");
             if (rc) { requestCoi(rc.dataset.requestCoi); return; }
+            const cw = e.target.closest("[data-coi-work]");
+            if (cw) { coiAction("work"); return; }
+            const cv = e.target.closest("[data-coi-verify]");
+            if (cv) { coiAction("verify", cv.dataset.coiVerify); return; }
+            const cr = e.target.closest("[data-coi-reject]");
+            if (cr) { coiAction("reject", cr.dataset.coiReject); return; }
 
             const rv = e.target.closest("[data-reveal]");
             if (rv) {

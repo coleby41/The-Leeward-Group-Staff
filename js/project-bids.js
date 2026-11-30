@@ -723,10 +723,7 @@
         if (blank(co.Street) || blank(co.City) || blank(co.State) || blank(co.Zip)) miss.push("address");
         if (blank(co["SSN/FID"]) && !co.W9Exempt) miss.push("SSN / FID");
         if (!co.W9FilePath && !co.W9Exempt) miss.push("W-9");
-        if (!co.COIExempt) {
-            if (blank(co.COIExpiresOn)) miss.push("COI date");
-            else if (new Date(`${String(co.COIExpiresOn).slice(0, 10)}T23:59:59`) < new Date()) miss.push("COI expired");
-        }
+        // The COI isn't part of approval anymore (2026-11-30): it's asked for on award.
         const mine = new Set(v.companyTags.filter(t => String(t.company_id) === String(co.id)).map(t => String(t.tag_id)));
         const tagCats = new Set(v.tags.filter(t => mine.has(String(t.id))).map(t => String(t.category_id)));
         if (!v.categories.length || v.categories.some(c => !tagCats.has(String(c.id)))) miss.push("tags");

@@ -391,7 +391,7 @@ function isBlank(value) {
 // Returns the list of human-readable things this vendor is missing.
 // Empty array = approved.
 function missingVendorRequirements(company) {
-    if (!company) return ["Vendor name", "Street", "City", "State", "Zip", "SSN / FID", "W9", "Valid COI date"];
+    if (!company) return ["Vendor name", "Street", "City", "State", "Zip", "SSN / FID", "W9"];
 
     const missing = [];
     if (isBlank(company.Name)) missing.push("Vendor name");
@@ -403,13 +403,9 @@ function missingVendorRequirements(company) {
     if (isBlank(company["SSN/FID"]) && !company.W9Exempt) missing.push("SSN / FID");
     if (!company.W9FilePath && !company.W9Exempt) missing.push("W9");
 
-    // COI (Coleby, 2026-10-21): approved as long as there's a COI
-    // expiration date and it hasn't passed. The PDF isn't needed for
-    // approval -- Leeward asks for it when the vendor is awarded a job.
-    if (!company.COIExempt) {
-        const coiStatus = getDocStatus(company, "coi");
-        if (!coiStatus.hasDate || coiStatus.state === "expired") missing.push("Valid COI date");
-    }
+    // COI (Coleby, 2026-11-30): no longer part of approval. A vendor whose COI
+    // has expired stays Approved; the COI is asked for when they're awarded a
+    // job and checked per project while they're working (js/coi-coverage.js).
 
     if (allTagCategories.length === 0) {
         missing.push("Tags");
@@ -2093,7 +2089,7 @@ async function buildApprovalStatusReportPdf() {
                 "automatically in our system, resulting in not being automatically selected in the bid process."
             ),
             {
-                ul: ["Submitted W-9", "Valid COI", "Valid SSN / FID", "Valid Address", "Proper internal tags", "Asset Specialty", "Trade code specialty"],
+                ul: ["Submitted W-9", "Valid SSN / FID", "Valid Address", "Proper internal tags", "Asset Specialty", "Trade code specialty"],
                 italics: true,
                 margin: [0, 0, 0, 10],
             },

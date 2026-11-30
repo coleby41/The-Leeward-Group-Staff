@@ -73,6 +73,31 @@ function daysBetween(todayIso: string, targetIso: string): number {
   return Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
+// Company ids still working on at least one project, or null when the work
+// dates table isn't there yet (supabase-coi-coverage-setup.sql not run), in
+// which case every vendor is reminded like before.
+// deno-lint-ignore no-explicit-any
+async function stillWorking(supabase: any): Promise<Set<number> | null> {
+  const work = await supabase.from("vendor_project_work").select("company_id, project_id, work_completed_on");
+  if (work.error) { console.warn("vendor_project_work:", work.error.message); return null; }
+  const done = new Set((work.data || []).filter((r: { work_completed_on: string | null }) => r.work_completed_on)
+    .map((r: { company_id: number; project_id: string }) => `${r.company_id}::${r.project_id}`));
+  const [inv, asg] = await Promise.all([
+    supabase.from("bid_invites").select("company_id, bid_packages!package_id(project_id)").eq("status", "awarded"),
+    supabase.from("vendor_project_assignments").select("company_id, project_id, hidden"),
+  ]);
+  if (inv.error || asg.error) { console.warn("still working:", inv.error?.message || asg.error?.message); return null; }
+  const ids = new Set<number>();
+  for (const r of inv.data || []) {
+    const pkg = Array.isArray(r.bid_packages) ? r.bid_packages[0] : r.bid_packages;
+    if (pkg?.project_id && !done.has(`${r.company_id}::${pkg.project_id}`)) ids.add(Number(r.company_id));
+  }
+  for (const r of asg.data || []) {
+    if (!r.hidden && !done.has(`${r.company_id}::${r.project_id}`)) ids.add(Number(r.company_id));
+  }
+  return ids;
+}
+
 function formatDate(iso: string): string {
   const d = new Date(`${iso}T00:00:00Z`);
   return d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -125,6 +150,12 @@ Deno.serve(async (_req: Request) => {
     return new Response(JSON.stringify({ ok: false, error: companiesError.message }), { status: 500 });
   }
 
+  // 2b. Only vendors still working somewhere (2026-11-30, COI coverage plan):
+  // awarded or added to a project whose work isn't marked complete
+  // (vendor_project_work). A vendor whose work is all done, or who was never
+  // awarded, doesn't need a current COI -- they'll get asked on their next award.
+  const working = await stillWorking(supabase);
+
   // 3. Bucket each vendor into at most one phase for today. Exempt
   // vendors are skipped entirely -- no point reminding anyone about a COI
   // that isn't required for that vendor.
@@ -133,6 +164,7 @@ Deno.serve(async (_req: Request) => {
 
   for (const company of (companies || []) as CompanyRow[]) {
     if (company.COIExempt) continue;
+    if (working && !working.has(Number(company.id))) continue;
     const daysUntil = daysBetween(today, company.COIExpiresOn);
     let phase: Phase | null = null;
     if (daysUntil > 30 && daysUntil <= 60) phase = "60_day";

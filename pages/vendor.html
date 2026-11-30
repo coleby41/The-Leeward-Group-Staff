@@ -558,7 +558,7 @@
             </div>
             <div class="wizard-field-grid" id="vdProjectCoiRow">
                 <label class="auth-field">COI PDF<input type="file" id="vdProjectCoiFile" accept="application/pdf,.pdf"></label>
-                <label class="auth-field hidden" id="vdProjectCoiDateField">COI expiration date<input type="date" id="vdProjectCoiDate"></label>
+                <label class="auth-field hidden" id="vdProjectCoiDateField" hidden aria-hidden="true"><input type="date" id="vdProjectCoiDate" tabindex="-1"></label>
             </div>
             <p class="hidden" id="vdProjectCoiNote"></p>
             <label class="vd-pm-check" id="vdProjectEmailRow">
@@ -657,6 +657,7 @@
 <script src="/js/permission-editor.js"></script>
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
+<script src="/js/coi-coverage.js"></script>
 <script src="/js/vendor-detail.js"></script>
 
 <script>
