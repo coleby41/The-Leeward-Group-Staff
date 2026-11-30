@@ -39,7 +39,7 @@
 
   const state = {
     me: null, view: "week", cursor: new Date(), items: [], settings: null,
-    staff: [], accounts: [], projects: [], hidden: new Set(), invites: [], loadSeq: 0
+    staff: [], accounts: [], calendars: [], projects: [], hidden: new Set(), invites: [], loadSeq: 0
   };
   try { (JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]") || []).forEach((k) => state.hidden.add(k)); } catch (_) { /* none */ }
 
@@ -69,6 +69,7 @@
     const c = (key, def) => own[key] || def;
     const list = [
       { key: "mine", name: "My events", color: c("mine", COLORS.mine), def: COLORS.mine },
+      ...state.calendars.map((k) => ({ key: `c:${k.id}`, name: k.name, color: c(`c:${k.id}`, k.color), def: k.color, own: k })),
       { key: "assigned", name: "Assigned to me", color: c("assigned", COLORS.assigned), def: COLORS.assigned }
     ];
     state.accounts.forEach((a, i) => { const def = LINKED_EXTRA[i % LINKED_EXTRA.length]; list.push({ key: `linked:${a.id}`, name: a.external_account_email || a.provider_label || "Linked calendar", color: c(`linked:${a.id}`, def), def, account: a }); });
@@ -76,6 +77,12 @@
     list.push({ key: "deadlines", name: "Project deadlines", color: c("deadlines", COLORS.deadlines), def: COLORS.deadlines });
     list.push({ key: "coi", name: "COI expirations", color: c("coi", COLORS.coi), def: COLORS.coi });
     return list;
+  }
+  // Which left-panel calendar one of your own events sits on (2026-11-30).
+  const calKeyOf = (ev) => (ev && ev.staff_id === state.me && ev.calendar_id && state.calendars.some((k) => k.id === ev.calendar_id)) ? `c:${ev.calendar_id}` : "mine";
+  async function loadCalendars() {
+    const { data, error } = await sb().from("staff_calendars").select("id, name, color, created_at").order("created_at");
+    state.calendars = error ? [] : (data || []);
   }
   const colorFor = (key) => (calendarList().find((c) => c.key === key) || {}).color || COLORS.mine;
 
@@ -89,12 +96,18 @@
         <label class="cal-check" style="--c:${c.color}">
           <input type="checkbox" data-cal="${esc(c.key)}" ${state.hidden.has(c.key) ? "" : "checked"}>
           <i aria-hidden="true"></i><span>${esc(c.name)}</span>
+          ${c.own ? `<button type="button" class="cal-cal-edit" data-edit-cal="${esc(c.own.id)}" aria-label="Edit ${esc(c.name)}" title="Edit calendar">✎</button>` : ""}
         </label>`).join("")}
       ${state.accounts.length ? "" : `<button type="button" class="cal-text-btn" data-open="settings-linked">+ Link your Google calendar</button>`}`;
     $("#calSelectAll").addEventListener("change", (e) => {
       list.forEach((c) => { if (e.target.checked) state.hidden.delete(c.key); else state.hidden.add(c.key); });
       saveHidden(); renderCalendars(); render();
     });
+    box.querySelectorAll("[data-edit-cal]").forEach((b) => b.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (isPhone()) closePanel();
+      openCalendarEditor(state.calendars.find((k) => k.id === b.dataset.editCal));
+    }));
     box.querySelectorAll("[data-cal]").forEach((cb) => cb.addEventListener("change", () => {
       if (cb.checked) state.hidden.delete(cb.dataset.cal); else state.hidden.add(cb.dataset.cal);
       saveHidden(); renderCalendars(); render();
@@ -150,7 +163,7 @@
     portal.forEach((o) => {
       const ev = raw.get(o.id);
       items.push({
-        key: `p:${o.id}:${o.date}`, cal: o.kind === "assign" ? "assigned" : "mine", eventId: o.id, date: o.date,
+        key: `p:${o.id}:${o.date}`, cal: o.kind === "assign" ? "assigned" : calKeyOf(ev), eventId: o.id, date: o.date,
         title: o.title, sub: o.location, start: o.start, end: o.end, allDay: o.all_day, pending: o.pending,
         drag: ev && ev.staff_id === me ? { type: "event", ev } : null
       });
@@ -162,7 +175,7 @@
         const endDate = window.MyCalendar.addDays(date, span);
         const start = new Date(`${date}T${ev.all_day ? "00:00" : String(ev.start_time).slice(0, 5)}`);
         const end = ev.all_day ? new Date(`${window.MyCalendar.addDays(endDate, 1)}T00:00`) : new Date(`${endDate}T${String(ev.end_time || ev.start_time).slice(0, 5)}`);
-        items.push({ key: `p:${ev.id}:${date}`, cal: "mine", eventId: ev.id, date, title: ev.title, sub: "You assigned this", start, end, allDay: ev.all_day, faded: true, drag: { type: "event", ev } });
+        items.push({ key: `p:${ev.id}:${date}`, cal: calKeyOf(ev), eventId: ev.id, date, title: ev.title, sub: "You assigned this", start, end, allDay: ev.all_day, faded: true, drag: { type: "event", ev } });
       });
     });
     // Linked calendars.
@@ -732,6 +745,10 @@
       <h2>${ev ? "Edit event" : "New event"}</h2>
       <form id="calForm" class="cal-form" autocomplete="off">
         <input class="cal-title-input" name="title" maxlength="200" placeholder="Add a title" value="${esc(ev?.title || "")}" required>
+        <label>Calendar<select name="calendar_id">
+          <option value="">My events</option>
+          ${state.calendars.map((k) => `<option value="${esc(k.id)}" ${(ev ? ev.calendar_id === k.id : preset?.calendar === k.id) ? "selected" : ""}>${esc(k.name)}</option>`).join("")}
+        </select></label>
         <div class="cal-row">
           <label>Starts<input type="date" name="start_date" value="${esc(startDate)}" required></label>
           <label class="cal-t">&nbsp;<input type="time" name="start_time" value="${esc(startTime)}"></label>
@@ -867,6 +884,7 @@
         end_date: f("end_date").value || f("start_date").value, end_time: f("end_time").value,
         repeat: f("repeat").value, repeat_until: f("repeat_until").value || null, tz: TZ,
         project_id: f("project_id").value || null,
+        calendar_id: f("calendar_id").value || null,
         reminders: [...box.querySelectorAll("#calRemEdit .is-on")].map((x) => Number(x.dataset.rem)),
         organizer_attends: people.some((p) => p.role === "invite") || !people.length || f("organizer_attends").checked
       };
@@ -880,6 +898,105 @@
       } catch (err) { save.disabled = false; msg($("#calFormMsg", box), err.message, "error"); }
     });
     setTimeout(() => f("title").focus(), 50);
+  }
+
+  /* ---------------- Create menu + your own calendars (2026-11-30) ---------------- */
+
+  function closeCreateMenu() { document.querySelectorAll(".cal-create-menu").forEach((m) => m.remove()); }
+  function openCreateMenu(btn) {
+    const open = document.querySelector(".cal-create-menu");
+    closeCreateMenu();
+    if (open && open.dataset.for === btn.className) return;
+    const pick = (what) => { closeCreateMenu(); if (isPhone()) closePanel(); if (what === "calendar") openCalendarEditor(null); else openEditor(null); };
+    if (btn.classList.contains("cal-fab")) {
+      // Phone: a small sheet with the two choices.
+      const box = popup(`<h2>Create</h2>
+        <div class="cal-create-sheet">
+          <button type="button" data-what="event"><b aria-hidden="true">◷</b><span>Event<small>Add something to a calendar</small></span></button>
+          <button type="button" data-what="calendar"><b aria-hidden="true">▦</b><span>Calendar<small>Make a new calendar of your own</small></span></button>
+        </div>`, "cal-pop--create");
+      box.querySelectorAll("[data-what]").forEach((b) => b.addEventListener("click", () => { closePopup(); pick(b.dataset.what); }));
+      return;
+    }
+    const menu = document.createElement("div");
+    menu.className = "cal-create-menu";
+    menu.dataset.for = btn.className;
+    menu.setAttribute("role", "menu");
+    menu.innerHTML = `<button type="button" role="menuitem" data-what="event"><b aria-hidden="true">◷</b>Event</button>
+      <button type="button" role="menuitem" data-what="calendar"><b aria-hidden="true">▦</b>Calendar</button>`;
+    btn.insertAdjacentElement("afterend", menu);
+    menu.querySelectorAll("[data-what]").forEach((b) => b.addEventListener("click", () => pick(b.dataset.what)));
+    btn.setAttribute("aria-expanded", "true");
+    menu.querySelector("button").focus();
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".cal-create-menu, [data-create]")) { closeCreateMenu(); document.querySelectorAll("[data-create]").forEach((b) => b.setAttribute("aria-expanded", "false")); }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCreateMenu(); });
+
+  function openCalendarEditor(k) {
+    let color = k?.color || PALETTE[(state.calendars.length + 1) % PALETTE.length];
+    const box = popup(`
+      <h2>${k ? "Edit calendar" : "New calendar"}</h2>
+      <form id="calCalForm" class="cal-form" autocomplete="off">
+        <label>Name<input name="name" maxlength="60" required placeholder="e.g. Job site visits" value="${esc(k?.name || "")}"></label>
+        <div class="cal-sec"><h3>Color</h3><span class="cal-swatches" id="calCalColors" role="radiogroup" aria-label="Calendar color"></span></div>
+        <p class="cal-msg" id="calCalMsg"></p>
+        <div class="cal-actions">
+          ${k ? `<button type="button" class="cal-text-btn cal-danger-text" id="calCalDelete">Delete calendar</button>` : ""}
+          <button type="button" class="auth-button auth-button--secondary" id="calCalCancel">Cancel</button>
+          <button type="submit" class="auth-button" id="calCalSave">${k ? "Save" : "Create calendar"}</button>
+        </div>
+      </form>`, "cal-pop--calendar");
+    const form = $("#calCalForm", box);
+    const drawSw = () => {
+      $("#calCalColors", box).innerHTML = PALETTE.map((p) => `<button type="button" role="radio" aria-checked="${p.toLowerCase() === color.toLowerCase()}" aria-label="${p}" data-color="${p}" style="--s:${p}"></button>`).join("");
+      box.querySelectorAll("#calCalColors [data-color]").forEach((b) => b.addEventListener("click", () => { color = b.dataset.color; drawSw(); }));
+    };
+    drawSw();
+    $("#calCalCancel", box).addEventListener("click", closePopup);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = form.elements.name.value.trim();
+      if (!name) return;
+      const save = $("#calCalSave", box);
+      save.disabled = true;
+      msg($("#calCalMsg", box), "Saving…");
+      const q = k
+        ? sb().from("staff_calendars").update({ name, color }).eq("id", k.id).select("id, name, color, created_at").single()
+        : sb().from("staff_calendars").insert({ name, color }).select("id, name, color, created_at").single();
+      const { data, error } = await q;
+      if (error) { save.disabled = false; msg($("#calCalMsg", box), "Couldn't save the calendar. Has the calendar SQL (supabase-calendar-lists-setup.sql) been run?", "error"); return; }
+      // A color picked here replaces any older color override from Settings.
+      if (state.settings?.colors?.[`c:${data.id}`]) {
+        const colors = { ...state.settings.colors }; delete colors[`c:${data.id}`];
+        const r = await sb().from("calendar_settings").upsert({ staff_id: state.me, colors, updated_at: new Date().toISOString() }, { onConflict: "staff_id" }).select().single();
+        if (!r.error) state.settings = r.data;
+      }
+      await loadCalendars();
+      state.hidden.delete(`c:${data.id}`); saveHidden();
+      closePopup();
+      renderCalendars(); render();
+      toast(k ? "Calendar saved." : `"${data.name}" was added to your calendars.`);
+    });
+    $("#calCalDelete", box)?.addEventListener("click", async () => {
+      if (!confirmDelete(k)) return;
+      const { error } = await sb().from("staff_calendars").delete().eq("id", k.id);
+      if (error) { msg($("#calCalMsg", box), "Couldn't delete the calendar.", "error"); return; }
+      closePopup();
+      await loadCalendars();
+      await afterChange();
+      renderCalendars();
+      toast(`"${k.name}" was deleted. Its events moved to My events.`);
+    });
+    setTimeout(() => form.elements.name.focus(), 50);
+  }
+  // Two-tap delete: the button asks once, then deletes.
+  function confirmDelete(k) {
+    const b = document.getElementById("calCalDelete");
+    if (b && b.dataset.sure === "1") return true;
+    if (b) { b.dataset.sure = "1"; b.textContent = `Tap again to delete "${k.name}"`; }
+    return false;
   }
 
   async function afterChange() {
@@ -1173,6 +1290,7 @@
       state.settings = data || null;
       const { data: accts } = await sb().from("calendar_connections_status").select("*").order("created_at");
       state.accounts = accts || [];
+      await loadCalendars();
       await openSettings();
       return;
     }
@@ -1198,7 +1316,7 @@
     $("#calPrev").addEventListener("click", () => step(-1));
     $("#calNext").addEventListener("click", () => step(1));
     document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
-    document.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => { if (isPhone()) closePanel(); openEditor(null); }));
+    document.querySelectorAll("[data-create]").forEach((b) => { b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false"); b.addEventListener("click", (e) => { e.stopPropagation(); openCreateMenu(b); }); });
     $("#calSettingsBtn").addEventListener("click", () => openSettings());
     $("#calHelpBtn").addEventListener("click", openHelp);
     $("#calPanelBtn").addEventListener("click", openPanel);
@@ -1215,6 +1333,7 @@
       else if (e.key === "d") setView("day"); else if (e.key === "w") setView("week"); else if (e.key === "m") setView("month"); else if (e.key === "a") setView("agenda");
     });
 
+    await loadCalendars();
     await loadAccounts();
     refresh();
     loadInvites().catch(() => {});

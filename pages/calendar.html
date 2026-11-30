@@ -141,9 +141,9 @@
 
 
 <main class="main-content expanded cal-page">
-    <!-- Staff Calendar (js/calendar-page.js), 2026-11-20. No sidebar here, so a way back out. -->
-    <a href="/pages/dashboard.html" class="nc-back-link"
-       onclick="var r = document.referrer; if (history.length > 1 && r.startsWith(location.origin) && !/\/pages\/calendar(-settings)?(\.html)?([?#]|$)/.test(r.slice(location.origin.length))) { history.back(); return false; }">← Back</a>
+    <!-- Staff Calendar (js/calendar-page.js), 2026-11-20. No sidebar here, so a way back out.
+         2026-11-30: pinned (stays put while the page scrolls) and always goes to Home. -->
+    <a href="/pages/dashboard.html" class="nc-back-link cal-home-link">← Back to Home</a>
 
     <div class="cal-layout">
         <aside class="cal-panel" aria-label="Calendars">
@@ -173,7 +173,7 @@
             <div id="calBody" class="cal-body"><p class="cal-empty">Loading your calendar…</p></div>
         </section>
     </div>
-    <button type="button" class="cal-fab" data-create aria-label="New event">+</button>
+    <button type="button" class="cal-fab" data-create aria-label="Create">+</button>
 </main>
 
 

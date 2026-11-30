@@ -188,7 +188,16 @@ async function save(admin: Row, body: Row, staff: Row) {
     if (data.staff_id !== staff.id) return fail("Only the person who made this event can change it.", 403);
     before = data;
   }
-  const row = { ...ev, organizer_attends };
+  const row: Row = { ...ev, organizer_attends };
+  // Which of the organizer's own calendars it goes on (2026-11-30). Only set
+  // when the page sends it, so older pages don't wipe it; null = "My events".
+  if (body.event && "calendar_id" in body.event) {
+    row.calendar_id = null;
+    if (isUuid(body.event.calendar_id)) {
+      const { data: owned } = await admin.from("staff_calendars").select("id").eq("id", body.event.calendar_id).eq("staff_id", staff.id).maybeSingle();
+      if (owned) row.calendar_id = owned.id;
+    }
+  }
   const { data: saved, error } = id
     ? await admin.from("my_calendar_events").update(row).eq("id", id).select().single()
     : await admin.from("my_calendar_events").insert({ ...row, staff_id: staff.id }).select().single();
