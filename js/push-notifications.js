@@ -202,11 +202,21 @@
 
     async function start(attempts = 0) {
         if (!window.supabaseClient) { if (attempts < 50) setTimeout(() => start(attempts + 1), 200); return; }
-        const s = await state();
         // Keep this device's subscription saved under whoever is signed in now.
-        if (s === "on") {
-            try { const reg = await getRegistration(); const sub = await reg.pushManager.getSubscription(); if (sub) await save(sub); }
-            catch (err) { console.warn("Couldn't refresh the push subscription:", err); }
+        // 2026-11-30: if the phone already allowed notifications but lost its
+        // subscription (happens on iPhone after a sign-out / app reset),
+        // re-subscribe quietly so nobody has to tap "Turn on" again. When
+        // iOS has reset the permission itself, it still needs one tap.
+        if (supported && !(isIos && !standalone) && Notification.permission === "granted") {
+            try {
+                const reg = await getRegistration();
+                let sub = await reg.pushManager.getSubscription();
+                if (!sub) {
+                    const { key } = await call("public_key");
+                    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+                }
+                await save(sub);
+            } catch (err) { console.warn("Couldn't refresh the push subscription:", err); }
         }
         renderPanel();
         refreshBellRow();
