@@ -350,7 +350,7 @@
                 ${cell(coiStatus(v))}
                 <div class="pav-cell">${siteClearedPill(v)}</div>
                 <div class="pav-cell pav-cell--end">
-                    <button type="button" class="all-files-file-menu-btn" data-open-vendor="${esc(v.company_id)}" aria-label="Open ${esc(v.company_name)}">
+                    <button type="button" class="all-files-file-menu-btn" data-row-menu="${esc(v.company_id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(v.company_name)}">
                         <span class="all-files-file-menu-icon"></span>
                     </button>
                 </div>
@@ -425,13 +425,7 @@
             body += uploadForm(Boolean(original || signed));
             if (window.ContractBuilder && (original || signed)) body += `<div class="pav-btn-row"><button type="button" class="pav-link-btn" data-contract-generate>Generate a contract instead</button></div>`;
         }
-        return `<div class="pav-doc">
-            <div class="pav-doc-head">
-                <div><span class="pav-doc-title">Contract</span><span class="pav-sub">This project only · saves to Files › Contracts &amp; Procurement › Vendors</span></div>
-                ${badge(st.text, st.tone)}
-            </div>
-            ${body}
-        </div>`;
+        return accRow("contract", "Contract", st, body);
     }
 
     // The upload form (a contract made outside the portal).
@@ -451,15 +445,10 @@
 
     function w9Section(v) {
         const st = w9Status(v);
-        return `<div class="pav-doc">
-            <div class="pav-doc-head">
-                <div><span class="pav-doc-title">W-9</span><span class="pav-sub">From the vendor record · same on every job</span></div>
-                ${badge(st.text, st.tone)}
-            </div>
-            ${v.w9_file_path
-                ? fileRow(null, `W-9${v.w9_updated_at ? ` · updated ${fmtDay(v.w9_updated_at)}` : ""}`, viewBtns("w9", v.company_id))
-                : `<p class="pav-note">${v.w9_exempt ? "This vendor is W-9 exempt." : "No W-9 on the vendor record. Add it on the vendor page, or the vendor can upload it in the Vendor Portal."}</p>`}
-        </div>`;
+        const body = v.w9_file_path
+            ? fileRow(null, `W-9${v.w9_updated_at ? ` · updated ${fmtDay(v.w9_updated_at)}` : ""}`, viewBtns("w9", v.company_id)) + `<p class="pav-note">From the vendor record, same on every job.</p>`
+            : `<p class="pav-note">${v.w9_exempt ? "This vendor is W-9 exempt." : "No W-9 on the vendor record. Add it on the vendor page, or the vendor can upload it in the Vendor Portal."}</p>`;
+        return accRow("w9", "W-9", { ...st, meta: st.meta || (v.w9_file_path ? "From the vendor record" : "") }, body);
     }
 
     function coiSection(v) {
@@ -478,13 +467,7 @@
             body = `<p class="pav-note">${v.coi_requested_at ? `Asked ${fmtDay(v.coi_requested_at)} · not uploaded yet.` : "Not uploaded yet. The vendor uploads it in the Vendor Portal under My Projects."}</p>`;
         }
         if (canRequest) body += `<div class="pav-btn-row"><button type="button" class="auth-button" data-request-coi="${esc(v.awarded_invite_id)}">${v.coi_requested_at ? "Request COI Again" : "Request COI"}</button></div>`;
-        return `<div class="pav-doc">
-            <div class="pav-doc-head">
-                <div><span class="pav-doc-title">COI</span><span class="pav-sub">PDF for this project · ${esc(company)}</span></div>
-                ${badge(st.text, st.tone)}
-            </div>
-            ${body}
-        </div>`;
+        return accRow("coi", "Insurance", st, body);
     }
 
     // COI section with certificates and work dates (2026-11-30).
@@ -527,13 +510,7 @@
         else if (isPending(v)) body += `<p class="pav-note">Asked for once the vendor is awarded.</p>`;
         else body += `<p class="pav-note">${v.coi_requested_at ? `Asked ${fmtDay(v.coi_requested_at)} · not uploaded yet.` : "Not uploaded yet. The vendor uploads it in the Vendor Portal under My Projects."}</p>`;
         if (canRequest) body += `<div class="pav-btn-row"><button type="button" class="auth-button" data-request-coi="${esc(v.awarded_invite_id)}">${certs.length ? "Request renewed COI" : v.coi_requested_at ? "Request COI Again" : "Request COI"}</button></div>`;
-        return `<div class="pav-doc">
-            <div class="pav-doc-head">
-                <div><span class="pav-doc-title">COI</span><span class="pav-sub">This project · General Liability dates</span></div>
-                ${badge(st.text, st.tone)}
-            </div>
-            ${body}
-        </div>`;
+        return accRow("coi", "Insurance", st, body);
     }
 
     async function coiAction(kind, id) {
@@ -570,18 +547,117 @@
         setPopupMessage(kind === "work" ? "Work dates saved." : kind === "reject" ? "Sent back. The vendor sees your note in the Vendor Portal." : "COI verified.", "success");
     }
 
+    /* ---------- vendor popup: one row per item, click to open (2026-11-30) ---------- */
+
+    let openSection = null;   // "contract" | "w9" | "coi" | null
+
+    const TONE_TEXT = { ok: "pav-acc-status--ok", warn: "pav-acc-status--warn", bad: "pav-acc-status--bad", missing: "", na: "" };
+    function accMark(tone) {
+        if (tone === "ok") return `<span class="pav-acc-mark pav-acc-mark--ok"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>`;
+        if (tone === "bad") return `<span class="pav-acc-mark pav-acc-mark--bad" aria-hidden="true">!</span>`;
+        if (tone === "na") return `<span class="pav-acc-mark pav-acc-mark--na" aria-hidden="true">–</span>`;
+        return `<span class="pav-acc-mark ${tone === "warn" ? "pav-acc-mark--warn" : ""}"></span>`;
+    }
+    function accRow(key, label, st, body) {
+        const open = openSection === key;
+        return `<div class="pav-acc${open ? " is-open" : ""}">
+            <button type="button" class="pav-acc-row" data-acc="${key}" aria-expanded="${open}">
+                ${accMark(st.tone)}
+                <span class="pav-acc-title">${esc(label)}</span>
+                <span class="pav-acc-sum">${esc(st.meta || "")}</span>
+                <span class="pav-acc-status ${TONE_TEXT[st.tone] || ""}">${esc(st.text)}</span>
+                <svg class="pav-acc-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            ${open ? `<div class="pav-acc-body">${body}</div>` : ""}
+        </div>`;
+    }
+    // Opens on the first item that needs something, or stays closed.
+    function defaultSection(v) {
+        const items = [["contract", contractStatus(v)], ["w9", w9Status(v)], ["coi", coiStatus(v)]];
+        const need = items.find(([, st]) => ["bad", "warn", "missing"].includes(st.tone));
+        return need ? need[0] : null;
+    }
+
     function renderVendorPopup() {
         const v = vendors.find(x => String(x.company_id) === String(openVendorId));
         if (!v) { closeVendorPopup(); return; }
         $("vendorDocsTitle").textContent = v.company_name;
-        $("vendorDocsSub").textContent = [v.sources.map(s => SOURCE_LABELS[s]).join(" · "), v.scope ? `Scope: ${v.scope}` : ""].filter(Boolean).join(" · ");
+        $("vendorDocsSub").textContent = [v.sources.map(s => SOURCE_LABELS[s]).join(" · "), v.scope || ""].filter(Boolean).join(" · ");
         $("vendorDocsVendorLink").href = `/pages/vendor.html?id=${encodeURIComponent(v.company_id)}`;
-        $("vendorDocsBody").innerHTML = `<div class="pav-doc-stack">${contractSection(v)}${w9Section(v)}${coiSection(v)}</div>`;
+        const site = siteClearance(v);
+        const pill = $("vendorDocsSite");
+        if (pill) {
+            pill.textContent = isPending(v) ? "Pending award" : site.done ? "Work complete" : site.yes ? "Cleared for site" : "Not cleared for site";
+            pill.className = `pav-site-pill ${isPending(v) || site.done ? "" : site.yes ? "pav-site-pill--yes" : "pav-site-pill--no"}`;
+        }
+        $("vendorDocsBody").innerHTML = `<div class="pav-acc-list">${contractSection(v)}${w9Section(v)}${coiSection(v)}</div>`;
         $("contractUploadForm")?.addEventListener("submit", uploadContract);
     }
 
-    function openVendorPopup(companyId) {
+    /* ---------- three-dots menu: what can be done for this vendor right now ---------- */
+
+    let rowMenu = null;
+    function closeRowMenu() {
+        if (!rowMenu) return;
+        rowMenu.el.remove();
+        rowMenu.btn.setAttribute("aria-expanded", "false");
+        rowMenu = null;
+    }
+    function rowMenuItems(v) {
+        const items = [{ act: "open", label: "Open details", strong: true }];
+        if (isPending(v)) return items.concat([{ divider: true }, { act: "vendor", label: "Open vendor page" }]);
+        const certs = coi.ready ? certsFor(v) : [];
+        const canVerify = can("projects.manage_bid_invites") || can("vendors.add_edit_vendor");
+        if (canVerify && certs.some(c => c.status === "pending")) items.push({ act: "review", label: "Review COI" });
+        const ct = contractStatus(v);
+        if (ct.tone === "missing") items.push({ act: "contract", label: "Add contract" });
+        if (coi.ready) items.push({ act: "work", label: "Set work dates" });
+        if (v.awarded_invite_id && can("projects.manage_bid_invites") && !v.coi_exempt) items.push({ act: "request", label: certs.length ? "Request renewed COI" : "Request COI" });
+        return items.concat([{ divider: true }, { act: "vendor", label: "Open vendor page" }]);
+    }
+    function openRowMenu(btn) {
+        const id = btn.dataset.rowMenu;
+        if (rowMenu && rowMenu.id === id) { closeRowMenu(); return; }
+        closeRowMenu();
+        const v = vendors.find(x => String(x.company_id) === String(id));
+        if (!v) return;
+        const el = document.createElement("div");
+        el.className = "pav-menu";
+        el.setAttribute("role", "menu");
+        el.setAttribute("aria-label", `Actions for ${v.company_name}`);
+        el.innerHTML = rowMenuItems(v).map(i => i.divider ? `<div class="pav-menu-sep" role="separator"></div>`
+            : `<button type="button" role="menuitem" class="pav-menu-item${i.strong ? " pav-menu-item--strong" : ""}" data-menu-act="${i.act}">${esc(i.label)}</button>`).join("");
+        document.body.appendChild(el);
+        const r = btn.getBoundingClientRect();
+        const below = window.innerHeight - r.bottom > el.offsetHeight + 12;
+        // Fixed to the window (the page scrolls inside a container); any scroll closes it.
+        el.style.top = `${below ? r.bottom + 6 : r.top - el.offsetHeight - 6}px`;
+        el.style.left = `${Math.max(8, r.right - el.offsetWidth)}px`;
+        btn.setAttribute("aria-expanded", "true");
+        rowMenu = { el, btn, id };
+        el.addEventListener("click", e => {
+            const b = e.target.closest("[data-menu-act]");
+            if (!b) return;
+            const act = b.dataset.menuAct;
+            closeRowMenu();
+            rowMenuAction(act, v);
+        });
+        el.querySelector("button")?.focus();
+    }
+    function rowMenuAction(act, v) {
+        if (act === "vendor") { window.location.href = `/pages/vendor.html?id=${encodeURIComponent(v.company_id)}`; return; }
+        if (act === "open") { openVendorPopup(v.company_id); return; }
+        if (act === "contract") { openVendorPopup(v.company_id, "contract"); return; }
+        openVendorPopup(v.company_id, "coi");
+        if (act === "request") requestCoi(v.awarded_invite_id);
+        if (act === "work") coiAction("work");
+        if (act === "review") { const c = certsFor(v).find(x => x.status === "pending"); if (c) coiAction("verify", c.id); }
+    }
+
+    function openVendorPopup(companyId, section) {
         openVendorId = companyId;
+        const ov = vendors.find(x => String(x.company_id) === String(companyId));
+        openSection = section !== undefined ? section : (ov ? defaultSection(ov) : null);
         setPopupMessage("");
         renderVendorPopup();
         $("vendorDocsOverlay").classList.remove("hidden");
@@ -1075,7 +1151,15 @@
         $("deleteRecordConfirmNameInput").addEventListener("input", updateDeleteBtn);
         $("deleteRecordConfirmUnderstandCheckbox").addEventListener("change", updateDeleteBtn);
 
+        document.addEventListener("keydown", e => { if (e.key === "Escape" && rowMenu) { const b = rowMenu.btn; closeRowMenu(); b.focus(); } });
+        window.addEventListener("resize", closeRowMenu);
+        window.addEventListener("scroll", e => { if (rowMenu && !(e.target.closest && e.target.closest(".pav-menu"))) closeRowMenu(); }, true);
         document.addEventListener("click", e => {
+            const rm = e.target.closest("[data-row-menu]");
+            if (rm) { openRowMenu(rm); return; }
+            if (rowMenu && !e.target.closest(".pav-menu")) closeRowMenu();
+            const acc = e.target.closest("[data-acc]");
+            if (acc) { openSection = openSection === acc.dataset.acc ? null : acc.dataset.acc; renderVendorPopup(); return; }
             const open = e.target.closest("[data-open-vendor]");
             if (open) { openVendorPopup(open.dataset.openVendor); return; }
             const row = e.target.closest(".pav-row[data-vendor]");

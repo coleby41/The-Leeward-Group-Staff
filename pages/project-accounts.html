@@ -251,19 +251,20 @@
      js/project-accounts.js (renderVendorPopup). On a phone it's a bottom
      sheet over a blurred page (.popup-overlay--blur). -->
 <div class="popup-overlay popup-overlay--blur hidden" id="vendorDocsOverlay">
-    <div class="popup pav-popup" role="dialog" aria-modal="true" aria-labelledby="vendorDocsTitle">
+    <div class="popup pav-popup pav-popup--clean" role="dialog" aria-modal="true" aria-labelledby="vendorDocsTitle">
         <div class="pav-popup-head">
             <div>
                 <h2 id="vendorDocsTitle">Vendor</h2>
                 <span class="pav-sub" id="vendorDocsSub"></span>
             </div>
+            <span class="pav-site-pill" id="vendorDocsSite"></span>
             <button type="button" class="pav-close-btn" id="closeVendorDocsBtn" aria-label="Close">✕</button>
         </div>
         <div id="vendorDocsBody"></div>
         <p class="auth-message" id="vendorDocsMessage" role="status"></p>
         <div class="popup-buttons pav-popup-foot">
             <a href="#" class="pav-link" id="vendorDocsVendorLink">Open vendor page</a>
-            <button type="button" class="auth-button auth-button--secondary sheet-close" id="doneVendorDocsBtn">Close</button>
+            <button type="button" class="auth-button sheet-close" id="doneVendorDocsBtn">Done</button>
         </div>
     </div>
 </div>
