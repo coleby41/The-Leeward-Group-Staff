@@ -7,7 +7,8 @@
    the same order. Coverage only, no dollar amounts.
 
      CoiReport.openProject(project)   Project › Accounts › Coverage report
-     CoiReport.openAll()              Vendors › Generate A Report › COI Coverage
+     CoiReport.openAll()              Vendors › Generate a report › COI coverage
+                                      (every vendor, Active projects only, every certificate)
 
    Preview → Print, Download, or Save. Save keeps the PDF in the database
    (generated_reports.file_path, "generated-reports" bucket). Nothing shows
@@ -164,12 +165,86 @@
         return { rows, missing, skipped };
     }
 
+    // Supabase returns 1,000 rows at a time.
+    async function all(table, columns, filter) {
+        const out = [];
+        for (let from = 0; ; from += 1000) {
+            let q = db().from(table).select(columns).range(from, from + 999);
+            if (filter) q = filter(q);
+            const { data, error } = await q;
+            if (error) throw error;
+            out.push(...(data || []));
+            if (!data || data.length < 1000) break;
+        }
+        return out;
+    }
+
+    // All-vendors report (Coleby, 2026-12-01): every vendor, checked on every
+    // ACTIVE project they're on (Onboarding, On Hold, Completed and Archived
+    // projects are left out). Vendors on no active project are still listed.
+    // Every certificate on file is attached, first page only.
+    async function gatherAllVendors() {
+        let companies, certs, projects;
+        try {
+            [companies, certs, projects] = await Promise.all([
+                all("Companies", 'id, Name, FriendlyName, "COIExempt", "COIExemptBy", "COIExemptAt"'),
+                all("vendor_cois", "*"),
+                all("projects", "id, name, project_code, status"),
+            ]);
+        } catch (err) {
+            throw new Error(/vendor_cois|COIExemptBy/.test(err.message || "") ? "Run sql/supabase-coi-coverage-setup.sql in Supabase first." : err.message);
+        }
+        const active = projects.filter(p => String(p.status || "").toLowerCase() === "active");
+        const activeIds = new Set(active.map(p => String(p.id)));
+        const prBy = new Map(active.map(p => [String(p.id), p]));
+        const pairs = (await workingPairs(null)).filter(p => activeIds.has(p.project_id));
+        const work = active.length ? await all("vendor_project_work", "*", q => q.in("project_id", [...activeIds])) : [];
+        const workBy = new Map(work.map(w => [`${w.company_id}::${w.project_id}`, w]));
+        const certsBy = new Map();
+        certs.forEach(c => { const k = Number(c.company_id); if (!certsBy.has(k)) certsBy.set(k, []); certsBy.get(k).push(c); });
+        certsBy.forEach(list => list.sort((a, b) => String(a.gl_effective_on || a.uploaded_at).localeCompare(String(b.gl_effective_on || b.uploaded_at))));
+        const pairsBy = new Map();
+        pairs.forEach(p => { if (!pairsBy.has(p.company_id)) pairsBy.set(p.company_id, []); pairsBy.get(p.company_id).push(p); });
+
+        const nameOf = co => co.FriendlyName || co.Name || "Vendor";
+        const vendors = companies.slice().sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+        const rows = [];
+        const attach = [];
+        vendors.forEach(co => {
+            const id = Number(co.id);
+            const mine = certsBy.get(id) || [];
+            const onJobs = (pairsBy.get(id) || []).sort((a, b) => String(prBy.get(a.project_id).name).localeCompare(String(prBy.get(b.project_id).name)));
+            let firstRow = null;
+            onJobs.forEach(pair => {
+                const w = workBy.get(`${id}::${pair.project_id}`) || null;
+                const site = C().onSite(w);
+                const projCerts = mine.filter(c => String(c.project_id) === pair.project_id);
+                const row = { company: co, name: nameOf(co), project: prBy.get(pair.project_id), scope: [...pair.scopes].join(", "), work: w, site, certs: projCerts,
+                    result: rowResult(projCerts, site, Boolean(co.COIExempt)) };
+                rows.push(row);
+                if (!firstRow) firstRow = row;
+            });
+            if (!onJobs.length) {
+                const row = { company: co, name: nameOf(co), project: null, scope: "", work: null, site: null, certs: mine,
+                    result: { key: co.COIExempt ? "exempt" : "unassigned", label: co.COIExempt ? "Exempt" : "Not on an active project", listed: mine } };
+                rows.push(row);
+                firstRow = row;
+            }
+            mine.forEach(c => attach.push({ row: firstRow, cert: c }));   // every certificate we have
+        });
+        return { rows, attach, activeCount: active.length, vendorCount: vendors.length };
+    }
+
     /* ---------- certificate PDFs ---------- */
 
-    async function certificatePdfs(rows) {
+    // Certificates to attach, in order. `rows` are report rows (their listed
+    // certificates) or, with `explicit`, a ready list of { row, cert }.
+    async function certificatePdfs(rows, explicit) {
         const order = [];
         const seen = new Set();
-        rows.forEach(r => r.result.listed.forEach(c => { if (c.file_id && !seen.has(String(c.file_id))) { seen.add(String(c.file_id)); order.push({ row: r, cert: c }); } }));
+        const push = (r, c) => { if (c.file_id && !seen.has(String(c.file_id))) { seen.add(String(c.file_id)); order.push({ row: r, cert: c }); } };
+        if (explicit) explicit.forEach(o => push(o.row, o.cert));
+        else rows.forEach(r => r.result.listed.forEach(c => push(r, c)));
         if (!order.length) return [];
         const { data: files } = await db().from("project_files").select("id, file_name, bucket, storage_path").in("id", order.map(o => o.cert.file_id));
         const fileBy = new Map((files || []).map(f => [String(f.id), f]));
@@ -184,9 +259,10 @@
                     if (res && res.ok) bytes = await res.arrayBuffer();
                 } catch (e) { console.warn("certificate download failed:", e); }
             }
-            let pages = 1;
+            // Only the first page of each certificate goes in (Coleby, 2026-12-01).
+            const pages = 1;
             if (bytes) {
-                try { pages = (await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount(); }
+                try { await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true }); }
                 catch (e) { bytes = null; }
             }
             out.push({ ...o, file: f, bytes, pages });
@@ -312,20 +388,32 @@
         };
     }
 
-    function allDoc({ from, to, rows, missing, id, who, logo, certPdfs, summaryPages }) {
-        const s = summaryCounts(rows);
-        const vendors = new Set(rows.map(r => r.company.id)).size;
-        const projects = new Set(rows.map(r => r.project.id)).size;
+    function allDoc({ rows, activeCount, vendorCount, id, who, logo, certPdfs, summaryPages }) {
+        const assigned = rows.filter(r => r.project);
+        const s = summaryCounts(assigned);
+        const unassigned = rows.filter(r => !r.project).length;
+        const onJobVendors = new Set(assigned.map(r => r.company.id)).size;
         const list = attachmentList(certPdfs, summaryPages + 1);
         const W = 692;
-        const body = [[th("Vendor"), th("Project"), th("On site"), th("Certificate(s) covering that time"), th("Result")]];
+        const certCell = r => {
+            if (r.project) return certLines(r);
+            if (r.company.COIExempt) return certLines(r);
+            if (!r.certs.length) return [{ text: "No certificates on file", fontSize: 9.5, italics: true }];
+            return r.certs.flatMap((c, i) => [
+                { text: C().isDay(c.gl_effective_on) && C().isDay(c.gl_expires_on) ? `${fmt(c.gl_effective_on)} – ${fmt(c.gl_expires_on)}` : "Policy dates not entered", fontSize: 9.5, margin: [0, i ? 3 : 0, 0, 0] },
+                cellSub(c.status === "verified" ? `Verified${c.verified_by_name ? ` by ${c.verified_by_name}` : ""}` : c.status === "rejected" ? "Sent back" : "Not verified yet"),
+            ]);
+        };
+        const body = [[th("Vendor"), th("Active project"), th("On site"), th("Certificate(s)"), th("Result")]];
         let last = null;
         rows.forEach(r => {
             const first = last !== r.company.id; last = r.company.id;
             body.push([
                 first ? [{ text: r.name, bold: true, fontSize: 9.5 }] : { text: "" },
-                [{ text: r.project.name, fontSize: 9.5 }, cellSub(r.scope || "")],
-                siteCell(r), certLines(r), resultCell(r),
+                r.project ? [{ text: r.project.name, fontSize: 9.5 }, cellSub(r.scope || "")] : [{ text: "Not assigned to an active project", fontSize: 9.5, italics: true, color: "#4b5563" }],
+                r.project ? siteCell(r) : { text: "—", fontSize: 9.5, color: "#4b5563" },
+                certCell(r),
+                r.project ? resultCell(r) : [{ text: r.result.label, bold: true, fontSize: 9.5, color: "#4b5563" }],
             ]);
         });
         return {
@@ -335,19 +423,28 @@
                 letterhead(logo, W),
                 { text: "Certificate of Insurance Coverage Report – All Vendors", bold: true, fontSize: 16, alignment: "center", margin: [0, 0, 0, 3] },
                 { text: `Report ID: ${id} · Generated: ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })} · Prepared by: ${who}`, fontSize: 8.5, color: "#6B7280", alignment: "center", margin: [0, 0, 0, 10] },
-                { table: { widths: ["*", "*", "*", "*"], body: [[
-                    { stack: [cellSub("Period"), { text: range(from, to), bold: true }] },
-                    { stack: [cellSub("Projects"), { text: `${plural(projects, "project", "projects")}` }] },
-                    { stack: [cellSub("Vendors"), { text: `Everyone on site in this period (${vendors})` }] },
+                { table: { widths: ["*"], body: [[{ text: [
+                    { text: "Only Active projects are listed. ", bold: true },
+                    "Projects that are Onboarding, On Hold, Completed or Archived are not in this report. See the Help Center (Projects guide) for how project statuses work.",
+                ], fontSize: 9.5, color: "#7c2d12", fillColor: "#fff7ed" }]] }, layout: { hLineColor: () => "#fdba74", vLineColor: () => "#fdba74", paddingTop: () => 7, paddingBottom: () => 7, paddingLeft: () => 10, paddingRight: () => 10 }, margin: [0, 0, 0, 10] },
+                { table: { widths: ["*", "*", "*"], body: [[
+                    { stack: [cellSub("Projects"), { text: `Active only (${activeCount})`, bold: true }] },
+                    { stack: [cellSub("Vendors"), { text: `All vendors (${vendorCount})` }] },
                     { stack: [cellSub("Coverage checked"), { text: "Commercial General Liability" }] },
                 ]] }, layout: { hLineColor: "#d1d5db", vLineWidth: () => 0, paddingTop: () => 6, paddingBottom: () => 6, paddingLeft: () => 8 }, margin: [0, 0, 0, 10] },
-                { text: [{ text: "Summary. ", bold: true }, `${plural(vendors, "vendor was", "vendors were")} on site during the period, across ${plural(s.total, "project assignment", "project assignments")}. ${s.covered} ${s.covered === 1 ? "was" : "were"} covered for every day on site${s.exempt ? `, ${s.exempt} ${s.exempt === 1 ? "was" : "were"} exempt` : ""}${s.gaps ? `, and ${s.gaps} had a gap or no verified certificate` : ""}.`], margin: [0, 0, 0, 8] },
-                rows.length ? {
-                    table: { headerRows: 1, widths: [120, 130, 95, "*", 80], dontBreakRows: true, body },
+                { text: [{ text: "Summary. ", bold: true },
+                    `${plural(vendorCount, "vendor", "vendors")} on file. ${onJobVendors} ${onJobVendors === 1 ? "is" : "are"} on at least one active project, across ${plural(s.total, "project assignment", "project assignments")}: `,
+                    `${s.covered} covered for every day on site`,
+                    s.exempt ? `, ${s.exempt} exempt` : "",
+                    s.gaps ? `, ${s.gaps} with a gap or no verified certificate` : "",
+                    s.nodates ? `, ${s.nodates} with no work dates yet` : "",
+                    `. ${plural(unassigned, "vendor isn't", "vendors aren't")} assigned to any active project; ${unassigned === 1 ? "its" : "their"} certificates on file are still listed and attached.`,
+                ], margin: [0, 0, 0, 8] },
+                {
+                    table: { headerRows: 1, widths: [120, 130, 95, "*", 90], dontBreakRows: true, body },
                     layout: { hLineWidth: (i) => (i === 1 ? 1.2 : 0.75), hLineColor: (i) => (i === 1 ? "#1f2937" : "#d1d5db"), vLineWidth: () => 0, paddingTop: () => 5, paddingBottom: () => 5 },
-                } : { text: "No vendors with work dates were on site during this period.", italics: true },
-                { text: "Policy dates were entered by each vendor and verified by Leeward staff.", fontSize: 9, color: "#4b5563", margin: [0, 8, 0, 0] },
-                ...(missing.length ? [{ text: `Not in this report — on a project but no work start date yet: ${missing.map(m => `${m.name} (${m.project.name})`).join(", ")}.`, fontSize: 9, color: "#4b5563", margin: [0, 4, 0, 0] }] : []),
+                },
+                { text: "Policy dates were entered by each vendor and verified by Leeward staff. Each attached certificate is its first page only.", fontSize: 9, color: "#4b5563", margin: [0, 8, 0, 0] },
                 { text: "Attached certificates", bold: true, fontSize: 12, margin: [0, 12, 0, 3] },
                 certPdfs.length
                     ? { columns: [0, 1, 2, 3].map(col => ({ stack: list.filter((_, i) => i % 4 === col).map(t => ({ text: t, fontSize: 9 })) })) }
@@ -363,7 +460,7 @@
 
     // Summary pages + every certificate, with "title / Page X of Y" on every page.
     async function build(makeDoc, args, title) {
-        const certPdfs = await certificatePdfs(args.rows);
+        const certPdfs = await certificatePdfs(args.rows, args.attach);
         // First pass to learn how many summary pages there are (the attachment
         // list's page numbers depend on it), then the real one.
         const L = window.PDFLib;
@@ -384,7 +481,8 @@
                 continue;
             }
             const src = await L.PDFDocument.load(c.bytes, { ignoreEncryption: true });
-            (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
+            const [first] = await out.copyPages(src, [0]);   // first page only
+            out.addPage(first);
         }
         const font = await out.embedFont(L.StandardFonts.Helvetica);
         const pages = out.getPages();
@@ -501,29 +599,51 @@
         }
     }
 
-    // The mass report: pick a date range first (default: this calendar year).
+    // The all-vendors report: confirm first (it lists Active projects only).
+    function confirmAll() {
+        return new Promise(resolve => {
+            const o = document.createElement("div");
+            o.className = "popup-overlay coi-report-pop";
+            o.innerHTML = `
+                <div class="popup workbook-popup coi-confirm" role="dialog" aria-modal="true" aria-labelledby="coiAllTitle">
+                    <h2 id="coiAllTitle">COI coverage report · all vendors</h2>
+                    <p class="auth-inline-copy" style="margin:0">Every vendor on file, checked against their General Liability certificates on each active project they're on. Vendors who aren't on an active project are listed too. Every certificate we have is attached (first page only).</p>
+                    <div class="coi-banner" role="note"><strong>Only Active projects are listed.</strong> Projects that are Onboarding, On Hold, Completed or Archived are not in this report. <a href="/pages/projects-help.html" target="_blank" rel="noopener">See the Help Center</a>.</div>
+                    <div class="popup-buttons">
+                        <button type="button" class="auth-button auth-button--secondary" data-c="no">Cancel</button>
+                        <button type="button" class="auth-button" data-c="yes">Build report</button>
+                    </div>
+                </div>`;
+            document.body.appendChild(o);
+            document.body.classList.add("popup-active");
+            const done = v => { o.remove(); if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active"); document.removeEventListener("keydown", onKey); resolve(v); };
+            const onKey = e => { if (e.key === "Escape") done(false); };
+            document.addEventListener("keydown", onKey);
+            o.addEventListener("click", e => {
+                if (e.target === o) done(false);
+                const b = e.target.closest("[data-c]");
+                if (b) done(b.dataset.c === "yes");
+            });
+            o.querySelector('[data-c="yes"]').focus();
+        });
+    }
+
     async function openAll() {
         if (!C()) return;
-        const y = C().today().slice(0, 4);
-        const picked = await C().askDates({
-            title: "COI coverage report", from: `${y}-01-01`, to: `${y}-12-31`, submit: "Build report",
-            intro: "Every vendor on site during these dates, on every project, with their certificates attached. Auditors usually check one policy year at a time.",
-        });
-        if (!picked) return;
-        const busy = busyPopup("Collecting vendors and certificates…");
+        if (!(await confirmAll())) return;
+        const busy = busyPopup("Collecting every vendor and certificate…");
         try {
             await libs();
-            const data = await gather({ from: picked.from, to: picked.to });
-            busy.set("Attaching the certificates…");
+            const data = await gatherAllVendors();
+            busy.set(`Attaching ${plural(data.attach.length, "certificate", "certificates")}…`);
             const id = reportId();
-            const res = await build(allDoc, { from: picked.from, to: picked.to, ...data, id, who: staff().name, logo: await logoDataUrl() },
-                `COI Coverage Report – All Vendors, ${range(picked.from, picked.to)}`);
-            await logReport(id, "coi_coverage_all", { from: picked.from, to: picked.to, rows: data.rows.length, certificates: res.certificates });
+            const res = await build(allDoc, { ...data, id, who: staff().name, logo: await logoDataUrl() }, "COI Coverage Report – All Vendors, Active Projects");
+            await logReport(id, "coi_coverage_all", { active_projects: data.activeCount, vendors: data.vendorCount, certificates: res.certificates });
             busy.close();
             previewPopup({
                 id, bytes: res.bytes, heading: "COI coverage report · all vendors",
-                sub: `${range(picked.from, picked.to)} · ${plural(data.rows.length, "assignment", "assignments")} · ${plural(res.certificates, "certificate", "certificates")} attached · ${plural(res.pages, "page", "pages")}`,
-                fileName: `COI-Coverage-All-Vendors-${picked.from}-to-${picked.to}.pdf`,
+                sub: `Active projects only · ${plural(data.vendorCount, "vendor", "vendors")} · ${plural(res.certificates, "certificate", "certificates")} attached · ${plural(res.pages, "page", "pages")}`,
+                fileName: `COI-Coverage-All-Vendors-${C().today()}.pdf`,
             });
         } catch (err) {
             busy.close();
