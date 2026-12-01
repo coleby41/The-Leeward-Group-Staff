@@ -260,11 +260,7 @@
                 } catch (e) { console.warn("certificate download failed:", e); }
             }
             // Only the first page of each certificate goes in (Coleby, 2026-12-01).
-            const pages = 1;
-            if (bytes) {
-                try { await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true }); }
-                catch (e) { bytes = null; }
-            }
+            const pages = 1;   // unreadable PDFs are handled in build() and get a note page
             out.push({ ...o, file: f, bytes, pages });
         }
         return out;
@@ -473,18 +469,37 @@
             summaryPages = n;
         }
         const out = await L.PDFDocument.load(bytes);
+        const helv = await out.embedFont(L.StandardFonts.Helvetica);
+        const notePage = (c, why) => {
+            const page = out.addPage([612, 792]);
+            page.drawText(`${c.row.name}`, { x: 50, y: 720, size: 14, font: helv });
+            page.drawText(why, { x: 50, y: 698, size: 11, font: helv, color: L.rgb(0.3, 0.3, 0.3) });
+            page.drawText(`File: ${c.file ? c.file.file_name : "deleted"}`.slice(0, 95), { x: 50, y: 680, size: 10, font: helv, color: L.rgb(0.3, 0.3, 0.3) });
+            page.drawText("Open it from the project's Files (Contracts & Procurement > Vendors) to print it.", { x: 50, y: 662, size: 10, font: helv, color: L.rgb(0.3, 0.3, 0.3) });
+        };
+        // One certificate at a time: a locked or unusual PDF only costs its own
+        // page, never the whole report (2026-12-01).
         for (const c of certPdfs) {
-            if (!c.bytes) {
-                const page = out.addPage([612, 792]);
-                const font = await out.embedFont(L.StandardFonts.Helvetica);
-                page.drawText(`${c.row.name}: certificate file missing (${c.file ? c.file.file_name : "deleted"}).`, { x: 50, y: 720, size: 11, font });
-                continue;
+            if (!c.bytes) { notePage(c, "Certificate file missing."); continue; }
+            let done = false;
+            try {
+                const src = await L.PDFDocument.load(c.bytes, { ignoreEncryption: true });
+                if (src.getPageCount() > 0) {
+                    const [first] = await out.copyPages(src, [0]);   // first page only
+                    if (first) { out.addPage(first); done = true; }
+                }
+            } catch (e) { console.warn("copy failed, trying embed:", c.file && c.file.file_name, e); }
+            if (!done) {
+                try {
+                    const [emb] = await out.embedPdf(c.bytes, [0]);
+                    const page = out.addPage([emb.width, emb.height]);
+                    page.drawPage(emb);
+                    done = true;
+                } catch (e) { console.warn("embed failed:", c.file && c.file.file_name, e); }
             }
-            const src = await L.PDFDocument.load(c.bytes, { ignoreEncryption: true });
-            const [first] = await out.copyPages(src, [0]);   // first page only
-            out.addPage(first);
+            if (!done) notePage(c, "This certificate's PDF couldn't be attached automatically (it may be locked).");
         }
-        const font = await out.embedFont(L.StandardFonts.Helvetica);
+        const font = helv;
         const pages = out.getPages();
         pages.forEach((p, i) => {
             const { width } = p.getSize();
