@@ -922,50 +922,32 @@
 
 <!-- Start A Report Modal -->
 <div class="popup-overlay hidden" id="startReportModalOverlay">
-    <div class="popup workbook-popup start-report-popup">
+    <div class="popup workbook-popup start-report-popup rpt-pick" role="dialog" aria-modal="true" aria-labelledby="rptPickTitle">
 
-        <div class="wizard-topbar">
-            <button type="button" class="wizard-topbar-link" id="cancelStartReportBtn">&lsaquo; Cancel</button>
+        <div class="rpt-head">
+            <div>
+                <h2 id="rptPickTitle">Generate a report</h2>
+                <p>Pick a report. Each one opens a preview before you download it.</p>
+            </div>
+            <button type="button" class="rpt-close" id="cancelStartReportBtn" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
 
-        <h2>Generate A Report</h2>
-        <p class="auth-inline-copy">Here you can generate a report by vendor specialty or by whether the vendor is approved or not.</p>
-
-        <div class="report-options-grid">
-
-            <div class="report-option-card">
-                <div class="report-card-icon">
-                    <span class="report-card-icon-glyph report-card-icon-glyph--specialty"></span>
-                </div>
-                <h3>Report by Specialty</h3>
-                <p>Generate a report of vendors grouped by specialty.</p>
-                <button type="button" class="auth-button auth-button--secondary" id="reportBySpecialtyBtn">
-                    Start Report
-                </button>
-            </div>
-
-            <div class="report-option-card">
-                <div class="report-card-icon">
-                    <span class="report-card-icon-glyph report-card-icon-glyph--approval"></span>
-                </div>
-                <h3>Report by Approval Status</h3>
-                <p>Generate a report of vendors by whether they're approved or not.</p>
-                <button type="button" class="auth-button auth-button--secondary" id="reportByApprovalBtn">
-                    Generate Report
-                </button>
-            </div>
-
-            <div class="report-option-card">
-                <div class="report-card-icon">
-                    <span class="report-card-icon-glyph report-card-icon-glyph--approval"></span>
-                </div>
-                <h3>COI Coverage Report</h3>
-                <p>Every vendor on site during a date range, checked against their insurance, with the certificates attached.</p>
-                <button type="button" class="auth-button auth-button--secondary" id="reportCoiCoverageBtn">
-                    Choose Dates
-                </button>
-            </div>
-
+        <div class="rpt-list">
+            <button type="button" class="rpt-row" id="reportBySpecialtyBtn">
+                <span class="rpt-ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></span>
+                <span class="rpt-text"><span class="rpt-title">Vendors by specialty</span><span class="rpt-desc">Vendors grouped by trade or asset specialty.</span></span>
+                <svg class="rpt-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            <button type="button" class="rpt-row" id="reportByApprovalBtn">
+                <span class="rpt-ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg></span>
+                <span class="rpt-text"><span class="rpt-title">Vendors by approval status</span><span class="rpt-desc">Approved and not-approved vendors, with what each one is missing.</span></span>
+                <svg class="rpt-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            <button type="button" class="rpt-row" id="reportCoiCoverageBtn">
+                <span class="rpt-ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+                <span class="rpt-text"><span class="rpt-title">COI coverage</span><span class="rpt-desc">Every vendor on site during a date range, checked against their General Liability certificates. Certificates attached.</span></span>
+                <svg class="rpt-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
         </div>
 
         <p id="startReportMessage" class="auth-message" style="display:none;"></p>
