@@ -21570,3 +21570,5 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
   .pav-acc-body { padding-left: 20px; }
   .pav-popup--clean .pav-popup-head { flex-wrap: wrap; }
 }
+.pav-add-cert { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed #c9d2db; border-radius: 6px; background: #fff; }
+.pav-add-cert .workbook-btn { flex: 0 0 auto; }

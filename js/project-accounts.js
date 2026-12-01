@@ -506,9 +506,16 @@
                 ${isPending(v) ? "" : `<button type="button" class="workbook-btn workbook-btn--preview" data-coi-work="${esc(v.company_id)}">${work && work.work_started_on ? "Edit work dates" : "Set work dates"}</button>`}
             </div>`;
         if (v.coi_exempt) body += `<p class="pav-note">This vendor is COI exempt${v.coi_exempt_by ? ` (marked by ${esc(v.coi_exempt_by)})` : ""}.</p>`;
-        else if (certs.length) body += certs.map(certRow).join("") + (certs.length > 1 ? `<p class="pav-note">Every certificate is kept on file for audits.</p>` : "");
+        else if (certs.length) body += certs.slice().sort((a, b) => String(b.gl_effective_on || "").localeCompare(String(a.gl_effective_on || ""))).map(certRow).join("") + (certs.length > 1 ? `<p class="pav-note">Every certificate is kept on file for audits.</p>` : "");
         else if (isPending(v)) body += `<p class="pav-note">Asked for once the vendor is awarded.</p>`;
         else body += `<p class="pav-note">${v.coi_requested_at ? `Asked ${fmtDay(v.coi_requested_at)} · not uploaded yet.` : "Not uploaded yet. The vendor uploads it in the Vendor Portal under My Projects."}</p>`;
+        // Add a certificate by hand, e.g. an older COI that covered a gap.
+        if (canVerify && !v.coi_exempt && !isPending(v)) {
+            body += `<div class="pav-add-cert">
+                ${cov && !cov.covered ? `<span class="pav-sub">Have a COI that covered ${esc(C.gapText(cov.gaps))}? Add it and the gap closes.</span>` : `<span class="pav-sub">Have another certificate for this project? Add it here.</span>`}
+                <button type="button" class="workbook-btn workbook-btn--preview" data-coi-add="1">Add certificate</button>
+            </div>`;
+        }
         if (canRequest) body += `<div class="pav-btn-row"><button type="button" class="auth-button" data-request-coi="${esc(v.awarded_invite_id)}">${certs.length ? "Request renewed COI" : v.coi_requested_at ? "Request COI Again" : "Request COI"}</button></div>`;
         return accRow("coi", "Insurance", st, body);
     }
@@ -519,7 +526,13 @@
         const v = vendors.find(x => String(x.company_id) === String(openVendorId));
         if (!v) return;
         let changed = false;
-        if (kind === "work") {
+        if (kind === "add") {
+            changed = Boolean(await C.askDates({
+                title: "Add a certificate", withFile: true, submit: "Add certificate",
+                intro: `Upload a COI for ${v.company_name} on this project and enter its General Liability policy dates (Policy Eff and Policy Exp). It's saved as verified by you.`,
+                onSave: (from, to, file) => C.addCertificate({ companyId: v.company_id, companyName: v.company_name, projectId: currentProject.id, file, from, to }),
+            }));
+        } else if (kind === "work") {
             changed = Boolean(await C.editWork({ companyId: v.company_id, projectId: currentProject.id, title: `${v.company_name} · ${currentProject.name || ""}`, work: workFor(v) }));
         } else {
             const cert = certsFor(v).find(c => String(c.id) === String(id));
@@ -544,7 +557,7 @@
         await loadVendors();
         renderVendors();
         renderVendorPopup();
-        setPopupMessage(kind === "work" ? "Work dates saved." : kind === "reject" ? "Sent back. The vendor sees your note in the Vendor Portal." : "COI verified.", "success");
+        setPopupMessage(kind === "add" ? "Certificate added." : kind === "work" ? "Work dates saved." : kind === "reject" ? "Sent back. The vendor sees your note in the Vendor Portal." : "COI verified.", "success");
     }
 
     /* ---------- vendor popup: one row per item, click to open (2026-11-30) ---------- */
@@ -1181,6 +1194,7 @@
             if (ca) { setContractNeeded(ca.dataset.contractAction === "needed"); return; }
             const rc = e.target.closest("[data-request-coi]");
             if (rc) { requestCoi(rc.dataset.requestCoi); return; }
+            if (e.target.closest("[data-coi-add]")) { coiAction("add"); return; }
             const cw = e.target.closest("[data-coi-work]");
             if (cw) { coiAction("work"); return; }
             const cv = e.target.closest("[data-coi-verify]");

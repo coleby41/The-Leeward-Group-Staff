@@ -179,6 +179,31 @@
         return { error };
     }
 
+    // Staff add a certificate by hand, e.g. an older COI that covered a gap.
+    // Files the PDF in the project's Contracts & Procurement › Vendors and adds
+    // it as verified (staff read the dates off it). It does NOT become the
+    // vendor's "current" COI for the project.
+    async function addCertificate({ companyId, companyName, projectId, file, from, to }) {
+        const safe = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
+        const path = `${projectId}/contracts_procurement/vendors/${Date.now()}-coi-${companyId}-${safe}`;
+        const up = await db().storage.from("project-documents").upload(path, file, { upsert: false, contentType: "application/pdf" });
+        if (up.error) return { error: up.error };
+        const who = staffName();
+        const fileName = `${companyName || "Vendor"} - COI ${from} to ${to}.pdf`.replace(/[\\/]/g, "-").slice(0, 200);
+        const { data: row, error: rowErr } = await db().from("project_files").insert({
+            project_id: projectId, category: "contracts_procurement", subfolder: "vendors", sub_subfolder: null,
+            bucket: "project-documents", storage_path: path, file_name: fileName, source: "bid", uploaded_by_name: who,
+        }).select("id").single();
+        if (rowErr) { db().storage.from("project-documents").remove([path]).catch(() => {}); return { error: rowErr }; }
+        const now = new Date().toISOString();
+        const { error } = await db().from(CERTS).insert({
+            company_id: Number(companyId), project_id: projectId, file_id: row.id,
+            gl_effective_on: from, gl_expires_on: to, source: "staff", uploaded_at: now, uploaded_by_name: who,
+            status: "verified", verified_at: now, verified_by_name: who,
+        });
+        return { error };
+    }
+
     async function saveWork(companyId, projectId, start, complete) {
         return db().from(WORK).upsert({
             company_id: Number(companyId), project_id: projectId,
@@ -230,6 +255,7 @@
             <h2>${esc(o.title || "Policy dates")}</h2>
             <form class="auth-form" novalidate>
                 <p class="auth-inline-copy" style="margin:0">${esc(o.intro || "Enter the General Liability policy dates from the certificate (Policy Eff and Policy Exp on an ACORD 25).")}</p>
+                ${o.withFile ? `<label class="auth-field">Certificate (PDF)<input type="file" name="file" accept="application/pdf,.pdf"></label>` : ""}
                 <div class="coi-pop__row">
                     <label class="auth-field">General Liability start<input type="date" name="from" value="${esc(o.from || "")}"></label>
                     <label class="auth-field">General Liability end<input type="date" name="to" value="${esc(o.to || "")}"></label>
@@ -242,13 +268,16 @@
             </form>`, async form => {
             const from = form.elements.from.value;
             const to = form.elements.to.value;
+            const file = o.withFile ? (form.elements.file.files || [])[0] : null;
+            if (o.withFile && !file) return { error: "Choose the certificate PDF." };
+            if (file && !/\.pdf$/i.test(file.name)) return { error: "The certificate has to be a PDF." };
             if (!isDay(from) || !isDay(to)) return { error: "Enter both dates." };
             if (to <= from) return { error: "The end date has to be after the start date." };
             if (typeof o.onSave === "function") {
-                const r = await o.onSave(from, to);
+                const r = await o.onSave(from, to, file);
                 if (r && r.error) return { error: r.error.message || String(r.error) };
             }
-            return { value: { from, to } };
+            return { value: { from, to, file } };
         });
     }
 
@@ -306,6 +335,6 @@
         today, fmt, isDay, addDays, daysBetween,
         coverage, covering, onSite, newest, projectStatus, gapText,
         loadProject, loadCompany,
-        askDates, editWork, sendBack, verify, reject, saveWork,
+        askDates, editWork, sendBack, verify, reject, saveWork, addCertificate,
     };
 })();
