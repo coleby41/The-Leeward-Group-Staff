@@ -21576,22 +21576,24 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 /* ===========================================================
    Vendors › Generate a report: plain list (2026-12-01)
 =========================================================== */
-.popup.rpt-pick { width: min(94vw, 560px); max-width: 560px; padding: 0; border-radius: 10px; border: 1px solid #dce2e8; box-shadow: 0 18px 48px rgba(20, 38, 58, 0.18); overflow: hidden; text-align: left; }
-.rpt-pick .rpt-head { display: flex; align-items: flex-start; gap: 16px; padding: 22px 24px 16px; }
+.popup.rpt-pick { width: min(94vw, 720px); max-width: 720px; padding: 0; border-radius: 10px; border: 1px solid #dce2e8; box-shadow: 0 18px 48px rgba(20, 38, 58, 0.18); overflow: hidden; text-align: left; }
+.rpt-pick .rpt-head { display: flex; align-items: flex-start; gap: 16px; padding: 30px 32px 22px; }
 .rpt-pick .rpt-head > div { flex: 1; min-width: 0; }
-.rpt-pick .rpt-head h2 { margin: 0 0 4px; font-size: 19px; font-weight: 700; color: #14263a; }
-.rpt-pick .rpt-head p { margin: 0; font-size: 14px; line-height: 1.45; color: #5f6e7d; }
-.rpt-pick .rpt-close { width: 32px; height: 32px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; padding: 0; border: 1px solid #dce2e8; border-radius: 6px; background: #fff; color: #14263a; cursor: pointer; box-shadow: none; }
+.rpt-pick .rpt-head h2 { margin: 0 0 6px; font-size: 24px; font-weight: 700; color: #14263a; }
+.rpt-pick .rpt-head p { margin: 0; font-size: 16px; line-height: 1.45; color: #5f6e7d; }
+.rpt-pick .rpt-close { width: 40px; height: 40px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; padding: 0; border: 1px solid #dce2e8; border-radius: 6px; background: #fff; color: #14263a; cursor: pointer; box-shadow: none; }
 .rpt-pick .rpt-close:hover { background: #f2f4f7; }
 .rpt-pick .rpt-list { border-top: 1px solid #dce2e8; }
-.rpt-pick .rpt-row { width: 100%; display: grid; grid-template-columns: 36px minmax(0, 1fr) 16px; align-items: center; gap: 14px; padding: 16px 24px; font: inherit; text-align: left; color: #14263a; background: #fff; border: 0; border-radius: 0; box-shadow: none; cursor: pointer; }
+.rpt-pick .rpt-row { width: 100%; display: grid; grid-template-columns: 48px minmax(0, 1fr) 18px; align-items: center; gap: 18px; padding: 22px 32px; font: inherit; text-align: left; color: #14263a; background: #fff; border: 0; border-radius: 0; box-shadow: none; cursor: pointer; }
 .rpt-pick .rpt-row + .rpt-row { border-top: 1px solid #eef1f4; }
 .rpt-pick .rpt-row:hover { background: #f7f8fb; }
 .rpt-pick .rpt-row:focus-visible { outline: 2px solid #085c98; outline-offset: -2px; }
-.rpt-pick .rpt-ico { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #eef4f9; color: #085c98; }
+.rpt-pick .rpt-ico { width: 48px; height: 48px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #eef4f9; color: #085c98; }
 .rpt-pick .rpt-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.rpt-pick .rpt-title { font-size: 15px; font-weight: 600; }
-.rpt-pick .rpt-desc { font-size: 13px; line-height: 1.4; color: #5f6e7d; }
+.rpt-pick .rpt-title { font-size: 17px; font-weight: 600; }
+.rpt-pick .rpt-desc { font-size: 15px; line-height: 1.45; color: #5f6e7d; }
 .rpt-pick .rpt-chev { color: #8a97a5; }
 .rpt-pick .rpt-row:hover .rpt-chev { color: #14263a; }
-.rpt-pick #startReportMessage { margin: 0 24px 16px; }
+.rpt-pick #startReportMessage { margin: 0 32px 20px; }
+.rpt-pick .rpt-ico svg { width: 22px; height: 22px; }
+@media (max-width: 600px) { .rpt-pick .rpt-head { padding: 24px 20px 18px; } .rpt-pick .rpt-row { padding: 18px 20px; gap: 14px; grid-template-columns: 44px minmax(0, 1fr) 16px; } .rpt-pick .rpt-ico { width: 44px; height: 44px; } .rpt-pick .rpt-head h2 { font-size: 22px; } }
