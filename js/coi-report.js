@@ -54,6 +54,31 @@
         if (!document.querySelector('script[src*="vfs_fonts.js"]')) await loadScript(VFS_URL, () => false).catch(() => {});
         await loadScript(PDF_LIB_URL, () => typeof window.PDFLib !== "undefined");
     }
+    // PDF.js (same version as js/file-preview.js): the last try for a COI the
+    // attaching library can't read. Draws its first page as a picture.
+    const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build";
+    async function pdfjs() {
+        if (!window.pdfjsLib) await loadScript(`${PDFJS}/pdf.min.js`, () => Boolean(window.pdfjsLib));
+        if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.js`;
+        return window.pdfjsLib;
+    }
+    async function firstPagePicture(bytes) {
+        const lib = await pdfjs();
+        const doc = await lib.getDocument({ data: new Uint8Array(bytes.slice(0)) }).promise;
+        try {
+            const page = await doc.getPage(1);
+            const size = page.getViewport({ scale: 1 });           // PDF points
+            const view = page.getViewport({ scale: 2.5 });         // sharp enough to print
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.ceil(view.width); canvas.height = Math.ceil(view.height);
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport: view }).promise;
+            const blob = await new Promise(r => canvas.toBlob(r, "image/png"));
+            return { png: new Uint8Array(await blob.arrayBuffer()), width: size.width, height: size.height };
+        } finally { doc.destroy(); }
+    }
+
     async function logoDataUrl() {
         try {
             const res = await fetch(LOGO);
@@ -497,7 +522,16 @@
                     done = true;
                 } catch (e) { console.warn("embed failed:", c.file && c.file.file_name, e); }
             }
-            if (!done) notePage(c, "This certificate's PDF couldn't be attached automatically (it may be locked).");
+            if (!done) {
+                try {
+                    const pic = await firstPagePicture(c.bytes);
+                    const img = await out.embedPng(pic.png);
+                    const page = out.addPage([pic.width, pic.height]);
+                    page.drawImage(img, { x: 0, y: 0, width: pic.width, height: pic.height });
+                    done = true;
+                } catch (e) { console.warn("picture failed:", c.file && c.file.file_name, e); }
+            }
+            if (!done) notePage(c, "This certificate's PDF couldn't be opened (it may need a password, or the file is damaged).");
         }
         const font = helv;
         const pages = out.getPages();
@@ -667,5 +701,5 @@
         }
     }
 
-    window.CoiReport = { openProject, openAll, _rowResult: rowResult };
+    window.CoiReport = { openProject, openAll, _rowResult: rowResult, _firstPagePicture: firstPagePicture };
 })();
