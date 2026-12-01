@@ -71,7 +71,7 @@
     // certs: this vendor's certificates on this project. site: { from, to } or null.
     function rowResult(certs, site, exempt) {
         if (exempt) return { key: "exempt", label: "Exempt", listed: [] };
-        if (!site) return { key: "nodates", label: "No work dates", listed: certs.filter(c => c.status === "verified") };
+        if (!site) return { key: "nodates", label: "No work dates", listed: certs.filter(c => c.status === "verified").sort((a, b) => String(a.gl_effective_on).localeCompare(String(b.gl_effective_on))) };
         const overlapping = certs.filter(c => c.status === "verified" && C().isDay(c.gl_effective_on) && C().isDay(c.gl_expires_on)
             && c.gl_effective_on <= site.to && c.gl_expires_on >= site.from)
             .sort((a, b) => a.gl_effective_on.localeCompare(b.gl_effective_on));
@@ -101,13 +101,28 @@
         (inv.data || []).forEach(r => { const p = pkgById.get(String(r.package_id)); if (p && r.company_id != null) add(r.company_id, p.project_id, p.name); });
         const hidden = new Set((asg.data || []).filter(a => a.hidden).map(a => `${a.company_id}::${a.project_id}`));
         (asg.data || []).forEach(a => { if (!a.hidden) add(a.company_id, a.project_id, a.scope); });
+        // Vendors with an invoice on the project worked on it too (same as Accounts).
+        const invRes = await (projectId
+            ? db().from("project_invoices").select("vendor_id, project_id").eq("project_id", projectId)
+            : db().from("project_invoices").select("vendor_id, project_id"));
+        (invRes.data || []).forEach(r => { if (r.vendor_id != null && r.project_id) add(r.vendor_id, r.project_id, null); });
         hidden.forEach(k => pairs.delete(k));
         return [...pairs.values()];
     }
 
+    // Invited on this project but never awarded (they never worked on it).
+    async function invitedOnly(projectId, pairs) {
+        const { data: pk } = await db().from("bid_packages").select("id").eq("project_id", projectId);
+        const ids = (pk || []).map(p => p.id);
+        if (!ids.length) return 0;
+        const { data } = await db().from("bid_invites").select("company_id").in("package_id", ids);
+        const onJob = new Set(pairs.map(p => p.company_id));
+        return new Set((data || []).map(r => Number(r.company_id)).filter(id => id && !onJob.has(id))).size;
+    }
+
     async function gather({ projectId, from, to }) {
         const pairs = await workingPairs(projectId);
-        if (!pairs.length) return { rows: [], missing: [] };
+        if (!pairs.length) return { rows: [], missing: [], skipped: projectId ? await invitedOnly(projectId, []) : 0 };
         const companyIds = [...new Set(pairs.map(p => p.company_id))];
         const projectIds = [...new Set(pairs.map(p => p.project_id))];
         const [certsRes, workRes, coRes, prRes] = await Promise.all([
@@ -131,7 +146,13 @@
             const work = workBy.get(`${pair.company_id}::${pair.project_id}`) || null;
             const name = co.FriendlyName || co.Name || "Vendor";
             const base = { company: co, name, project: pr, scope: [...pair.scopes].join(", "), work };
-            if (!work || !C().isDay(work.work_started_on)) { if (!co.COIExempt) missing.push(base); return; }
+            const certsAll = (certsRes.data || []).filter(c => Number(c.company_id) === pair.company_id && String(c.project_id) === pair.project_id);
+            if (!work || !C().isDay(work.work_started_on)) {
+                missing.push(base);
+                // One project: everyone on the job goes in the table, even without work dates.
+                if (projectId) rows.push({ ...base, site: null, certs: certsAll, result: rowResult(certsAll, null, Boolean(co.COIExempt)) });
+                return;
+            }
             const site = C().onSite(work, from, to);
             if (!site) return;   // not on site during this period
             const certs = (certsRes.data || []).filter(c => Number(c.company_id) === pair.company_id && String(c.project_id) === pair.project_id);
@@ -139,7 +160,8 @@
         });
         rows.sort((a, b) => a.name.localeCompare(b.name) || String(a.project.name).localeCompare(String(b.project.name)));
         missing.sort((a, b) => a.name.localeCompare(b.name));
-        return { rows, missing };
+        const skipped = projectId ? await invitedOnly(projectId, pairs) : 0;
+        return { rows, missing, skipped };
     }
 
     /* ---------- certificate PDFs ---------- */
@@ -206,17 +228,19 @@
         const red = r.result.key === "gap";
         const out = [{ text: r.result.label, bold: true, fontSize: 9.5, color: red ? "#b91c1c" : "#111827" }];
         if (red && r.result.gaps && r.result.gaps.length) out.push(cellSub(r.result.gaps.map(g => range(g.from, g.to)).join(", ")));
-        else if (r.result.key === "covered" && !C().isDay(r.work.work_completed_on)) out.push(cellSub("to date"));
+        else if (r.result.key === "covered" && r.work && !C().isDay(r.work.work_completed_on)) out.push(cellSub("to date"));
+        else if (r.result.key === "nodates") out.push(cellSub("can't check yet"));
         return out;
     }
     function siteCell(r) {
+        if (!r.work || !C().isDay(r.work.work_started_on)) return [{ text: "Not set", fontSize: 9.5, italics: true }, cellSub("Add work dates on Accounts")];
         const done = C().isDay(r.work.work_completed_on);
         return [{ text: `${fmt(r.work.work_started_on)} – ${done ? fmt(r.work.work_completed_on) : ""}`.trim(), fontSize: 9.5 }, cellSub(done ? "Complete" : "Still working")];
     }
 
     function summaryCounts(rows) {
         const n = k => rows.filter(r => r.result.key === k).length;
-        return { total: rows.length, covered: n("covered"), exempt: n("exempt"), gaps: rows.length - n("covered") - n("exempt") };
+        return { total: rows.length, covered: n("covered"), exempt: n("exempt"), nodates: n("nodates"), gaps: rows.length - n("covered") - n("exempt") - n("nodates") };
     }
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -230,7 +254,7 @@
         });
     }
 
-    function projectDoc({ project, rows, missing, id, who, logo, certPdfs, summaryPages }) {
+    function projectDoc({ project, rows, missing, skipped, id, who, logo, certPdfs, summaryPages }) {
         const s = summaryCounts(rows);
         const gaps = rows.filter(r => r.result.key === "gap");
         const addr = [project.site_address, [project.site_city, project.site_state].filter(Boolean).join(", "), project.site_zip].filter(Boolean).join(" ");
@@ -249,7 +273,15 @@
                     { stack: [cellSub("Coverage checked"), { text: "Commercial General Liability" }] },
                 ]] }, layout: { hLineColor: "#d1d5db", vLineColor: () => "#ffffff", vLineWidth: () => 0, paddingTop: () => 6, paddingBottom: () => 6, paddingLeft: () => 8 }, margin: [0, 0, 0, 12] },
                 { text: "1. Summary", bold: true, fontSize: 12, margin: [0, 0, 0, 3] },
-                { text: `${plural(s.total, "vendor", "vendors")} worked on this project. ${s.covered} ${s.covered === 1 ? "was" : "were"} covered for every day ${s.covered === 1 ? "it was" : "they were"} on site${s.exempt ? `, ${s.exempt} ${s.exempt === 1 ? "was" : "were"} exempt` : ""}${s.gaps ? `, and ${s.gaps} had a gap or no verified certificate` : ""}. Policy dates were entered by each vendor and verified by Leeward staff against the certificate.`, margin: [0, 0, 0, 12] },
+                { text: [
+                    `${plural(s.total, "vendor", "vendors")} worked on this project (awarded, added to the project, or invoiced). `,
+                    `${s.covered} ${s.covered === 1 ? "was" : "were"} covered for every day on site`,
+                    s.exempt ? `, ${s.exempt} ${s.exempt === 1 ? "was" : "were"} exempt` : "",
+                    s.gaps ? `, ${s.gaps} had a gap or no verified certificate` : "",
+                    s.nodates ? `, and ${s.nodates} ${s.nodates === 1 ? "has" : "have"} no work dates yet, so ${s.nodates === 1 ? "its" : "their"} coverage couldn't be checked` : "",
+                    ". Policy dates were entered by each vendor and verified by Leeward staff against the certificate.",
+                    skipped ? ` ${plural(skipped, "vendor was", "vendors were")} invited to bid but never awarded and ${skipped === 1 ? "isn't" : "aren't"} listed.` : "",
+                ].join(""), margin: [0, 0, 0, 12] },
                 { text: "2. Vendors on this project", bold: true, fontSize: 12, margin: [0, 0, 0, 5] },
                 rows.length ? {
                     table: { headerRows: 1, widths: [120, 95, "*", 70], dontBreakRows: true, body: [
@@ -260,17 +292,14 @@
                         ]),
                     ] },
                     layout: { hLineWidth: (i) => (i === 1 ? 1.2 : 0.75), hLineColor: (i) => (i === 1 ? "#1f2937" : "#d1d5db"), vLineWidth: () => 0, paddingTop: () => 5, paddingBottom: () => 5 },
-                } : { text: "No vendors with work dates on this project yet.", italics: true },
+                } : { text: "No vendors on this project yet.", italics: true },
                 ...(gaps.length ? [
                     { text: "3. Gaps", bold: true, fontSize: 12, margin: [0, 14, 0, 3] },
                     ...gaps.map(r => ({ text: [{ text: r.name, bold: true }, r.result.gaps.length
                         ? ` had no verified certificate for ${r.result.gaps.map(g => `${range(g.from, g.to)} (${plural(g.days, "day", "days")})`).join(", ")} while on site.`
                         : " has no verified certificate."], margin: [0, 0, 0, 3] })),
                 ] : []),
-                ...(missing.length ? [
-                    { text: `${gaps.length ? "4" : "3"}. Work dates missing`, bold: true, fontSize: 12, margin: [0, 14, 0, 3] },
-                    { text: `These vendors are on the project but have no work start date, so they aren't checked above: ${missing.map(m => m.name).join(", ")}.` },
-                ] : []),
+
                 { text: "Attached certificates", bold: true, fontSize: 12, margin: [0, 14, 0, 3] },
                 certPdfs.length
                     ? { stack: [{ text: "A copy of each certificate follows, in this order:", margin: [0, 0, 0, 3] }, { columns: [0, 1, 2].map(col => ({ stack: list.filter((_, i) => i % 3 === col).map(t => ({ text: t, fontSize: 9 })) })) }] }
