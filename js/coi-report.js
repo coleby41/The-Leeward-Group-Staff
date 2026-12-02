@@ -597,16 +597,30 @@
                 const a = document.createElement("a");
                 a.href = url; a.download = state.fileName; document.body.appendChild(a); a.click(); a.remove();
             } else if (act === "save") {
-                if (state.saved) return;
-                b.disabled = true; b.textContent = "Saving…";
-                const res = await saveReport(state, blob);
-                if (res.error) { b.disabled = false; b.textContent = "Save"; msg.textContent = `Couldn't save: ${res.error}`; msg.className = "auth-message error"; return; }
-                state.saved = true;
-                b.textContent = "Saved";
-                msg.textContent = `Saved to ${res.where}.`;
-                msg.className = "auth-message success";
+                doSave();
             }
         });
+        // Every report files itself as soon as it's built (2026-12-01).
+        // The button only matters if that fails: it becomes "Try saving again".
+        const saveBtn = overlay.querySelector('[data-r="save"]');
+        async function doSave() {
+            if (state.saved || state.saving) return;
+            state.saving = true;
+            saveBtn.disabled = true; saveBtn.textContent = "Saving…";
+            msg.textContent = "Filing the report…"; msg.className = "auth-message";
+            const res = await saveReport(state, blob).catch(err => ({ error: err && err.message ? err.message : String(err) }));
+            state.saving = false;
+            if (res.error) {
+                saveBtn.disabled = false; saveBtn.textContent = "Try saving again";
+                msg.textContent = `Couldn't file the report: ${res.error}`; msg.className = "auth-message error";
+                return;
+            }
+            state.saved = true;
+            saveBtn.textContent = "Saved";
+            msg.textContent = `Saved to ${res.where}.`;
+            msg.className = "auth-message success";
+        }
+        doSave();
     }
 
     // Save files the PDF where people can find it (2026-12-01):
@@ -723,6 +737,7 @@
                 <div class="popup workbook-popup coi-confirm" role="dialog" aria-modal="true" aria-labelledby="coiAllTitle">
                     <h2 id="coiAllTitle">COI coverage report · all vendors</h2>
                     <p class="auth-inline-copy" style="margin:0">Every vendor on file, checked against their General Liability certificates on each active project they're on. Vendors who aren't on an active project are listed too. Every certificate we have is attached (first page only).</p>
+                    <p class="auth-inline-copy" style="margin:0"><strong>This report can be run once a day for the whole company.</strong> It saves itself to Company Files.</p>
                     <div class="coi-banner" role="note"><strong>Only Active projects are listed.</strong> Projects that are Onboarding, On Hold, Completed or Archived are not in this report. <a href="/pages/projects-help.html" target="_blank" rel="noopener">See the Help Center</a>.</div>
                     <div class="popup-buttons">
                         <button type="button" class="auth-button auth-button--secondary" data-c="no">Cancel</button>
@@ -743,9 +758,83 @@
         });
     }
 
+    /* ---------- once a day, company-wide (2026-12-01) ----------
+       The all-vendors report can be run once per calendar day (New York time)
+       by one person for the whole company. The run is claimed in
+       generated_reports before building; a unique index on run_day
+       (sql/supabase-coi-report-once-a-day.sql) stops two people claiming
+       the same day. If the build fails, the claim is given back. */
+    const MASS_TZ = "America/New_York";
+    const nyToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: MASS_TZ }).format(new Date());   // YYYY-MM-DD
+
+    async function todaysMassRun() {
+        const { data, error } = await db().from("generated_reports")
+            .select("report_id, staff_name, generated_at, file_path")
+            .eq("report_type", "coi_coverage_all").eq("run_day", nyToday())
+            .order("generated_at", { ascending: true }).limit(1);
+        if (error) throw error;
+        return (data && data[0]) || null;
+    }
+
+    function needsSql(err) {
+        return /run_day/.test((err && err.message) || "") ? "Run sql/supabase-coi-report-once-a-day.sql in Supabase first." : null;
+    }
+
+    function alreadyRunPopup(row) {
+        const at = row && row.generated_at ? new Date(row.generated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: MASS_TZ }) : "";
+        const who = (row && row.staff_name) || "Someone";
+        const stuck = row && !row.file_path && row.generated_at && Date.now() - new Date(row.generated_at).getTime() > 15 * 60000;
+        const where = row && row.file_path
+            ? `It's saved in <strong>Company Files › 01 Company Insurance › COI Vendor Mass Report</strong>.`
+            : stuck
+                ? `It doesn't look like it finished. Ask IT to reset today's report.`
+                : `It may still be building. Check <strong>Company Files › 01 Company Insurance › COI Vendor Mass Report</strong> in a few minutes.`;
+        const o = document.createElement("div");
+        o.className = "popup-overlay coi-report-pop";
+        o.innerHTML = `
+            <div class="popup workbook-popup coi-confirm" role="dialog" aria-modal="true" aria-labelledby="coiOnceTitle">
+                <h2 id="coiOnceTitle">Already run today</h2>
+                <p class="auth-inline-copy" style="margin:0">The all-vendors COI coverage report can be run once a day for the whole company. ${esc(who)} ran it today${at ? " at " + esc(at) : ""}. ${where}</p>
+                <p class="auth-inline-copy" style="margin:0">You can run it again tomorrow.</p>
+                <div class="popup-buttons">
+                    <button type="button" class="auth-button auth-button--secondary" data-c="no">Close</button>
+                    ${row && row.file_path ? `<a class="auth-button" href="/pages/company-files.html" data-c="go">Open Company Files</a>` : ""}
+                </div>
+            </div>`;
+        document.body.appendChild(o);
+        document.body.classList.add("popup-active");
+        const done = () => { o.remove(); if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active"); document.removeEventListener("keydown", onKey); };
+        const onKey = e => { if (e.key === "Escape") done(); };
+        document.addEventListener("keydown", onKey);
+        o.addEventListener("click", e => { if (e.target === o || e.target.closest('[data-c="no"]')) done(); });
+        o.querySelector('[data-c="no"]').focus();
+    }
+
     async function openAll() {
         if (!C()) return;
+        // 1. Already run today? Say so before anything else.
+        try {
+            const row = await todaysMassRun();
+            if (row) { alreadyRunPopup(row); return; }
+        } catch (err) {
+            toast(needsSql(err) || (err && err.message) || "Couldn't check today's report.", "error");
+            return;
+        }
         if (!(await confirmAll())) return;
+
+        // 2. Claim today. If someone else got there first, the unique index says no.
+        const id = reportId();
+        const who = staff();
+        const claim = await db().from("generated_reports").insert({
+            report_id: id, report_type: "coi_coverage_all", staff_id: who.id, staff_name: who.name, details: { status: "building" },
+        });
+        if (claim.error) {
+            if (claim.error.code === "23505") { alreadyRunPopup(await todaysMassRun().catch(() => null)); return; }
+            toast(needsSql(claim.error) || claim.error.message, "error");
+            return;
+        }
+
+        // 3. Build. If it fails, give the day back so someone can try again.
         const busy = busyPopup("Collecting every vendor and certificate…");
         try {
             await libs();
@@ -753,10 +842,9 @@
             const data = await gatherAllVendors();
             busy.progress(0.1);
             busy.set(`Attaching ${plural(data.attach.length, "certificate", "certificates")}…`);
-            const id = reportId();
-            const res = await build(allDoc, { ...data, id, who: staff().name, logo: await logoDataUrl() }, "COI Coverage Report – All Vendors, Active Projects", busy);
+            const res = await build(allDoc, { ...data, id, who: who.name, logo: await logoDataUrl() }, "COI Coverage Report – All Vendors, Active Projects", busy);
             busy.progress(1);
-            await logReport(id, "coi_coverage_all", { active_projects: data.activeCount, vendors: data.vendorCount, certificates: res.certificates });
+            await db().from("generated_reports").update({ details: { active_projects: data.activeCount, vendors: data.vendorCount, certificates: res.certificates } }).eq("report_id", id);
             busy.close();
             previewPopup({
                 id, bytes: res.bytes, heading: "COI coverage report · all vendors",
@@ -766,6 +854,7 @@
         } catch (err) {
             busy.close();
             console.error("COI report failed:", err);
+            await db().from("generated_reports").delete().eq("report_id", id).then(() => {}, () => {});
             toast(err && err.message ? err.message : "Couldn't build the report.", "error");
         }
     }
