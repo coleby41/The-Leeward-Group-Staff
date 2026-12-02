@@ -228,8 +228,8 @@ async function save(admin: Row, body: Row, staff: Row) {
   const by = nameOf(staff);
   const invited = added.filter((s) => wanted.get(s) === "invite");
   const assigned = added.filter((s) => wanted.get(s) === "assign");
-  await notify(admin, invited, `Invite: ${saved.title}`, `${by} invited you · ${when}. Accept or decline on your calendar.`, saved.id);
-  await notify(admin, assigned, `On your calendar: ${saved.title}`, `${by} put this on your calendar · ${when}.`, saved.id);
+  await notify(admin, invited, `Invite: ${saved.title}`, `${by} invited you · ${when}`, saved.id);
+  await notify(admin, assigned, `On your calendar: ${saved.title}`, `${by} put this on your calendar · ${when}`, saved.id);
   await notify(admin, removed, `Removed: ${before?.title || saved.title}`, `${by} took you off this event.`, null);
   const timeChanged = before && ["start_date", "start_time", "end_date", "end_time", "all_day", "repeat", "repeat_until"].some((k) => String(before[k] ?? "") !== String((saved as Row)[k] ?? ""));
   if (timeChanged && kept.length) {

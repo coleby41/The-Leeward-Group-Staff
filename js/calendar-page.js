@@ -1377,6 +1377,16 @@
     if (params.has("settings")) { location.replace(SETTINGS_PAGE); return; }
     const id = params.get("event");
     if (id && /^[0-9a-f-]{36}$/i.test(id)) {
+      // Accept / Decline tapped on an invite notification (sw.js, 2026-12-02).
+      const rsvp = params.get("rsvp");
+      if (rsvp === "accepted" || rsvp === "declined") {
+        history.replaceState(null, "", `${location.pathname}?event=${id}`);
+        try {
+          await cal({ action: "respond", id, response: rsvp });
+          toast(rsvp === "accepted" ? "You're going." : "Declined.");
+          await afterChange();
+        } catch (err) { toast(err.message || "Couldn't send your answer.", "error"); }
+      }
       const { ev } = await fetchEvent(id);
       if (ev) { state.cursor = parseDay(ev.start_date); refresh(); }
       openEvent(id);

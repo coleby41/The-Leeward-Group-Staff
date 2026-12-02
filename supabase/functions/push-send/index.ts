@@ -134,12 +134,20 @@ async function notify(admin: Row, body: Row) {
   const badges = new Map<string, number | null>();
   const result = await sendAll(admin, subs, async (sub) => {
     if (!badges.has(sub.staff_id)) badges.set(sub.staff_id, await unreadCount(admin, sub.staff_id));
+    // Calendar invites (2026-12-02): "Root Admin invited you" on one line,
+    // the day on the next, and Accept / Decline buttons where the device
+    // shows them (Android, desktop; iPhone web apps don't). The service
+    // worker turns a button tap into the calendar page recording the answer.
+    const isCalendar = n.type === "calendar";
+    const eventId = isCalendar ? (String(n.link_url || "").match(/[?&]event=([0-9a-f-]{36})/i) || [])[1] : null;
+    const isInvite = isCalendar && /^Invite: /.test(n.title || "") && eventId;
     return {
       title: n.title || "The Leeward Group",
-      body: n.message || "",
+      body: isCalendar ? String(n.message || "").replace(" · ", "\n") : (n.message || ""),
       url: absolute(n.link_url),
       tag: String(n.id),
       badge: badges.get(sub.staff_id),
+      ...(isInvite ? { eventId, actions: [{ action: "accepted", title: "Accept" }, { action: "declined", title: "Decline" }] } : {}),
     };
   });
   return json({ ok: true, ...result });

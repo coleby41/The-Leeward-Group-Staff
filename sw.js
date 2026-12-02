@@ -16,7 +16,10 @@ self.addEventListener("push", event => {
             icon: "/assets/icons/icon-192.png",
             badge: "/assets/icons/icon-192.png",
             tag: data.tag || undefined,
-            data: { url: data.url || "/pages/notifications" }
+            // Calendar invites carry Accept / Decline (2026-12-02). Shown on
+            // Android and desktop; iPhone web apps ignore actions.
+            actions: Array.isArray(data.actions) ? data.actions.slice(0, 2) : undefined,
+            data: { url: data.url || "/pages/notifications", eventId: data.eventId || null }
         })
     ];
     // App icon badge = unread count (where the device supports it).
@@ -28,7 +31,13 @@ self.addEventListener("push", event => {
 
 self.addEventListener("notificationclick", event => {
     event.notification.close();
-    const target = new URL((event.notification.data && event.notification.data.url) || "/pages/notifications", self.location.origin);
+    const info = event.notification.data || {};
+    // Accept / Decline on an invite: open the calendar, which records the
+    // answer with the signed-in session (a service worker has no sign-in).
+    const rsvp = (event.action === "accepted" || event.action === "declined") && info.eventId
+        ? `/pages/calendar.html?event=${encodeURIComponent(info.eventId)}&rsvp=${event.action}`
+        : null;
+    const target = new URL(rsvp || info.url || "/pages/notifications", self.location.origin);
     // Always open it in this portal (a link saved with another portal address keeps its page).
     const url = self.location.origin + target.pathname + target.search + target.hash;
     event.waitUntil((async () => {
