@@ -264,7 +264,7 @@
 
     // Certificates to attach, in order. `rows` are report rows (their listed
     // certificates) or, with `explicit`, a ready list of { row, cert }.
-    async function certificatePdfs(rows, explicit) {
+    async function certificatePdfs(rows, explicit, onStep) {
         const order = [];
         const seen = new Set();
         const push = (r, c) => { if (c.file_id && !seen.has(String(c.file_id))) { seen.add(String(c.file_id)); order.push({ row: r, cert: c }); } };
@@ -274,7 +274,8 @@
         const { data: files } = await db().from("project_files").select("id, file_name, bucket, storage_path").in("id", order.map(o => o.cert.file_id));
         const fileBy = new Map((files || []).map(f => [String(f.id), f]));
         const out = [];
-        for (const o of order) {
+        for (const [i, o] of order.entries()) {
+            if (onStep) onStep(i, order.length);
             const f = fileBy.get(String(o.cert.file_id));
             let bytes = null;
             if (f) {
@@ -480,8 +481,14 @@
     }
 
     // Summary pages + every certificate, with "title / Page X of Y" on every page.
-    async function build(makeDoc, args, title) {
-        const certPdfs = await certificatePdfs(args.rows, args.attach);
+    async function build(makeDoc, args, title, busy) {
+        const step = (from, to, label) => (i, n) => {
+            if (!busy) return;
+            busy.progress(from + (to - from) * (n ? i / n : 1));
+            if (label) busy.set(label(i, n));
+        };
+        const certPdfs = await certificatePdfs(args.rows, args.attach, step(0.1, 0.65, (i, n) => `Downloading certificate ${i + 1} of ${n}…`));
+        if (busy) { busy.progress(0.65); busy.set("Laying out the summary pages…"); }
         // First pass to learn how many summary pages there are (the attachment
         // list's page numbers depend on it), then the real one.
         const L = window.PDFLib;
@@ -504,7 +511,10 @@
         };
         // One certificate at a time: a locked or unusual PDF only costs its own
         // page, never the whole report (2026-12-01).
-        for (const c of certPdfs) {
+        const attachStep = step(0.75, 0.98, (i, n) => `Attaching certificate ${i + 1} of ${n}…`);
+        if (busy) busy.progress(0.75);
+        for (const [ci, c] of certPdfs.entries()) {
+            attachStep(ci, certPdfs.length);
             if (!c.bytes) { notePage(c, "Certificate file missing."); continue; }
             let done = false;
             try {
@@ -533,6 +543,7 @@
             }
             if (!done) notePage(c, "This certificate's PDF couldn't be opened (it may need a password, or the file is damaged).");
         }
+        if (busy) { busy.progress(0.98); busy.set("Adding page numbers…"); }
         const font = helv;
         const pages = out.getPages();
         pages.forEach((p, i) => {
@@ -608,15 +619,40 @@
         if (error) console.warn("generated_reports:", error.message);
     }
 
-    // A little "working on it" popup while the report builds.
+    // "Building the report" popup with a progress bar and time left.
     function busyPopup(text) {
         const o = document.createElement("div");
         o.className = "popup-overlay coi-report-pop";
-        o.innerHTML = `<div class="popup workbook-popup" role="status"><h2>Building the report</h2><p class="auth-inline-copy" id="coiBusyText">${esc(text)}</p></div>`;
+        o.innerHTML = `<div class="popup workbook-popup coi-busy" role="status" aria-live="polite">
+            <h2>Building the report</h2>
+            <p class="auth-inline-copy" id="coiBusyText">${esc(text)}</p>
+            <div class="coi-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="coiBarFill"></span></div>
+            <div class="coi-bar-meta"><span id="coiBarPct">0%</span><span id="coiBarEta">Estimating time…</span></div>
+            <p class="coi-busy-note">Keep this tab open until it's done.</p>
+        </div>`;
         document.body.appendChild(o);
         document.body.classList.add("popup-active");
+        const started = Date.now();
+        let shown = 0;
+        const fmtLeft = ms => {
+            const sec = Math.round(ms / 1000);
+            if (sec < 10) return "A few seconds left";
+            if (sec < 60) return `About ${Math.ceil(sec / 5) * 5} seconds left`;
+            const min = Math.round(sec / 60);
+            return `About ${min} minute${min === 1 ? "" : "s"} left`;
+        };
         return {
             set: t => { const p = o.querySelector("#coiBusyText"); if (p) p.textContent = t; },
+            // frac 0–1. Never goes backwards.
+            progress: frac => {
+                shown = Math.max(shown, Math.min(1, frac));
+                const pct = Math.round(shown * 100);
+                o.querySelector("#coiBarFill").style.width = `${pct}%`;
+                o.querySelector(".coi-bar").setAttribute("aria-valuenow", String(pct));
+                o.querySelector("#coiBarPct").textContent = `${pct}%`;
+                const elapsed = Date.now() - started;
+                if (shown >= 0.12 && elapsed > 2000) o.querySelector("#coiBarEta").textContent = fmtLeft(elapsed / shown * (1 - shown));
+            },
             close: () => { o.remove(); if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active"); },
         };
     }
@@ -626,14 +662,17 @@
         const busy = busyPopup("Collecting vendors and certificates…");
         try {
             await libs();
+            busy.progress(0.03);
             const data = await gather({ projectId: project.id });
+            busy.progress(0.1);
             const { data: full } = await db().from("projects").select("id, name, project_code, site_address, site_city, site_state, site_zip").eq("id", project.id).maybeSingle();
             busy.set("Attaching the certificates…");
             const id = reportId();
             const who = staff().name;
             const logo = await logoDataUrl();
             const title = `COI Coverage Report – ${(full || project).name}`;
-            const res = await build(projectDoc, { project: full || project, ...data, id, who, logo }, title);
+            const res = await build(projectDoc, { project: full || project, ...data, id, who, logo }, title, busy);
+            busy.progress(1);
             await logReport(id, "coi_coverage_project", { project_id: project.id, vendors: data.rows.length, certificates: res.certificates });
             busy.close();
             previewPopup({
@@ -683,10 +722,13 @@
         const busy = busyPopup("Collecting every vendor and certificate…");
         try {
             await libs();
+            busy.progress(0.03);
             const data = await gatherAllVendors();
+            busy.progress(0.1);
             busy.set(`Attaching ${plural(data.attach.length, "certificate", "certificates")}…`);
             const id = reportId();
-            const res = await build(allDoc, { ...data, id, who: staff().name, logo: await logoDataUrl() }, "COI Coverage Report – All Vendors, Active Projects");
+            const res = await build(allDoc, { ...data, id, who: staff().name, logo: await logoDataUrl() }, "COI Coverage Report – All Vendors, Active Projects", busy);
+            busy.progress(1);
             await logReport(id, "coi_coverage_all", { active_projects: data.activeCount, vendors: data.vendorCount, certificates: res.certificates });
             busy.close();
             previewPopup({

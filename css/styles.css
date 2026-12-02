@@ -21600,3 +21600,9 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .coi-confirm { width: min(94vw, 620px); }
 .coi-banner { margin: 14px 0 4px; padding: 12px 14px; border: 1px solid #fdba74; background: #fff7ed; color: #7c2d12; border-radius: 6px; font-size: 14px; line-height: 1.45; }
 .coi-banner a { color: #9a3412; font-weight: 600; text-decoration: underline; }
+.coi-busy { width: min(92vw, 480px); }
+.coi-bar { height: 10px; margin-top: 14px; border-radius: 999px; background: #e6ebf0; overflow: hidden; }
+.coi-bar span { display: block; height: 100%; width: 0; background: #085c98; border-radius: inherit; transition: width 0.3s ease; }
+.coi-bar-meta { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; color: #5f6e7d; }
+.coi-bar-meta #coiBarPct { font-weight: 600; color: #14263a; }
+.coi-busy-note { margin: 12px 0 0; font-size: 13px; color: #5f6e7d; }
