@@ -508,19 +508,19 @@
     }
 
     // Back-fill: staff upload a COI they already have for a project. Filed in the
-    // project's Files › Contracts & Procurement › Vendors (same as a vendor's
+    // project's Files › Contracts & Procurement › COI (same as a vendor's
     // upload) and marked On file on the assignment / awarded bid invite(s).
     async function uploadProjectCoi(projectId, file, dates) {
         if (!/\.pdf$/i.test(file.name)) return { error: "The COI has to be a PDF." };
         const db = client();
         const me = profile();
         const safe = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
-        const path = `${projectId}/contracts_procurement/vendors/${Date.now()}-coi-${company.id}-${safe}`;
+        const path = `${projectId}/contracts_procurement/coi/${Date.now()}-coi-${company.id}-${safe}`;
         const { error: upErr } = await db.storage.from("project-documents").upload(path, file, { upsert: false, contentType: "application/pdf" });
         if (upErr) return { error: upErr.message };
         const fileName = `${company.Name || "Vendor"} - COI - ${file.name}`.replace(/[\\/]/g, "-").slice(0, 200);
         const { data: row, error: rowErr } = await db.from("project_files").insert({
-            project_id: projectId, category: "contracts_procurement", subfolder: "vendors", sub_subfolder: null,
+            project_id: projectId, category: "contracts_procurement", subfolder: "coi", sub_subfolder: null,
             bucket: "project-documents", storage_path: path, file_name: fileName, source: "bid",
             uploaded_by_name: (me && (me.full_name || me.username)) || "Staff",
         }).select("id").single();

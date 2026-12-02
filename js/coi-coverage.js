@@ -185,13 +185,13 @@
     // vendor's "current" COI for the project.
     async function addCertificate({ companyId, companyName, projectId, file, from, to }) {
         const safe = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
-        const path = `${projectId}/contracts_procurement/vendors/${Date.now()}-coi-${companyId}-${safe}`;
+        const path = `${projectId}/contracts_procurement/coi/${Date.now()}-coi-${companyId}-${safe}`;
         const up = await db().storage.from("project-documents").upload(path, file, { upsert: false, contentType: "application/pdf" });
         if (up.error) return { error: up.error };
         const who = staffName();
         const fileName = `${companyName || "Vendor"} - COI ${from} to ${to}.pdf`.replace(/[\\/]/g, "-").slice(0, 200);
         const { data: row, error: rowErr } = await db().from("project_files").insert({
-            project_id: projectId, category: "contracts_procurement", subfolder: "vendors", sub_subfolder: null,
+            project_id: projectId, category: "contracts_procurement", subfolder: "coi", sub_subfolder: null,
             bucket: "project-documents", storage_path: path, file_name: fileName, source: "bid", uploaded_by_name: who,
         }).select("id").single();
         if (rowErr) { db().storage.from("project-documents").remove([path]).catch(() => {}); return { error: rowErr }; }

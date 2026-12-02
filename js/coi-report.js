@@ -10,9 +10,9 @@
      CoiReport.openAll()              Vendors › Generate a report › COI coverage
                                       (every vendor, Active projects only, every certificate)
 
-   Preview → Print, Download, or Save. Save keeps the PDF in the database
-   (generated_reports.file_path, "generated-reports" bucket). Nothing shows
-   saved reports yet; that waits for the company file system.
+   Preview → Print, Download, or Save. Save files the PDF (saveReport):
+   one project → Files › 05 Contracts & Procurement › COI Vendor Report;
+   all vendors → Company Files › 01 Company Insurance › COI Vendor Mass Report.
 
    Needs js/coi-coverage.js. Loads pdfmake and pdf-lib on demand.
 =========================================================== */
@@ -24,7 +24,6 @@
     const PDF_LIB_URL = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js";
     const LOGO = "/assets/logos/leewaed-logo.png";
     const RULE = "#1E76BD";
-    const BUCKET = "generated-reports";
 
     const C = () => window.CoiCoverage;
     function db() { return window.supabaseClient; }
@@ -600,17 +599,45 @@
             } else if (act === "save") {
                 if (state.saved) return;
                 b.disabled = true; b.textContent = "Saving…";
-                const path = `coi-coverage/${state.id}.pdf`;
-                const up = await db().storage.from(BUCKET).upload(path, blob, { contentType: "application/pdf", upsert: false });
-                if (up.error) { b.disabled = false; b.textContent = "Save"; msg.textContent = `Couldn't save: ${up.error.message}`; msg.className = "auth-message error"; return; }
-                const { error } = await db().from("generated_reports").update({ file_path: path }).eq("report_id", state.id);
-                if (error) { msg.textContent = `Saved the file, but couldn't link it: ${error.message}`; msg.className = "auth-message error"; return; }
+                const res = await saveReport(state, blob);
+                if (res.error) { b.disabled = false; b.textContent = "Save"; msg.textContent = `Couldn't save: ${res.error}`; msg.className = "auth-message error"; return; }
                 state.saved = true;
                 b.textContent = "Saved";
-                msg.textContent = `Saved as ${state.id}. Saved reports will show up in the company files once that's built.`;
+                msg.textContent = `Saved to ${res.where}.`;
                 msg.className = "auth-message success";
             }
         });
+    }
+
+    // Save files the PDF where people can find it (2026-12-01):
+    //   one project  → that project's Files › 05 Contracts & Procurement › COI Vendor Report
+    //   all vendors  → Company Files › 01 Company Insurance › COI Vendor Mass Report
+    async function saveReport(state, blob) {
+        const who = staff().name;
+        const day = C().today();
+        if (state.project) {
+            const path = `${state.project.id}/contracts_procurement/coi_vendor_report/${state.id}.pdf`;
+            const up = await db().storage.from("project-documents").upload(path, blob, { contentType: "application/pdf", upsert: false });
+            if (up.error) return { error: up.error.message };
+            const { error } = await db().from("project_files").insert({
+                project_id: state.project.id, category: "contracts_procurement", subfolder: "coi_vendor_report", sub_subfolder: null,
+                bucket: "project-documents", storage_path: path, source: "coi_report", uploaded_by_name: who,
+                file_name: `COI Coverage Report - ${state.project.name} - ${day}.pdf`.replace(/[\\/]/g, "-"),
+            });
+            if (error) { db().storage.from("project-documents").remove([path]).catch(() => {}); return { error: /source_check/.test(error.message) ? "run sql/supabase-company-files-setup.sql in Supabase first" : error.message }; }
+            await db().from("generated_reports").update({ file_path: `project-documents/${path}` }).eq("report_id", state.id);
+            return { where: "this project's Files › 05 Contracts & Procurement › COI Vendor Report" };
+        }
+        const path = `company_insurance/coi_vendor_mass_report/${state.id}.pdf`;
+        const up = await db().storage.from("company-files").upload(path, blob, { contentType: "application/pdf", upsert: false });
+        if (up.error) return { error: /bucket/i.test(up.error.message) ? "run sql/supabase-company-files-setup.sql in Supabase first" : up.error.message };
+        const { error } = await db().from("company_files").insert({
+            folder: "company_insurance", subfolder: "coi_vendor_mass_report", bucket: "company-files", storage_path: path,
+            file_name: `COI Vendor Mass Report - ${day}.pdf`, file_size: blob.size, source: "report", report_id: state.id, uploaded_by_name: who,
+        });
+        if (error) { db().storage.from("company-files").remove([path]).catch(() => {}); return { error: error.message }; }
+        await db().from("generated_reports").update({ file_path: `company-files/${path}` }).eq("report_id", state.id);
+        return { where: "Company Files › 01 Company Insurance › COI Vendor Mass Report" };
     }
 
     async function logReport(id, type, details) {
@@ -676,7 +703,7 @@
             await logReport(id, "coi_coverage_project", { project_id: project.id, vendors: data.rows.length, certificates: res.certificates });
             busy.close();
             previewPopup({
-                id, bytes: res.bytes, heading: "COI coverage report",
+                id, bytes: res.bytes, heading: "COI coverage report", project: { id: project.id, name: (full || project).name },
                 sub: `${(full || project).name} · ${plural(data.rows.length, "vendor", "vendors")} · ${plural(res.certificates, "certificate", "certificates")} attached · ${plural(res.pages, "page", "pages")}`,
                 fileName: `COI-Coverage-${String((full || project).name).replace(/[^a-z0-9]+/gi, "-")}-${C().today()}.pdf`,
             });

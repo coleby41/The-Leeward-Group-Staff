@@ -58,6 +58,7 @@ const NAV_ITEMS = [
     { key: "form_templates", selector: 'a[href="/pages/form-template.html"]', permission: "general.view_form_templates", pageLabel: "Form Templates" },
     { key: "personal_finance", selector: 'a[href="/pages/timesheet.html"]', permission: "general.view_personal_finance", pageLabel: "Personal Finance (Timesheet)" },
     { key: "vendor_contacts", selector: 'a[href="/pages/vendors.html"]', permission: "general.view_vendor_contacts", pageLabel: "Vendor Contacts" },
+    { key: "company_files", selector: 'a[href="/pages/company-files.html"]', permission: "company_files.view", pageLabel: "Company Files" },
     { key: "payroll_tools", selector: 'a[href="/pages/payroll-tools.html"]', permission: "general.view_payroll_tools", pageLabel: "Payroll Tools" },
     { key: "manage_employees", selector: 'a[href="/pages/manage-employees.html"]', permission: "general.view_manage_employees", pageLabel: "Manage Employees" },
     { key: "create_account", selector: '.subnav a[href="/pages/admin-users.html"]', permission: "general.create_staff_account", pageLabel: "Create Account" },
@@ -79,6 +80,7 @@ const PATH_TO_NAV_KEY = {
     "form-template": "form_templates",
     "timesheet": "personal_finance",
     "vendors": "vendor_contacts",
+    "company-files": "company_files",
     "payroll-tools": "payroll_tools",
     "manage-employees": "manage_employees",
     "admin-users": "create_account",
@@ -199,8 +201,25 @@ function renderPreviewBanner() {
     document.getElementById("exitPermissionPreviewBtn")?.addEventListener("click", () => window.Permissions.exitPermissionPreview());
 }
 
+// Company Files (2026-12-01): one sidebar link, added here so it shows on
+// every page without editing each page's sidebar. Sits right under Vendor
+// Information; hidden until permissions say this person can see it.
+function ensureCompanyFilesNavLink() {
+    if (document.querySelector('a.nav-item[href="/pages/company-files.html"]')) return;
+    const vendors = document.querySelector('a.nav-item[href="/pages/vendors.html"]');
+    if (!vendors) return;
+    const a = document.createElement("a");
+    a.href = "/pages/company-files.html";
+    a.className = "nav-item" + (navAccessCurrentFileName() === "company-files" ? " active" : "");
+    a.style.display = "none";
+    a.innerHTML = '<span class="docs-nav-icon"></span><span class="nav-text">Company Files</span>';
+    vendors.insertAdjacentElement("afterend", a);
+}
+ensureCompanyFilesNavLink();
+
 async function initNavAccess() {
     if (!window.supabaseClient || !window.Permissions) return;
+    ensureCompanyFilesNavLink();
 
     await window.Permissions.initPermissions();
 

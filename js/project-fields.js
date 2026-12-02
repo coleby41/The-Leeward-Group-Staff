@@ -86,6 +86,11 @@ window.ProjectFields = (function () {
                 { key: "general_contractor", label: "General Contractor" },
                 { key: "subcontractors", label: "Subcontractors" },
                 { key: "vendors", label: "Vendors" },
+                // Every vendor COI is filed here (2026-12-01; the database moves
+                // them in, see sql/supabase-company-files-setup.sql).
+                { key: "coi", label: "COI" },
+                // Saved COI coverage reports for this project (js/coi-report.js).
+                { key: "coi_vendor_report", label: "COI Vendor Report" },
                 { key: "purchase_orders", label: "Purchase Orders" },
                 { key: "contracts", label: "Contracts" },
                 {
