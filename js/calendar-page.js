@@ -45,16 +45,40 @@
 
   /* ---------------- server ---------------- */
 
+  // A phone that was asleep (or a page opened from a notification) can still
+  // be holding a sign-in token that has run out. Refresh it first when it's
+  // close to expiring, and if the server still says it expired, refresh and
+  // try once more before giving up (2026-12-02).
+  async function freshToken(force) {
+    const auth = sb().auth;
+    let { data: { session } } = await auth.getSession();
+    const soon = session && session.expires_at && session.expires_at * 1000 - Date.now() < 60000;
+    if (session && (force || soon)) {
+      const { data, error } = await auth.refreshSession();
+      if (!error && data && data.session) session = data.session;
+      else if (force) session = null;
+    }
+    return session ? session.access_token : null;
+  }
+
   async function callFn(fn, body) {
-    const { data: { session } } = await sb().auth.getSession();
     const cfg = window.SUPABASE_CONFIG || {};
-    const res = await fetch(`${cfg.url}/functions/v1/${fn}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", apikey: cfg.anonKey || "", Authorization: `Bearer ${session ? session.access_token : cfg.anonKey}` },
-      body: JSON.stringify(body)
-    });
-    let out = {};
-    try { out = await res.json(); } catch (_) { out = {}; }
+    const send = async (token) => {
+      const res = await fetch(`${cfg.url}/functions/v1/${fn}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: cfg.anonKey || "", Authorization: `Bearer ${token || cfg.anonKey}` },
+        body: JSON.stringify(body)
+      });
+      let out = {};
+      try { out = await res.json(); } catch (_) { out = {}; }
+      return { res, out };
+    };
+    let { res, out } = await send(await freshToken(false));
+    if (res.status === 401) {
+      const token = await freshToken(true);
+      if (!token) throw new Error("You've been signed out on this device. Please sign in again.");
+      ({ res, out } = await send(token));
+    }
     if (!res.ok || out.ok === false || out.error) throw new Error(out.error || "Something went wrong. Please try again.");
     return out;
   }
