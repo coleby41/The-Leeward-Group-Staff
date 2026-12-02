@@ -349,8 +349,11 @@ async function loadProjectMoney(projects) {
     const vpos = sum(vpo.data, "price");
     projects.forEach(p => {
         const original = p.contract_value == null ? null : Number(p.contract_value) || 0;
+        const vpoTotal = vpos.get(p.id) || 0;
         out.set(p.id, {
-            contract: original == null ? null : original + (vpos.get(p.id) || 0),
+            contract: original == null ? null : original + vpoTotal,
+            original,           // what was typed in onboarding
+            vpoTotal,           // every VPO on the project added up
             spent: spent.get(p.id) || 0
         });
     });
@@ -530,6 +533,10 @@ function pgShortMoney(n) {
     return `$${Math.round(v).toLocaleString()}`;
 }
 
+function pgFullMoney(n) {
+    return `$${(Number(n) || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
 function pgMonthYear(iso) {
     if (!iso) return "—";
     const d = new Date(`${String(iso).slice(0, 10)}T00:00:00`);
@@ -601,7 +608,8 @@ function renderProjectCards(projects) {
                     <div class="pg-progress"><span style="width:${progress}%"></span></div>
                 </div>
                 <div class="pg-stats">
-                    <div><p>Contract</p><strong>${pgShortMoney(money.contract)}</strong></div>
+                    <div><p>Contract</p><strong>${pgShortMoney(money.contract)}</strong>${money.vpoTotal && money.original != null
+                        ? `<span class="pg-contract-note" title="Original contract ${pgFullMoney(money.original)} + VPOs ${pgFullMoney(money.vpoTotal)} = ${pgFullMoney(money.contract)}">${pgShortMoney(money.original)} original<br>+ ${pgShortMoney(money.vpoTotal)} VPOs</span>` : ""}</div>
                     <div><p>Spent</p><strong>${pgShortMoney(money.spent)}</strong></div>
                     <div><p>Finish</p><strong>${escapeHtmlProject(pgMonthYear(finish))}</strong></div>
                 </div>

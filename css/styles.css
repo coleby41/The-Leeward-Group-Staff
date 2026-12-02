@@ -21733,3 +21733,6 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .pswitch-foot a { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
 .pswitch-foot a:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .pswitch-bar > span { transition: none; } }
+
+/* Project card: under Contract, the original amount + VPOs that make it up (2026-12-02). */
+.pg-contract-note { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; font-weight: 700; color: #b42318; }
