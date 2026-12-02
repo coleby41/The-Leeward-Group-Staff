@@ -21611,3 +21611,21 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .all-files-topbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .all-files-topbar .all-files-view-toggle { margin-bottom: 0; }
 .all-files-total { font-size: 14px; font-weight: 600; color: #3d4f62; }
+
+/* ---- COI mass report: "already done today" with Theo (2026-12-01) ---- */
+.coi-once { max-width: 560px; }
+.coi-once h2 { margin: 0 0 14px; }
+.coi-once__theo { margin: 0 0 16px; }
+.coi-once__theo .bd-setup-buddy { width: 84px; }
+.coi-once__note { margin: 0 0 6px; font-size: .92rem; line-height: 1.5; color: var(--muted, #5f6e7d); }
+.coi-once #coiOnceMsg:empty { display: none; }
+.coi-once__buttons { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.coi-once__spacer { flex: 1; }
+.coi-once__btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border-radius: 12px; border: 1px solid #085c98; background: #085c98; color: #fff; font: inherit; font-weight: 700; font-size: .95rem; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.coi-once__btn:hover { background: #064a7b; border-color: #064a7b; }
+.coi-once__btn--outline { background: #fff; color: #085c98; }
+.coi-once__btn--outline:hover { background: #eef5fb; color: #064a7b; }
+.coi-once__btn--ghost { background: transparent; border-color: transparent; color: var(--muted, #5f6e7d); padding: 0 8px; }
+.coi-once__btn--ghost:hover { background: #f1f4f7; border-color: transparent; color: var(--text); }
+.coi-once__btn:focus-visible { outline: 2px solid rgba(8, 92, 152, .45); outline-offset: 2px; }
+@media (max-width: 520px) { .coi-once__buttons { flex-wrap: wrap; } .coi-once__spacer { display: none; } .coi-once__btn:not(.coi-once__btn--ghost) { flex: 1; } }

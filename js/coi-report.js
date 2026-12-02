@@ -780,34 +780,75 @@
         return /run_day/.test((err && err.message) || "") ? "Run sql/supabase-coi-report-once-a-day.sql in Supabase first." : null;
     }
 
-    function alreadyRunPopup(row) {
+    // Fallback in-portal viewer when file-preview.js isn't on the page.
+    function previewOnly(url, name) {
+        const o = document.createElement("div");
+        o.className = "popup-overlay coi-report-pop";
+        o.innerHTML = `<div class="popup workbook-popup coi-report" role="dialog" aria-modal="true" aria-label="${esc(name)}">
+            <h2>${esc(name)}</h2>
+            <iframe class="coi-report__frame" title="Report preview" src="${esc(url)}"></iframe>
+            <div class="popup-buttons"><button type="button" class="auth-button auth-button--secondary" data-c="no">Close</button></div></div>`;
+        document.body.appendChild(o);
+        document.body.classList.add("popup-active");
+        const close = () => { o.remove(); if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active"); };
+        o.addEventListener("click", e => { if (e.target === o || e.target.closest('[data-c="no"]')) close(); });
+    }
+
+    async function alreadyRunPopup(row) {
+        // Theo lives in help-buddies.js; load it if this page doesn't have it.
+        await loadScript("/js/help-buddies.js", () => Boolean(window.HelpBuddies)).catch(() => {});
         const at = row && row.generated_at ? new Date(row.generated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: MASS_TZ }) : "";
         const who = (row && row.staff_name) || "Someone";
-        const stuck = row && !row.file_path && row.generated_at && Date.now() - new Date(row.generated_at).getTime() > 15 * 60000;
-        const where = row && row.file_path
-            ? `It's saved in <strong>Company Files › 01 Company Insurance › COI Vendor Mass Report</strong>.`
+        const saved = Boolean(row && row.file_path);
+        const stuck = row && !saved && row.generated_at && Date.now() - new Date(row.generated_at).getTime() > 15 * 60000;
+        const title = saved ? "Today's report is already done" : stuck ? "Today's report didn't finish" : "Today's report is being built";
+        const say = saved
+            ? `${esc(who)} already ran it${at ? " at " + esc(at) : ""}, so there's no need to run it again. It's saved in Company Files.`
             : stuck
-                ? `It doesn't look like it finished. Ask IT to reset today's report.`
-                : `It may still be building. Check <strong>Company Files › 01 Company Insurance › COI Vendor Mass Report</strong> in a few minutes.`;
+                ? `${esc(who)} started it${at ? " at " + esc(at) : ""}, but it didn't finish. Ask IT to reset today's report so it can be run again.`
+                : `${esc(who)} started it${at ? " at " + esc(at) : ""}. Give it a few minutes, then check Company Files.`;
         const o = document.createElement("div");
         o.className = "popup-overlay coi-report-pop";
         o.innerHTML = `
-            <div class="popup workbook-popup coi-confirm" role="dialog" aria-modal="true" aria-labelledby="coiOnceTitle">
-                <h2 id="coiOnceTitle">Already run today</h2>
-                <p class="auth-inline-copy" style="margin:0">The all-vendors COI coverage report can be run once a day for the whole company. ${esc(who)} ran it today${at ? " at " + esc(at) : ""}. ${where}</p>
-                <p class="auth-inline-copy" style="margin:0">You can run it again tomorrow.</p>
-                <div class="popup-buttons">
-                    <button type="button" class="auth-button auth-button--secondary" data-c="no">Close</button>
-                    ${row && row.file_path ? `<a class="auth-button" href="/pages/company-files.html" data-c="go">Open Company Files</a>` : ""}
+            <div class="popup workbook-popup coi-once" role="dialog" aria-modal="true" aria-labelledby="coiOnceTitle">
+                <h2 id="coiOnceTitle">${title}</h2>
+                <div class="bd-setup-theo coi-once__theo">
+                    <span class="hc-buddy bd-setup-buddy" data-buddy="${saved ? "wave" : stuck ? "shrug" : "clipboard"}" data-say="Hi, I'm Theo!"></span>
+                    <p class="bd-setup-say">${say}</p>
+                </div>
+                <p class="coi-once__note">This report can be run once a day for the whole company. Building it takes a lot of server power and storage, since it pulls every vendor and attaches every certificate, and the information doesn't change much from day to day. You can run it again after midnight. Sorry for the inconvenience!</p>
+                <p class="auth-message" id="coiOnceMsg" role="status"></p>
+                <div class="coi-once__buttons">
+                    <button type="button" class="coi-once__btn coi-once__btn--ghost" data-c="no">Close</button>
+                    <span class="coi-once__spacer"></span>
+                    ${saved ? `<a class="coi-once__btn coi-once__btn--outline" href="/pages/company-files.html">Go to Company Files</a>
+                    <button type="button" class="coi-once__btn" data-c="open">Open report</button>` : ""}
                 </div>
             </div>`;
         document.body.appendChild(o);
         document.body.classList.add("popup-active");
+        if (window.HelpBuddies) window.HelpBuddies.refresh();
         const done = () => { o.remove(); if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active"); document.removeEventListener("keydown", onKey); };
         const onKey = e => { if (e.key === "Escape") done(); };
         document.addEventListener("keydown", onKey);
-        o.addEventListener("click", e => { if (e.target === o || e.target.closest('[data-c="no"]')) done(); });
-        o.querySelector('[data-c="no"]').focus();
+        o.addEventListener("click", async e => {
+            if (e.target === o || e.target.closest('[data-c="no"]')) { done(); return; }
+            const b = e.target.closest('[data-c="open"]');
+            if (!b) return;
+            // file_path is "<bucket>/<path>". Opens in the portal's own preview, not a new tab.
+            const slash = row.file_path.indexOf("/");
+            const { data, error } = await db().storage.from(row.file_path.slice(0, slash)).createSignedUrl(row.file_path.slice(slash + 1), 600);
+            if (error || !data) {
+                const m = o.querySelector("#coiOnceMsg");
+                m.textContent = "Couldn't open it here. Find it in Company Files instead."; m.className = "auth-message error";
+                return;
+            }
+            done();
+            const name = `COI Vendor Mass Report - ${nyToday()}.pdf`;
+            if (window.FilePreview) window.FilePreview.open({ url: data.signedUrl, name });
+            else previewOnly(data.signedUrl, name);
+        });
+        (o.querySelector('[data-c="open"]') || o.querySelector('[data-c="no"]')).focus();
     }
 
     async function openAll() {
@@ -815,7 +856,7 @@
         // 1. Already run today? Say so before anything else.
         try {
             const row = await todaysMassRun();
-            if (row) { alreadyRunPopup(row); return; }
+            if (row) { await alreadyRunPopup(row); return; }
         } catch (err) {
             toast(needsSql(err) || (err && err.message) || "Couldn't check today's report.", "error");
             return;
@@ -829,7 +870,7 @@
             report_id: id, report_type: "coi_coverage_all", staff_id: who.id, staff_name: who.name, details: { status: "building" },
         });
         if (claim.error) {
-            if (claim.error.code === "23505") { alreadyRunPopup(await todaysMassRun().catch(() => null)); return; }
+            if (claim.error.code === "23505") { await alreadyRunPopup(await todaysMassRun().catch(() => null)); return; }
             toast(needsSql(claim.error) || claim.error.message, "error");
             return;
         }
