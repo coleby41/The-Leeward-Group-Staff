@@ -432,9 +432,12 @@
 
         <!-- Same two ways to browse as Project Files: List (tree + files) and
              Folders (blue folder tiles). One file panel, moved between them. -->
-        <div class="all-files-view-toggle" id="cfViewToggle" role="group" aria-label="View">
-            <button type="button" class="all-files-view-toggle-btn is-active" data-view="list">List</button>
-            <button type="button" class="all-files-view-toggle-btn" data-view="folders">Folders</button>
+        <div class="all-files-topbar">
+            <div class="all-files-view-toggle" id="cfViewToggle" role="group" aria-label="View">
+                <button type="button" class="all-files-view-toggle-btn is-active" data-view="list">List</button>
+                <button type="button" class="all-files-view-toggle-btn" data-view="folders">Folders</button>
+            </div>
+            <span class="all-files-total" id="cfTotal" aria-live="polite"></span>
         </div>
 
         <div class="all-files-layout" id="cfListView">

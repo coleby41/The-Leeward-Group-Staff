@@ -639,12 +639,13 @@
 
                 <!-- COI PDFs are per project now (vendor page › Projects › Upload COI). -->
                 <input type="file" id="companyCoiInput" name="coi" accept="application/pdf" hidden>
-                <p class="auth-inline-copy" style="margin:0">COIs are filed <strong>per project</strong>. Upload them on the vendor's page › Projects › <strong>Upload COI</strong> (or Manage Projects to add a project). Only the expiration date lives here — it's what keeps the vendor Approved.</p>
+                <p class="auth-inline-copy" style="margin:0">COIs are filed <strong>per project</strong>, with their General Liability dates. Add them on the vendor's page › Projects, or on a project's Accounts page. The COI isn't part of Approved anymore.</p>
 
                 <label class="auth-field">
-                    COI expiration date
-                    <input type="date" id="companyCoiExpiresInput" name="coiExpiresOn">
+                    Newest COI ends
+                    <input type="date" id="companyCoiExpiresInput" name="coiExpiresOn" readonly tabindex="-1" aria-readonly="true" title="Filled in from the vendor's newest verified COI">
                 </label>
+                <p class="auth-inline-copy" style="margin:-6px 0 0;font-size:13px">Filled in from the newest verified COI. It can't be typed in.</p>
 
                 <p class="auth-inline-copy" id="companyExistingCoiNote" style="display:none;"></p>
             </div>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Leeward Staff">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="theme-color" content="#ffffff">
+    <title>Bids Guide | The Leeward Group</title>
+
+    <link rel="stylesheet" href="/css/styles.css">
+    <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
+    <!-- Vercel Web Analytics -->
+    <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
+    <script defer src="/_vercel/insights/script.js"></script>
+</head>
+
+<body class="changelog-page">
+
+<!-- Company Files guide (2026-12-01). Help center article, same layout as
+     bids-help.html (built by the help-center generator). Covers company-files.html.
+     Colors and callouts: .bg-* / .hc-* in css/styles.css. -->
+
+<main class="changelog-main bl-guide bg-guide hc-full">
+    <div class="hm-head">
+        <div>
+            <p class="hm-date"><a href="/pages/help.html">Help center</a> › Company Files</p>
+            <h1 class="hm-greeting">Company Files</h1>
+        </div>
+        <div class="hm-actions">
+            <a href="/pages/company-files.html" class="hm-btn hm-glass" id="blHelpBack">&larr; Back to Company Files</a>
+        </div>
+    </div>
+    <div class="hc-top">
+        <p class="hc-intro"><strong>Company Files</strong> holds documents that belong to the whole company, not one project. It works like a project's Files, with one folder for now.</p>
+        <span class="hc-buddy hc-buddy--big" data-buddy="search"></span>
+    </div>
+
+    <div class="hc-layout">
+    <nav class="bg-toc hc-toc" aria-label="On this page">
+        <a href="#open" class="bg-c1"><b>1</b>Open it</a>
+        <a href="#folders" class="bg-c2"><b>2</b>What's in it</a>
+        <a href="#actions" class="bg-c3"><b>3</b>View, download, delete</a>
+        <a href="#access" class="bg-c4"><b>4</b>Who has access</a>
+        <a href="#faq" class="bg-c0"><b>?</b>Questions</a>
+    </nav>
+    <div class="hc-body">
+
+    <section id="open" class="bg-section bg-c1">
+        <h2><b>1</b>Open Company Files</h2>
+        <p>Click <strong>Company Files</strong> in the sidebar, right under Vendor Information. If you don't see it, your workgroup doesn't have access yet.</p><figure class="hc-shot"><img src="/assets/help/company-files/list.webp" alt="Company Files list view with 01 Company Insurance, COI Vendor Mass Report and one file" loading="lazy"><figcaption>Company Files in List view.</figcaption></figure><ul><li><strong>List</strong> shows the folder tree with the files next to it. <strong>Folders</strong> shows folder tiles instead. The page remembers which one you used last.</li><li><strong>Total files</strong>, next to List and Folders, counts every file here.</li></ul><figure class="hc-shot hc-shot--narrow"><img src="/assets/help/company-files/folders.webp" alt="Company Files folders view with a 01 Company Insurance tile" loading="lazy"><figcaption>Folders view.</figcaption></figure>
+    </section>
+    <section id="folders" class="bg-section bg-c2">
+        <h2><b>2</b>What's in it</h2>
+        <p>There's one folder: <strong>01 Company Insurance › COI Vendor Mass Report</strong>. When someone saves the all-vendors COI coverage report (Vendors › More Actions › Generate a report › COI coverage › Save), it's filed here automatically, named with the date.</p><div class="bg-callout bg-callout--caution"><strong>You can't upload here</strong><p>Files only arrive here from the portal itself. To add a different kind of document, ask IT.</p></div>
+    </section>
+    <section id="actions" class="bg-section bg-c3">
+        <h2><b>3</b>View, download and delete</h2>
+        <p>Click the <strong>⋮</strong> button on a file for <strong>Preview</strong> and <strong>Download</strong>. Double-click a file to preview it.</p><ul><li><strong>Delete</strong> only shows if your workgroup is allowed to delete here. You're asked to confirm first.</li></ul><div class="bg-callout bg-callout--warning"><strong>Deleting is permanent</strong><p>There's no trash or undo. Download a copy first if there's any chance you'll need it.</p></div>
+    </section>
+    <section id="access" class="bg-section bg-c4">
+        <h2><b>4</b>Who has access</h2>
+        <p>Access is set per workgroup on the <strong>Workgroups</strong> page, with two permissions:</p><ul><li><strong>View Company Files</strong>: see the sidebar link, open the page, preview and download.</li><li><strong>Delete Company Files</strong>: delete files here.</li></ul><div class="bg-callout bg-callout--tip"><strong>Super Admins always have both</strong><p>IT turns them on for other workgroups.</p></div>
+    </section>
+    <section id="faq" class="bg-section bg-c0">
+        <h2><b>?</b>Questions</h2>
+        <div class="bl-guide-faq"><strong>Where's the COI report for just one project?</strong><span>In that project's Files, under <strong>05 Contracts &amp; Procurement › COI Vendor Report</strong>.</span></div><div class="bl-guide-faq"><strong>I saved a report but don't see it.</strong><span>Make sure you're in <strong>01 Company Insurance › COI Vendor Mass Report</strong>, and that you have View Company Files. Reports are listed newest first.</span></div>
+    </section>
+    </div>
+</div>
+</main>
+
+<script src="/js/help-buddies.js"></script>
+<script>
+// "Back" returns to the page this guide is about (with ?id=<project> for project pages).
+(function () {
+    var id = new URLSearchParams(window.location.search).get("id");
+    var back = document.getElementById("blHelpBack");
+    if (false) {}
+    else if (!document.referrer || /help\.html/.test(document.referrer)) { back.href = "/pages/help.html"; back.textContent = "\u2190 Help center"; }
+    else if (document.referrer && new URL(document.referrer).origin === window.location.origin) {
+        back.href = document.referrer;
+        back.textContent = "\u2190 Back";
+    }
+})();
+</script>
+
+</body>
+</html>

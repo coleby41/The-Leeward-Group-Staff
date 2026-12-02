@@ -21606,3 +21606,8 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .coi-bar-meta { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; color: #5f6e7d; }
 .coi-bar-meta #coiBarPct { font-weight: 600; color: #14263a; }
 .coi-busy-note { margin: 12px 0 0; font-size: 13px; color: #5f6e7d; }
+
+/* "Total files: N" next to List / Folders (Project Files, Company Files) */
+.all-files-topbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.all-files-topbar .all-files-view-toggle { margin-bottom: 0; }
+.all-files-total { font-size: 14px; font-weight: 600; color: #3d4f62; }

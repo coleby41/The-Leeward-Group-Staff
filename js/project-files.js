@@ -1069,6 +1069,9 @@
     }
 
     function render() {
+        // "Total files: N" next to the List / Folders switch (2026-12-01).
+        const totalEl = document.getElementById("filesTotal");
+        if (totalEl) totalEl.textContent = `Total files: ${allFiles.length.toLocaleString()}`;
         renderTree();
         renderMainPanel();
         renderFolderView();

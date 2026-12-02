@@ -170,7 +170,10 @@
         render();
     }
 
-    function render() { renderTree(); renderList(); renderFolderView(); placePanel(); }
+    function render() {
+        $("cfTotal").textContent = `Total files: ${files.length.toLocaleString()}`;
+        renderTree(); renderList(); renderFolderView(); placePanel();
+    }
 
     async function signedUrl(f) {
         const { data, error } = await db().storage.from(f.bucket || "company-files").createSignedUrl(f.storage_path, 600);

@@ -180,9 +180,12 @@
              browse to a folder. The right-hand panel (#filesMainPanel,
              defined once below) gets moved into whichever view is active
              instead of being duplicated. -->
-        <div class="all-files-view-toggle" id="filesViewToggle" role="group" aria-label="View">
-            <button type="button" class="all-files-view-toggle-btn is-active" data-view="list">List</button>
-            <button type="button" class="all-files-view-toggle-btn" data-view="folders">Folders</button>
+        <div class="all-files-topbar">
+            <div class="all-files-view-toggle" id="filesViewToggle" role="group" aria-label="View">
+                <button type="button" class="all-files-view-toggle-btn is-active" data-view="list">List</button>
+                <button type="button" class="all-files-view-toggle-btn" data-view="folders">Folders</button>
+            </div>
+            <span class="all-files-total" id="filesTotal" aria-live="polite"></span>
         </div>
 
         <div class="all-files-layout" id="filesListView">
