@@ -131,8 +131,45 @@
     }
 
     /* ===========================
-       PROJECT SWITCHER DROPDOWN
+       PROJECT SWITCHER DROPDOWN (redesigned 2026-12-02, "B + C")
+       A search box, your recently opened projects, then every other
+       project grouped by status. Each row has the project code badge and
+       a progress bar worked out from the timeline the same way the
+       Projects page cards do (js/project-metrics.js schedule()).
+       Only projects you can see are listed (the projects table's RLS).
     =========================== */
+
+    const SWITCHER_RECENT_KEY = "projectSwitcherRecent";
+    const SWITCHER_GROUPS = [
+        ["active", "Active"], ["onboarding", "Onboarding"], ["on_hold", "On Hold"],
+        ["completed", "Completed"], ["archived", "Archived"],
+    ];
+    let switcherProjects = [];
+    let switcherCurrentId = null;
+
+    function switcherRecentIds() {
+        try { return JSON.parse(localStorage.getItem(SWITCHER_RECENT_KEY) || "[]").map(String); }
+        catch (e) { return []; }
+    }
+    function rememberRecentProject(id) {
+        if (!id) return;
+        try {
+            const list = [String(id), ...switcherRecentIds().filter(x => x !== String(id))].slice(0, 5);
+            localStorage.setItem(SWITCHER_RECENT_KEY, JSON.stringify(list));
+        } catch (e) { /* private mode: no recents */ }
+    }
+
+    function openSwitcher(open) {
+        const switcher = document.getElementById("projectSwitcher");
+        const dropdown = document.getElementById("projectSwitcherDropdown");
+        if (!switcher || !dropdown) return;
+        dropdown.classList.toggle("hidden", !open);
+        switcher.classList.toggle("is-open", open);
+        if (open) {
+            const input = dropdown.querySelector(".pswitch-search input");
+            if (input) { input.value = ""; renderSwitcherList(""); setTimeout(() => input.focus(), 0); }
+        }
+    }
 
     function wireSwitcherToggle() {
         const switcher = document.getElementById("projectSwitcher");
@@ -140,54 +177,151 @@
         const dropdown = document.getElementById("projectSwitcherDropdown");
         if (!switcher || !toggle || !dropdown) return;
 
+        toggle.setAttribute("aria-haspopup", "true");
         toggle.addEventListener("click", (event) => {
             event.stopPropagation();
-            const isOpen = !dropdown.classList.contains("hidden");
-            dropdown.classList.toggle("hidden", isOpen);
-            switcher.classList.toggle("is-open", !isOpen);
+            openSwitcher(dropdown.classList.contains("hidden"));
         });
 
         document.addEventListener("click", (event) => {
-            if (!switcher.contains(event.target)) {
-                dropdown.classList.add("hidden");
-                switcher.classList.remove("is-open");
-            }
+            if (!switcher.contains(event.target)) openSwitcher(false);
         });
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape" && !dropdown.classList.contains("hidden")) { openSwitcher(false); toggle.focus(); }
+        });
+    }
+
+    // % done for each project, weighted by task length (same as the cards).
+    async function switcherProgress(ids) {
+        const out = new Map();
+        if (!ids.length) return out;
+        const { data, error } = await window.supabaseClient.from("schedule_tasks")
+            .select("project_id, parent_task_id, id, item_type, start_date, end_date, status, progress_percent")
+            .in("project_id", ids);
+        if (error || !data) return out;
+        const day = iso => iso ? Math.round(Date.parse(iso + "T00:00:00Z") / 86400000) : null;
+        const byProject = new Map();
+        data.forEach(t => { if (!byProject.has(t.project_id)) byProject.set(t.project_id, []); byProject.get(t.project_id).push(t); });
+        byProject.forEach((tasks, pid) => {
+            const parents = new Set(tasks.map(t => t.parent_task_id).filter(Boolean));
+            let w = 0, done = 0;
+            tasks.filter(t => t.item_type !== "milestone" && !parents.has(t.id) && t.end_date).forEach(t => {
+                const d = Math.max(1, day(t.end_date) - day(t.start_date || t.end_date) + 1);
+                const pct = t.status === "complete" ? 100 : Math.max(0, Math.min(100, Number(t.progress_percent) || 0));
+                w += d; done += d * pct;
+            });
+            if (w) out.set(String(pid), Math.round(done / w));
+        });
+        return out;
+    }
+
+    function switcherBadge(p) {
+        const code = String(p.project_code || "").trim().toUpperCase();
+        if (code) return code.slice(0, 4);
+        const words = String(p.name || "").replace(/[^A-Za-z0-9 ]/g, " ").split(/\s+/).filter(w => w && !/^(the|at|of|and|-)$/i.test(w));
+        return (words.slice(0, 2).map(w => w[0]).join("") || "?").toUpperCase();
+    }
+
+    function switcherRow(p) {
+        const current = String(p.id) === String(switcherCurrentId);
+        const pct = p.progress;
+        return `
+            <button type="button" class="pswitch-row${current ? " is-current" : ""}" data-project-id="${escapeHtmlShell(p.id)}"${current ? ' aria-current="true"' : ""}>
+                <span class="pswitch-badge" aria-hidden="true">${escapeHtmlShell(switcherBadge(p))}</span>
+                <span class="pswitch-main">
+                    <span class="pswitch-line">
+                        <span class="pswitch-name">${escapeHtmlShell(p.name || "Untitled project")}</span>
+                        <span class="pswitch-pct">${pct == null ? "" : pct + "%"}</span>
+                    </span>
+                    <span class="pswitch-bar" aria-hidden="true"><span style="width:${pct == null ? 0 : pct}%"></span></span>
+                </span>
+                ${current ? '<svg class="pswitch-check" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>' : ""}
+            </button>`;
+    }
+
+    function switcherGroup(label, list, count) {
+        if (!list.length) return "";
+        return `<div class="pswitch-group">
+                <div class="pswitch-group-head"><span>${label}</span><span>${count == null ? "" : count}</span></div>
+                ${list.map(switcherRow).join("")}
+            </div>`;
+    }
+
+    function renderSwitcherList(query) {
+        const listEl = document.querySelector("#projectSwitcherDropdown .pswitch-list");
+        if (!listEl) return;
+        const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        let html = "";
+        if (terms.length) {
+            const hits = switcherProjects.filter(p => {
+                const hay = `${p.name || ""} ${p.project_code || ""}`.toLowerCase();
+                return terms.every(t => hay.includes(t));
+            });
+            html = hits.length ? switcherGroup("Results", hits, hits.length) : `<p class="pswitch-empty">No projects match “${escapeHtmlShell(query.trim())}”.</p>`;
+        } else {
+            const byId = new Map(switcherProjects.map(p => [String(p.id), p]));
+            const recentIds = [String(switcherCurrentId), ...switcherRecentIds()].filter((v, i, a) => v && a.indexOf(v) === i && byId.has(v)).slice(0, 3);
+            const recent = recentIds.map(id => byId.get(id));
+            html = switcherGroup("Recent", recent, null);
+            if (recent.length) html += `<div class="pswitch-divider"></div>`;
+            const rest = switcherProjects.filter(p => !recentIds.includes(String(p.id)));
+            const known = new Set(SWITCHER_GROUPS.map(g => g[0]));
+            SWITCHER_GROUPS.forEach(([key, label]) => {
+                const inGroup = rest.filter(p => (p.status || "active") === key);
+                html += switcherGroup(label, inGroup, inGroup.length);
+            });
+            html += switcherGroup("Other", rest.filter(p => !known.has(p.status || "active")), null);
+        }
+        listEl.innerHTML = html;
     }
 
     async function populateSwitcher(currentProjectId) {
         const dropdown = document.getElementById("projectSwitcherDropdown");
         if (!dropdown || !window.supabaseClient) return;
+        switcherCurrentId = currentProjectId;
+        rememberRecentProject(currentProjectId);
+
+        dropdown.classList.add("pswitch");
+        dropdown.setAttribute("role", "dialog");
+        dropdown.setAttribute("aria-label", "Switch project");
+        dropdown.innerHTML = `
+            <div class="pswitch-search">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <input type="search" placeholder="Find a project" aria-label="Find a project" autocomplete="off">
+            </div>
+            <div class="pswitch-list"><p class="pswitch-empty">Loading projects…</p></div>
+            <div class="pswitch-foot"><span class="pswitch-total"></span><a href="/pages/project-home.html">All projects</a></div>`;
+
+        const input = dropdown.querySelector(".pswitch-search input");
+        input.addEventListener("input", () => renderSwitcherList(input.value));
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") { const first = dropdown.querySelector(".pswitch-row"); if (first) first.click(); }
+        });
+        dropdown.addEventListener("click", (e) => {
+            const row = e.target.closest(".pswitch-row");
+            if (!row) return;
+            if (String(row.dataset.projectId) === String(switcherCurrentId)) { openSwitcher(false); return; }
+            window.location.href = buildPageUrl(currentFileName(), row.dataset.projectId);
+        });
 
         const { data, error } = await window.supabaseClient
             .from(PF.PROJECTS_TABLE)
-            .select("id, name")
+            .select("id, name, status, project_code")
             .order("name", { ascending: true });
+        const listEl = dropdown.querySelector(".pswitch-list");
+        if (error) { listEl.innerHTML = `<p class="pswitch-empty">Couldn't load your projects.</p>`; return; }
+        if (!data || !data.length) { listEl.innerHTML = `<p class="pswitch-empty">No projects yet.</p>`; return; }
 
-        if (error) {
-            dropdown.innerHTML = `<p class="project-switcher-empty">Couldn't load other projects.</p>`;
-            return;
-        }
+        switcherProjects = data;
+        dropdown.querySelector(".pswitch-total").textContent = `${data.length} ${data.length === 1 ? "project" : "projects"}`;
+        renderSwitcherList(input.value);
 
-        if (!data || data.length === 0) {
-            dropdown.innerHTML = `<p class="project-switcher-empty">No projects yet.</p>`;
-            return;
-        }
-
-        dropdown.innerHTML = data.map(p => `
-            <button
-                type="button"
-                class="project-switcher-option ${String(p.id) === String(currentProjectId) ? "is-current" : ""}"
-                data-project-id="${p.id}">
-                ${escapeHtmlShell(p.name || "Untitled project")}
-            </button>
-        `).join("");
-
-        dropdown.querySelectorAll(".project-switcher-option").forEach(btn => {
-            btn.addEventListener("click", () => {
-                window.location.href = buildPageUrl(currentFileName(), btn.dataset.projectId);
-            });
-        });
+        // Progress bars fill in once the timeline numbers arrive.
+        try {
+            const progress = await switcherProgress(data.map(p => p.id));
+            switcherProjects.forEach(p => { p.progress = progress.has(String(p.id)) ? progress.get(String(p.id)) : null; });
+            renderSwitcherList(input.value);
+        } catch (e) { /* bars just stay empty */ }
     }
 
     /* ===========================
