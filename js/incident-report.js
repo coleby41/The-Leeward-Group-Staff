@@ -794,6 +794,9 @@
         const messageEl = document.getElementById("irFormMessage");
         const setMessage = (text, cls) => { if (messageEl) { messageEl.textContent = text; messageEl.className = `auth-message ${cls || ""}`.trim(); } };
         if (!incidentReportsCan("incident_reports.submit")) { setMessage("You don't have permission to do this.", "error"); return; }
+        // Don't save an empty form: at least one field or attachment first (2026-12-03).
+        const filled = Object.values(readFormFields()).some(v => String(v || "").trim()) || pendingAttachments.length > 0;
+        if (!filled) { setMessage("Fill in at least one field before saving for later.", "error"); return; }
         const btn = document.getElementById("irSaveLaterBtn");
         if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
         try {
