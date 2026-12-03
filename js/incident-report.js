@@ -217,9 +217,36 @@
         return { iso: `${y}-${m}-${d}`, display: `${m}/${d}/${y}` };
     }
 
+    // The date starts on today and can be changed (2026-12-03). No future dates.
     function renderTodayDate() {
-        const el = document.getElementById("irDateDisplay");
-        if (el) el.textContent = todayDateParts().display;
+        const input = document.getElementById("irDateInput");
+        if (!input) return;
+        const today = todayDateParts().iso;
+        input.max = today;
+        input.value = today;
+    }
+
+    function reportDateValue() {
+        const v = document.getElementById("irDateInput")?.value || "";
+        const today = todayDateParts().iso;
+        return /^\d{4}-\d{2}-\d{2}$/.test(v) && v <= today ? v : today;
+    }
+
+    function setReportDate(iso) {
+        const input = document.getElementById("irDateInput");
+        if (input && /^\d{4}-\d{2}-\d{2}$/.test(iso || "")) input.value = iso;
+    }
+
+    function initDatePicker() {
+        const row = document.querySelector(".ir-date-row--pick");
+        const input = document.getElementById("irDateInput");
+        if (!row || !input) return;
+        // Tapping anywhere on the box opens the calendar where the browser allows it.
+        row.addEventListener("click", (e) => {
+            if (e.target === input) return;
+            try { input.showPicker(); } catch (_) { input.focus(); }
+        });
+        input.addEventListener("change", () => { if (!input.value || input.value > input.max) input.value = input.max; });
     }
 
     /* ---------- projects dropdown ---------- */
@@ -687,6 +714,7 @@
 
         const projectSelect = document.getElementById("irProjectSelect");
         if (projectSelect) projectSelect.value = report.project_id || "";
+        setReportDate(report.report_date);
         const priceInput = document.getElementById("irPriceInput");
         if (priceInput) priceInput.value = report.price === null || report.price === undefined ? "" : formatCurrencyDisplay(Number(report.price));
         const buildingsInput = document.getElementById("irBuildingsInput");
@@ -728,6 +756,7 @@
 
     function readFormFields() {
         return {
+            report_date: document.getElementById("irDateInput")?.value || "",
             project_id: document.getElementById("irProjectSelect")?.value || "",
             price: document.getElementById("irPriceInput")?.value || "",
             buildings: document.getElementById("irBuildingsInput")?.value || "",
@@ -743,6 +772,7 @@
         f = f || {};
         const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
         set("irProjectSelect", f.project_id);
+        if (f.report_date) setReportDate(f.report_date); else renderTodayDate();
         set("irPriceInput", f.price);
         set("irBuildingsInput", f.buildings);
         set("irUnitNumbersInput", f.unit_numbers);
@@ -795,7 +825,9 @@
         const setMessage = (text, cls) => { if (messageEl) { messageEl.textContent = text; messageEl.className = `auth-message ${cls || ""}`.trim(); } };
         if (!incidentReportsCan("incident_reports.submit")) { setMessage("You don't have permission to do this.", "error"); return; }
         // Don't save an empty form: at least one field or attachment first (2026-12-03).
-        const filled = Object.values(readFormFields()).some(v => String(v || "").trim()) || pendingAttachments.length > 0;
+        // The date always has a value, so it doesn't count.
+        const { report_date, ...typed } = readFormFields();
+        const filled = Object.values(typed).some(v => String(v || "").trim()) || pendingAttachments.length > 0;
         if (!filled) { setMessage("Fill in at least one field before saving for later.", "error"); return; }
         const btn = document.getElementById("irSaveLaterBtn");
         if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
@@ -971,6 +1003,7 @@
                         change_in_scope: changeInScopePlainText ? changeInScopeHtml : null,
                         who_caused_issue: whoCaused || null,
                         attachments: mergedAttachments,
+                        report_date: reportDateValue(),
                         status: "pending_approval",
                     })
                     .eq("id", editingReportId);
@@ -985,7 +1018,7 @@
                 return;
             }
 
-            const { iso: reportDate } = todayDateParts();
+            const reportDate = reportDateValue();
 
             const { data: inserted, error: insertError } = await window.supabaseClient
                 .from(INCIDENT_REPORTS_TABLE)
@@ -1069,6 +1102,7 @@
         }
 
         renderTodayDate();
+        initDatePicker();
         initCurrencyInput();
         initAttachmentPicker();
         initFormSettingsUi();

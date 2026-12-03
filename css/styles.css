@@ -21754,3 +21754,12 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .ir-draft-delete.is-sure { color: #fff; background: #b42318; }
 .ir-draft-empty { margin: 0; padding: 18px 32px 22px; color: #5f6e7d; }
 @media (max-width: 600px) { .ir-start-section { padding: 16px 20px 8px; } .ir-draft-empty { padding: 16px 20px 20px; } .ir-draft-delete { min-width: 72px; padding: 0 12px; } }
+
+/* Incident report date: today by default, tap to change (2026-12-03). */
+.ir-date-row--pick { cursor: pointer; }
+.ir-date-row--pick:hover { border-color: var(--accent); }
+.ir-date-row--pick:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(8, 92, 152, 0.12); }
+.ir-date-input { border: 0; background: transparent; padding: 0; margin: 0; font: inherit; font-size: 0.98rem; font-weight: 700; color: var(--text); cursor: pointer; min-height: 24px; }
+.ir-date-input:focus { outline: none; }
+.ir-date-input::-webkit-calendar-picker-indicator { display: none; }
+.ir-date-icon { color: var(--accent); flex-shrink: 0; }
