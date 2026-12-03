@@ -21763,3 +21763,16 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .ir-date-input:focus { outline: none; }
 .ir-date-input::-webkit-calendar-picker-indicator { display: none; }
 .ir-date-icon { color: var(--accent); flex-shrink: 0; }
+
+/* Account Activity: report actions consolidated (2026-12-03). Main buttons
+   side by side, everything else in a ⋮ menu (same look as Accounts). */
+.aa-report-row-actions { flex-direction: row; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.aa-report-row-actions .auth-button, .aa-report-row-actions .workbook-btn { min-width: 108px; text-align: center; }
+.aa-more-btn { width: 44px; height: 44px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid #dce2e8; border-radius: 8px; background: #fff; color: #14263a; cursor: pointer; box-shadow: none; }
+.aa-more-btn:hover, .aa-more-btn[aria-expanded="true"] { background: #f2f4f7; }
+.aa-more-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.aa-menu.hidden { display: none; }
+.aa-menu .pav-menu-item { height: 42px; }
+.aa-menu .aa-menu-danger { color: #b42318; }
+.aa-menu .aa-menu-danger:hover { background: #fdf4f3; }
+@media (max-width: 700px) { .aa-report-row-actions { justify-content: flex-start; width: 100%; } }

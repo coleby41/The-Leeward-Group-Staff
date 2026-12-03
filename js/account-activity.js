@@ -208,6 +208,7 @@
         rejected: "Form Was Rejected",
         resubmitted: "Form Was Resubmitted",
         approved: "Form Was Approved",
+        date_changed: "Date Changed",
     };
 
     // The horizontal status timeline (Submitted -> Rejected -> Resubmitted
@@ -220,7 +221,7 @@
 
         const steps = events.map(ev => ({
             label: EVENT_LABELS[ev.event_type] || ev.event_type,
-            sub: `${formatDateTime(ev.created_at)} &middot; ${aaEscapeHtml(ev.actor_name || "—")}`,
+            sub: `${ev.event_type === "date_changed" && ev.note ? aaEscapeHtml(ev.note) + " &middot; " : ""}${formatDateTime(ev.created_at)} &middot; ${aaEscapeHtml(ev.actor_name || "—")}`,
             active: false,
         }));
         if (report.status === "pending_approval") {
@@ -300,32 +301,42 @@
 
         lines.push(`</div>`); // .aa-report-row-main
 
-        lines.push(`<div class="aa-report-row-actions">`);
-
+        // Actions, consolidated (2026-12-03): the main one or two stay as
+        // buttons; everything else goes in a ⋮ menu. Menu items keep their
+        // old classes, so wireRowActions() handles them the same way.
+        const id = aaEscapeHtml(report.id);
+        const main = [];
+        const more = [];
         if (opts.showApproveReject) {
-            lines.push(`<button type="button" class="workbook-btn aa-preview-btn" data-id="${aaEscapeHtml(report.id)}">View PDF</button>`);
-            if (incidentReportsCan("incident_reports.approve")) {
-                lines.push(`<button type="button" class="auth-button aa-approve-btn" data-id="${aaEscapeHtml(report.id)}">Approve</button>`);
-            }
-            if (incidentReportsCan("incident_reports.reject")) {
-                lines.push(`<button type="button" class="auth-button auth-button--red aa-reject-btn" data-id="${aaEscapeHtml(report.id)}">Reject</button>`);
-            }
+            if (incidentReportsCan("incident_reports.reject")) main.push(`<button type="button" class="auth-button auth-button--red aa-reject-btn" data-id="${id}">Reject</button>`);
+            if (incidentReportsCan("incident_reports.approve")) main.push(`<button type="button" class="auth-button aa-approve-btn" data-id="${id}">Approve</button>`);
+            more.push(`<button type="button" class="pav-menu-item aa-preview-btn" data-id="${id}">View PDF</button>`);
+            // The approver can fix just the date instead of rejecting.
+            more.push(`<button type="button" class="pav-menu-item aa-change-date-btn" data-id="${id}">Change date</button>`);
         }
-
-        if (opts.showApproverDelete && incidentReportsCan("incident_reports.delete_filed_report")) {
-            lines.push(`<button type="button" class="workbook-btn workbook-btn--danger aa-delete-report-btn" data-id="${aaEscapeHtml(report.id)}">Delete</button>`);
-        }
-
         if (report.status === "rejected" && isMine) {
-            lines.push(`<a class="workbook-btn aa-edit-resubmit-btn" href="/pages/incident-report.html?edit=${encodeURIComponent(report.id)}">Edit &amp; Resubmit</a>`);
+            main.push(`<a class="auth-button aa-edit-resubmit-btn" href="/pages/incident-report.html?edit=${encodeURIComponent(report.id)}">Edit &amp; Resubmit</a>`);
         }
-
         if (report.status === "approved" && filedFile) {
-            lines.push(`<button type="button" class="workbook-btn aa-view-filed-btn" data-id="${aaEscapeHtml(report.id)}">View filed PDF</button>`);
+            (main.length ? more : main).push(main.length
+                ? `<button type="button" class="pav-menu-item aa-view-filed-btn" data-id="${id}">View filed PDF</button>`
+                : `<button type="button" class="workbook-btn aa-view-filed-btn" data-id="${id}">View filed PDF</button>`);
         } else if (report.status === "approved" && !report.project_file_id && incidentReportsCan("incident_reports.retry_filing")) {
-            lines.push(`<button type="button" class="workbook-btn aa-retry-file-btn" data-id="${aaEscapeHtml(report.id)}">Retry filing</button>`);
+            main.push(`<button type="button" class="workbook-btn aa-retry-file-btn" data-id="${id}">Retry filing</button>`);
+        }
+        if (opts.showApproverDelete && incidentReportsCan("incident_reports.delete_filed_report")) {
+            if (more.length) more.push(`<div class="pav-menu-sep" role="separator"></div>`);
+            more.push(`<button type="button" class="pav-menu-item aa-menu-danger aa-delete-report-btn" data-id="${id}">Delete report</button>`);
         }
 
+        lines.push(`<div class="aa-report-row-actions">`);
+        lines.push(main.join(""));
+        if (more.length) {
+            lines.push(`<button type="button" class="aa-more-btn" aria-label="More actions" aria-haspopup="true" aria-expanded="false">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+            </button>`);
+            lines.push(`<div class="pav-menu aa-menu hidden" role="menu">${more.join("")}</div>`);
+        }
         lines.push(`</div>`); // .aa-report-row-actions
         lines.push(`</div>`); // .aa-report-row
 
@@ -508,11 +519,43 @@
     function wireRowActions(container) {
         container.querySelectorAll(".aa-approve-btn").forEach(btn => btn.addEventListener("click", () => approveReport(btn.dataset.id, btn)));
         container.querySelectorAll(".aa-reject-btn").forEach(btn => btn.addEventListener("click", () => openRejectPopup(btn.dataset.id)));
+        container.querySelectorAll(".aa-change-date-btn").forEach(btn => btn.addEventListener("click", () => openDatePopup(btn.dataset.id)));
         container.querySelectorAll(".aa-retry-file-btn").forEach(btn => btn.addEventListener("click", () => retryFileReport(btn.dataset.id, btn)));
         container.querySelectorAll(".aa-view-filed-btn").forEach(btn => btn.addEventListener("click", () => viewFiledReportPdf(btn.dataset.id)));
         container.querySelectorAll(".aa-view-form-btn").forEach(btn => btn.addEventListener("click", () => viewFormSubmissionPdf(btn.dataset.path)));
         container.querySelectorAll(".aa-preview-btn").forEach(btn => btn.addEventListener("click", () => previewReportPdf(btn.dataset.id, btn)));
         container.querySelectorAll(".aa-delete-report-btn").forEach(btn => btn.addEventListener("click", () => deleteReport(btn.dataset.id, btn)));
+        // ⋮ menus: open under the button, close on any outside tap, Esc or scroll.
+        container.querySelectorAll(".aa-more-btn").forEach(btn => btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            // The card's glass effect would throw off a fixed-position menu,
+            // so the menu is moved to the page itself the first time it opens.
+            const menu = btn._aaMenu || (btn._aaMenu = btn.nextElementSibling);
+            const open = menu.classList.contains("hidden");
+            closeAaMenus();
+            if (!open) return;
+            if (menu.parentElement !== document.body) { menu._aaOwner = btn; document.body.appendChild(menu); }
+            menu.classList.remove("hidden");
+            btn.setAttribute("aria-expanded", "true");
+            const r = btn.getBoundingClientRect();
+            const w = menu.offsetWidth, h = menu.offsetHeight;
+            menu.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+            menu.style.top = `${r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6}px`;
+        }));
+        container.querySelectorAll(".aa-menu .pav-menu-item").forEach(item => item.addEventListener("click", () => setTimeout(closeAaMenus, 0)));
+    }
+
+    function closeAaMenus() {
+        // A menu moved to <body> whose card was redrawn is left behind: drop it.
+        document.querySelectorAll("body > .aa-menu").forEach(m => { if (!m._aaOwner || !document.body.contains(m._aaOwner)) m.remove(); });
+        document.querySelectorAll(".aa-menu").forEach(m => m.classList.add("hidden"));
+        document.querySelectorAll(".aa-more-btn").forEach(b => b.setAttribute("aria-expanded", "false"));
+    }
+    if (!window.__aaMenuWired) {
+        window.__aaMenuWired = true;
+        document.addEventListener("click", (e) => { if (!e.target.closest(".aa-menu")) closeAaMenus(); });
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAaMenus(); });
+        window.addEventListener("scroll", closeAaMenus, true);
     }
 
     /* ---------- "show all" form submissions popup ---------- */
@@ -677,6 +720,73 @@
         } catch (error) {
             console.error("Failed to reject report:", error);
             if (messageEl) { messageEl.textContent = "Something went wrong. Please try again."; messageEl.className = "auth-message error"; }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    /* ---------- change date (approver, 2026-12-03) ----------
+       If the date is the only mistake, the approver fixes it here instead of
+       rejecting. set_incident_report_date() (sql/supabase-incident-report-
+       approver-date.sql) checks it's the approver, the report is waiting,
+       and the day isn't in the future, then logs "Date Changed" on the
+       report's history. */
+
+    function todayIsoNY() {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+    }
+
+    function openDatePopup(reportId) {
+        const report = state.reportsById.get(String(reportId));
+        if (!report) return;
+        state.pendingDateReportId = reportId;
+        const input = document.getElementById("aaDateInput");
+        input.max = todayIsoNY();
+        input.value = report.report_date || todayIsoNY();
+        const current = document.getElementById("aaDateCurrent");
+        if (current) current.textContent = formatDate(report.report_date);
+        const messageEl = document.getElementById("aaDateMessage");
+        if (messageEl) { messageEl.textContent = ""; messageEl.className = "auth-message"; }
+        document.getElementById("aaDateOverlay").classList.remove("hidden");
+        document.body.classList.add("popup-active");
+        setTimeout(() => input.focus(), 0);
+    }
+
+    function closeDatePopup() {
+        document.getElementById("aaDateOverlay").classList.add("hidden");
+        state.pendingDateReportId = null;
+        document.body.classList.remove("popup-active");
+    }
+
+    async function confirmDateChange() {
+        const reportId = state.pendingDateReportId;
+        const report = reportId && state.reportsById.get(String(reportId));
+        if (!report) return;
+        const input = document.getElementById("aaDateInput");
+        const messageEl = document.getElementById("aaDateMessage");
+        const say = (t) => { if (messageEl) { messageEl.textContent = t; messageEl.className = "auth-message error"; } };
+        const value = input.value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) { say("Pick a date."); return; }
+        if (value > todayIsoNY()) { say("Pick today or an earlier day."); return; }
+        if (value === report.report_date) { closeDatePopup(); return; }
+
+        const btn = document.getElementById("aaConfirmDateBtn");
+        if (btn) btn.disabled = true;
+        try {
+            const { error } = await window.supabaseClient.rpc("set_incident_report_date", { p_report_id: reportId, p_date: value });
+            if (error) throw error;
+            await notify(report.submitted_by, "Incident Report date changed",
+                `${state.myName || "Your approver"} changed the date on your incident report from ${formatDate(report.report_date)} to ${formatDate(value)}.`,
+                "incident_report_date_changed", "/pages/account-activity.html", "View it here");
+            closeDatePopup();
+            window.showToast?.("Date changed.");
+            await refreshEverything();
+        } catch (error) {
+            console.error("Failed to change the report date:", error);
+            const msg = error?.message || "";
+            say(/set_incident_report_date|function .* does not exist|Could not find the function/i.test(msg)
+                ? "Changing the date isn't set up yet. Ask IT to run sql/supabase-incident-report-approver-date.sql."
+                : (msg || "Something went wrong. Please try again."));
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -1195,6 +1305,8 @@
     function wirePopups() {
         document.getElementById("aaCancelRejectBtn")?.addEventListener("click", closeRejectPopup);
         document.getElementById("aaConfirmRejectBtn")?.addEventListener("click", confirmReject);
+        document.getElementById("aaCancelDateBtn")?.addEventListener("click", closeDatePopup);
+        document.getElementById("aaConfirmDateBtn")?.addEventListener("click", confirmDateChange);
         document.getElementById("aaFormsShowAllBtn")?.addEventListener("click", openFormsPopup);
         document.getElementById("aaFormsCloseBtn")?.addEventListener("click", closeFormsPopup);
         document.getElementById("aaFormsOverlay")?.addEventListener("click", (event) => {

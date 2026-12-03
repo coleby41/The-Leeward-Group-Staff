@@ -545,6 +545,28 @@
 </div>
 
 
+<!-- Change date — the assigned approver fixes a wrong date instead of
+     rejecting (2026-12-03). Enforced server-side by set_incident_report_date(). -->
+<div class="popup-overlay hidden" id="aaDateOverlay">
+    <div class="popup aa-date-popup" role="dialog" aria-modal="true" aria-labelledby="aaDateTitle">
+        <h2 id="aaDateTitle">Change the report date</h2>
+        <p class="auth-inline-copy">Currently <strong id="aaDateCurrent">—</strong>. The change is saved on the report's history and the person who submitted it is told.</p>
+
+        <label class="auth-field">
+            New date
+            <input type="date" id="aaDateInput">
+        </label>
+
+        <p class="auth-message" id="aaDateMessage" role="status"></p>
+
+        <div class="popup-buttons">
+            <button type="button" class="auth-button auth-button--secondary" id="aaCancelDateBtn">Cancel</button>
+            <button type="button" class="auth-button" id="aaConfirmDateBtn">Save date</button>
+        </div>
+    </div>
+</div>
+
+
 <!-- "Is this a BC or a VPO?" -- shown right after an incident report is
      approved (see openBcVpoChoicePopup() in js/account-activity.js). No
      close button and no backdrop-dismiss on purpose, per Coleby: "it must
