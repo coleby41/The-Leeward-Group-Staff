@@ -43,6 +43,8 @@
     // report being edited (see loadReportForEdit()) — rendered/removed the
     // same way either way; only ones missing `existing` get uploaded.
     let pendingAttachments = [];
+    let currentDraftId = null;          // set while working on a saved draft (Save for later, 2026-12-03)
+    const DRAFTS_TABLE = "incident_report_drafts";
     let attachmentIdSeq = 0;
     let currentApproverSetting = null; // { default_approver_id, default_approver_name } for whichever project is picked on the FORM itself (irProjectSelect) -- drives the no-approver banner/submit gate
     let fsApproverSetting = null; // same shape, but for whichever project is picked INSIDE the Form Settings popup (irFsProjectSelect) -- independent of the form's own project picker, see 2026-10-07 "see all project settings" fix
@@ -719,6 +721,160 @@
         if (submitBtn) submitBtn.textContent = "Resubmit Incident Report";
     }
 
+    /* ---------- save for later (drafts, 2026-12-03) ----------
+       Drafts live in incident_report_drafts (sql/supabase-incident-report-drafts.sql),
+       not incident_reports, so saving one never logs "submitted" or notifies
+       the approver. Every staff member can see, continue and delete them. */
+
+    function readFormFields() {
+        return {
+            project_id: document.getElementById("irProjectSelect")?.value || "",
+            price: document.getElementById("irPriceInput")?.value || "",
+            buildings: document.getElementById("irBuildingsInput")?.value || "",
+            unit_numbers: document.getElementById("irUnitNumbersInput")?.value || "",
+            person: document.getElementById("irPersonInput")?.value || "",
+            reason: irRichTextGetPlainText("irReasonBody") ? irRichTextGetHtml("irReasonBody") : "",
+            change_in_scope: irRichTextGetPlainText("irChangeInScopeBody") ? irRichTextGetHtml("irChangeInScopeBody") : "",
+            who_caused: document.getElementById("irWhoCausedInput")?.value || "",
+        };
+    }
+
+    function fillFormFields(f) {
+        f = f || {};
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+        set("irProjectSelect", f.project_id);
+        set("irPriceInput", f.price);
+        set("irBuildingsInput", f.buildings);
+        set("irUnitNumbersInput", f.unit_numbers);
+        set("irPersonInput", f.person);
+        set("irWhoCausedInput", f.who_caused);
+        irRichTextSetHtml("irReasonBody", f.reason || "");
+        irRichTextSetHtml("irChangeInScopeBody", f.change_in_scope || "");
+    }
+
+    function draftLabel(d) {
+        const project = allProjects.find(p => String(p.id) === String(d.project_id));
+        const f = d.fields || {};
+        const where = [f.buildings ? `Building ${f.buildings}` : "", f.unit_numbers ? `Unit ${f.unit_numbers}` : ""].filter(Boolean).join(" · ");
+        return { title: project ? project.name : "No project picked yet", where };
+    }
+
+    function savedWhen(iso) {
+        const d = new Date(iso);
+        if (isNaN(d)) return "";
+        return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    }
+
+    function showDraftBanner(d) {
+        const banner = document.getElementById("irDraftBanner");
+        if (!banner) return;
+        banner.textContent = `You're continuing a saved form (last saved by ${d.updated_by_name || d.created_by_name || "someone"}, ${savedWhen(d.updated_at)}). Submit it when it's ready, or save it again for later.`;
+        banner.classList.remove("hidden");
+    }
+
+    function applyDraft(d) {
+        currentDraftId = d.id;
+        fillFormFields(d.fields);
+        pendingAttachments = (Array.isArray(d.attachments) ? d.attachments : []).map(att => ({
+            id: `att-${++attachmentIdSeq}`, existing: true, path: att.path, name: att.name, kind: att.kind || "pdf",
+        }));
+        renderAttachmentsList();
+        showDraftBanner(d);
+        history.replaceState(null, "", `${location.pathname}?draft=${d.id}`);
+    }
+
+    async function loadDrafts() {
+        const { data, error } = await window.supabaseClient
+            .from(DRAFTS_TABLE).select("*").order("updated_at", { ascending: false });
+        if (error) { console.warn("Couldn't load saved incident reports:", error.message); return []; }
+        return data || [];
+    }
+
+    async function saveForLater() {
+        const messageEl = document.getElementById("irFormMessage");
+        const setMessage = (text, cls) => { if (messageEl) { messageEl.textContent = text; messageEl.className = `auth-message ${cls || ""}`.trim(); } };
+        if (!incidentReportsCan("incident_reports.submit")) { setMessage("You don't have permission to do this.", "error"); return; }
+        const btn = document.getElementById("irSaveLaterBtn");
+        if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+        try {
+            const fields = readFormFields();
+            const who = { updated_by: getIrStaffId(), updated_by_name: getIrStaffName() };
+            if (!currentDraftId) {
+                const { data, error } = await window.supabaseClient.from(DRAFTS_TABLE)
+                    .insert({ project_id: fields.project_id || null, fields, created_by: who.updated_by, created_by_name: who.updated_by_name, ...who })
+                    .select().single();
+                if (error) throw error;
+                currentDraftId = data.id;
+            }
+            // New files go up under drafts/<id>/ and become "existing" from here on.
+            const uploaded = await uploadPendingAttachments(`drafts/${currentDraftId}`);
+            let i = 0;
+            pendingAttachments = pendingAttachments.map(att => att.existing ? att : { ...att, existing: true, path: uploaded[i++].path, file: undefined });
+            const attachments = pendingAttachments.map(a => ({ name: a.name, path: a.path, kind: a.kind }));
+            const { data: saved, error: saveError } = await window.supabaseClient.from(DRAFTS_TABLE)
+                .update({ project_id: fields.project_id || null, fields, attachments, ...who })
+                .eq("id", currentDraftId).select().single();
+            if (saveError) throw saveError;
+            history.replaceState(null, "", `${location.pathname}?draft=${currentDraftId}`);
+            showDraftBanner(saved);
+            setMessage("Saved for later. Anyone can finish it from Incident Report › Continue a saved form.", "success");
+            window.showToast?.("Incident report saved for later.");
+        } catch (error) {
+            console.error("Save for later failed:", error);
+            setMessage(/incident_report_drafts/.test(error?.message || "") ? "Saving for later isn't set up yet. Ask IT to run sql/supabase-incident-report-drafts.sql." : "Couldn't save this for later. Please try again.", "error");
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = "Save for later"; }
+        }
+    }
+
+    async function deleteDraft(d) {
+        await window.supabaseClient.from(DRAFTS_TABLE).delete().eq("id", d.id);
+        const paths = (d.attachments || []).map(a => a.path).filter(p => String(p).startsWith(`drafts/${d.id}/`));
+        if (paths.length) await window.supabaseClient.storage.from(ATTACHMENTS_BUCKET).remove(paths).catch(() => {});
+    }
+
+    // The popup that opens with the page when there are saved forms:
+    // "Create new IR form" or "Continue a saved form".
+    function openStartPopup(drafts) {
+        const overlay = document.getElementById("irStartOverlay");
+        const list = document.getElementById("irDraftList");
+        if (!overlay || !list) return;
+        const docIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
+        const chev = '<svg class="rpt-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+        const render = () => {
+            const heading = document.getElementById("irDraftHeading");
+            if (heading) heading.textContent = drafts.length ? `Continue a saved form (${drafts.length})` : "Continue a saved form";
+            list.innerHTML = drafts.length ? drafts.map(d => {
+                const l = draftLabel(d);
+                return `<div class="ir-draft-item">
+                    <button type="button" class="rpt-row" data-draft="${irEscapeHtml(d.id)}">
+                        <span class="rpt-ico" aria-hidden="true">${docIcon}</span>
+                        <span class="rpt-text"><span class="rpt-title">${irEscapeHtml(l.title)}</span><span class="rpt-desc">${l.where ? irEscapeHtml(l.where) + " · " : ""}Saved by ${irEscapeHtml(d.updated_by_name || d.created_by_name || "someone")}, ${irEscapeHtml(savedWhen(d.updated_at))}</span></span>
+                        ${chev}
+                    </button>
+                    <button type="button" class="ir-draft-delete" data-delete="${irEscapeHtml(d.id)}">Delete</button>
+                </div>`;
+            }).join("") : `<p class="ir-draft-empty">No saved forms right now.</p>`;
+        };
+        render();
+        const close = () => { overlay.classList.add("hidden"); document.body.classList.remove("popup-active"); };
+        overlay.onclick = async (e) => {
+            if (e.target === overlay || e.target.closest("#irStartNewBtn") || e.target.closest("#irStartCloseBtn")) { close(); return; }
+            const open = e.target.closest("[data-draft]");
+            if (open) { const d = drafts.find(x => x.id === open.dataset.draft); if (d) applyDraft(d); close(); await loadApproverSetting(document.getElementById("irProjectSelect")?.value || null); updateApproverUi(); return; }
+            const del = e.target.closest("[data-delete]");
+            if (del) {
+                if (!del.dataset.sure) { del.dataset.sure = "1"; del.textContent = "Confirm"; del.classList.add("is-sure"); return; }
+                del.disabled = true;
+                const d = drafts.find(x => x.id === del.dataset.delete);
+                if (d) { await deleteDraft(d); drafts = drafts.filter(x => x.id !== d.id); render(); }
+            }
+        };
+        overlay.classList.remove("hidden");
+        document.body.classList.add("popup-active");
+        document.getElementById("irStartNewBtn")?.focus();
+    }
+
     /* ---------- submit ---------- */
 
     function setSubmitting(isSubmitting) {
@@ -777,7 +933,7 @@
         if (!person) { setMessage("Please enter who's making this report.", "error"); return; }
         if (!reasonPlainText) { setMessage("Please enter a reason for this report.", "error"); return; }
         if (!whoCaused) { setMessage("Please enter who caused the issue.", "error"); return; }
-        if (!pendingAttachments.length) { setMessage("Please attach at least one supporting PDF or photo.", "error"); return; }
+        // Supporting PDFs / photos are optional (2026-12-03).
 
         setSubmitting(true);
         setMessage("Submitting…", "");
@@ -849,7 +1005,9 @@
             if (insertError) throw insertError;
 
             if (pendingAttachments.length) {
-                const attachmentMetadata = await uploadPendingAttachments(inserted.id);
+                // Files already saved with a draft keep their path; only new ones upload.
+                const kept = pendingAttachments.filter(a => a.existing).map(a => ({ name: a.name, path: a.path, kind: a.kind }));
+                const attachmentMetadata = kept.concat(await uploadPendingAttachments(inserted.id));
                 const { error: updateError } = await window.supabaseClient
                     .from(INCIDENT_REPORTS_TABLE)
                     .update({ attachments: attachmentMetadata })
@@ -859,6 +1017,13 @@
 
             const project = allProjects.find(p => String(p.id) === String(projectId));
             await notifyApproverNeedsReview(inserted.assigned_approver_id, project?.name);
+
+            if (currentDraftId) {
+                await window.supabaseClient.from(DRAFTS_TABLE).delete().eq("id", currentDraftId);
+                currentDraftId = null;
+                document.getElementById("irDraftBanner")?.classList.add("hidden");
+                history.replaceState(null, "", location.pathname);
+            }
 
             setMessage("Incident report submitted. Track its status on your Account Activity page.", "success");
             window.showToast?.("Incident report submitted."); // shared bottom-right popup (js/toast.js)
@@ -908,8 +1073,19 @@
 
         await Promise.all([loadIrProjects(), loadIrStaff()]);
 
-        const editId = new URLSearchParams(window.location.search).get("edit");
+        const params = new URLSearchParams(window.location.search);
+        const editId = params.get("edit");
         if (editId) await loadReportForEdit(editId);
+        else {
+            const drafts = await loadDrafts();
+            const draftId = params.get("draft");
+            const linked = draftId && drafts.find(d => d.id === draftId);
+            if (linked) applyDraft(linked);
+            else if (drafts.length) openStartPopup(drafts);
+        }
+        document.getElementById("irSaveLaterBtn")?.addEventListener("click", saveForLater);
+        // Resubmitting a rejected report isn't a draft.
+        if (editId) document.getElementById("irSaveLaterBtn")?.classList.add("hidden");
 
         await loadApproverSetting(document.getElementById("irProjectSelect")?.value || null);
         updateApproverUi();

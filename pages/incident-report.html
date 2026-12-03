@@ -478,6 +478,7 @@
          button links here with ?edit=<id>) — see loadReportForEdit() in
          js/incident-report.js. -->
     <p class="auth-message ir-edit-banner hidden" id="irEditBanner"></p>
+    <p class="auth-message ir-edit-banner hidden" id="irDraftBanner"></p>
 
     <div class="card ir-form-card">
 
@@ -584,7 +585,7 @@
 
             <div class="ir-attachments-box">
                 <p class="auth-inline-copy">Attach any supporting PDFs or photos — they'll be combined with this
-                    form into one file once your report is approved. At least one attachment is required.</p>
+                    form into one file once your report is approved. Attachments are optional.</p>
 
                 <label class="ir-attach-btn" for="irAttachmentsInput">
                     <span class="ir-attach-icon" aria-hidden="true"></span>
@@ -597,7 +598,10 @@
 
             <p class="auth-message" id="irFormMessage" role="status"></p>
 
-            <button type="submit" class="auth-button ir-submit-btn" id="irSubmitBtn">Submit Incident Report</button>
+            <div class="ir-submit-row">
+                <button type="button" class="auth-button auth-button--secondary ir-save-later-btn" id="irSaveLaterBtn">Save for later</button>
+                <button type="submit" class="auth-button ir-submit-btn" id="irSubmitBtn">Submit Incident Report</button>
+            </div>
 
         </form>
 
@@ -611,6 +615,29 @@
      tab, each gated by its own permission so a workgroup can have one tab
      without the other -- see canManageApprovalSettings() /
      canManageTemplateSettings() in js/incident-report.js. -->
+<!-- Opens with the page when there are saved forms (Save for later,
+     2026-12-03): start a new report or continue one anyone saved. -->
+<div class="popup-overlay hidden" id="irStartOverlay">
+    <div class="popup workbook-popup rpt-pick ir-start-popup" role="dialog" aria-modal="true" aria-labelledby="irStartTitle">
+        <div class="rpt-head">
+            <div>
+                <h2 id="irStartTitle">Incident report</h2>
+                <p>Start a new report, or pick up one that was saved for later.</p>
+            </div>
+            <button type="button" class="rpt-close" id="irStartCloseBtn" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <div class="rpt-list">
+            <button type="button" class="rpt-row" id="irStartNewBtn">
+                <span class="rpt-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/></svg></span>
+                <span class="rpt-text"><span class="rpt-title">Create new IR form</span><span class="rpt-desc">Start a blank incident report.</span></span>
+                <svg class="rpt-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+        </div>
+        <div class="ir-start-section" id="irDraftHeading">Continue a saved form</div>
+        <div class="rpt-list ir-draft-list" id="irDraftList"></div>
+    </div>
+</div>
+
 <div class="popup-overlay hidden" id="irFormSettingsOverlay">
     <div class="popup popup--corporate">
         <div class="aa-files-popup-header">

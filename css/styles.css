@@ -21736,3 +21736,21 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 
 /* Project card: under Contract, the original amount + VPOs that make it up (2026-12-02). */
 .pg-contract-note { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; font-weight: 700; color: #b42318; }
+
+/* Incident report: Save for later + the "new or saved form" popup (2026-12-03). */
+.ir-submit-row { display: flex; gap: 12px; margin-top: 22px; }
+.ir-submit-row .ir-submit-btn { margin-top: 0; flex: 2 1 0; }
+.ir-save-later-btn { flex: 1 1 0; padding: 14px 16px; font-size: 1rem; background: #fff !important; color: var(--accent) !important; border: 1px solid var(--accent) !important; box-shadow: none !important; }
+.ir-save-later-btn:hover { background: #eef5fb !important; }
+@media (max-width: 560px) { .ir-submit-row { flex-direction: column-reverse; } }
+.ir-start-popup { width: min(94vw, 640px); max-width: 640px; }
+.ir-start-section { padding: 18px 32px 10px; border-top: 1px solid #dce2e8; font-size: 14px; font-weight: 600; color: #5f6e7d; background: #f7f8fb; }
+.ir-draft-list { max-height: 46vh; overflow-y: auto; }
+.ir-draft-item { display: flex; align-items: stretch; }
+.ir-draft-item + .ir-draft-item { border-top: 1px solid #eef1f4; }
+.ir-draft-item .rpt-row { flex: 1; min-width: 0; padding-right: 16px; }
+.ir-draft-delete { flex: 0 0 auto; min-width: 88px; padding: 0 20px; border: 0; border-left: 1px solid #eef1f4; border-radius: 0; background: #fff; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: #5f6e7d; cursor: pointer; }
+.ir-draft-delete:hover { color: #b42318; background: #fdf4f3; }
+.ir-draft-delete.is-sure { color: #fff; background: #b42318; }
+.ir-draft-empty { margin: 0; padding: 18px 32px 22px; color: #5f6e7d; }
+@media (max-width: 600px) { .ir-start-section { padding: 16px 20px 8px; } .ir-draft-empty { padding: 16px 20px 20px; } .ir-draft-delete { min-width: 72px; padding: 0 12px; } }
