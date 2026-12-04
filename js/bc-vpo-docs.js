@@ -277,17 +277,18 @@ window.BcVpoDocs = (function () {
 
     /* ---------- file the filled document into Project Files ---------- */
 
-    async function fileFilledDocument(kind, { projectId, recordId, filledBytes, fileName, staffName }) {
+    async function fileFilledDocument(kind, { projectId, recordId, filledBytes, fileName, staffName, contentType }) {
+        const type = contentType || "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         const cfg = kindConfig(kind);
         const folderPath = cfg.subSubfolder ? `${cfg.subfolder}/${cfg.subSubfolder}` : cfg.subfolder;
         const storagePath = `${projectId}/${cfg.category}/${folderPath}/${Date.now()}-${fileName}`;
 
         const { error: uploadError } = await window.supabaseClient.storage
             .from(PROJECT_DOCS_BUCKET)
-            .upload(storagePath, new Blob([filledBytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }), {
+            .upload(storagePath, new Blob([filledBytes], { type }), {
                 cacheControl: "3600",
                 upsert: true,
-                contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                contentType: type,
             });
         if (uploadError) throw uploadError;
 
@@ -373,7 +374,10 @@ window.BcVpoDocs = (function () {
     // it, and update the back_charges/vpos row with where it landed.
     // `extraTags` carries whatever the kind-specific popup collected
     // (BC's two vendors, or VPO's one) plus the ID tag itself.
-    async function fillAndFile(kind, { report, project, recordId, docNumber, extraTags, staffName }) {
+    // `toPdf` (2026-12-04): optional async (docxBytes) => pdfBytes. When given,
+    // the finalized BC/VPO is filed as a PDF only. If the conversion fails the
+    // Word file is filed instead, so the record still gets its document.
+    async function fillAndFile(kind, { report, project, recordId, docNumber, extraTags, staffName, toPdf }) {
         const cfg = kindConfig(kind);
 
         const templateStatus = await getTemplateStatus(kind, project?.id);
@@ -386,14 +390,26 @@ window.BcVpoDocs = (function () {
         );
 
         const filledBytes = fillTemplate(templateBytes, tagData);
-        const fileName = `${cfg.fileLabel} - ${docNumber}.docx`;
+        let fileName = `${cfg.fileLabel} - ${docNumber}.docx`;
+        let fileBytes = filledBytes, contentType, pdfFailed = false;
+        if (toPdf) {
+            try {
+                fileBytes = await toPdf(filledBytes);
+                fileName = `${cfg.fileLabel} - ${docNumber}.pdf`;
+                contentType = "application/pdf";
+            } catch (err) {
+                console.error(`Couldn't turn ${docNumber} into a PDF, filing the Word file instead:`, err);
+                fileBytes = filledBytes; pdfFailed = true;
+            }
+        }
 
         const filedRow = await fileFilledDocument(kind, {
             projectId: report.project_id,
             recordId,
-            filledBytes,
+            filledBytes: fileBytes,
             fileName,
             staffName,
+            contentType,
         });
 
         const nowIso = new Date().toISOString();
@@ -408,7 +424,7 @@ window.BcVpoDocs = (function () {
             .eq("id", recordId);
         if (updateError) throw updateError;
 
-        return { projectFileId: filedRow.id, filedAt: nowIso, fileName, templateSource: templateStatus.source };
+        return { projectFileId: filedRow.id, filedAt: nowIso, fileName, templateSource: templateStatus.source, pdfFailed };
     }
 
     // Mockup only (2026-12-03): fills the template the same way fillAndFile()

@@ -1180,11 +1180,11 @@
     }
 
     // Renders a filled template into `host` with the mockup marks.
-    async function renderMockDocInto(host, bytes) {
+    async function renderMockDocInto(host, bytes, { marks = true } = {}) {
         const viewer = await docxViewer();
         host.innerHTML = "";
         await viewer.renderAsync(new Blob([bytes]), host, null, { inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true, experimental: false });
-        host.querySelectorAll("section.docx").forEach(sec => {
+        if (marks) host.querySelectorAll("section.docx").forEach(sec => {
             sec.classList.add("aa-mock-page");
             const foot = document.createElement("div"); foot.className = "aa-mock-foot"; foot.textContent = "Not for official use.";
             sec.append(foot);
@@ -1192,6 +1192,24 @@
         await document.fonts.ready;
         await Promise.all([...host.querySelectorAll("img")].map(im => im.complete ? null : new Promise(r => { im.onload = im.onerror = r; })));
         return [...host.querySelectorAll("section.docx")];
+    }
+
+    // Finalized BC/VPO → PDF (2026-12-04). Same look as the mockup PDF but
+    // with no watermark or footer.
+    async function finalDocxToPdf(bytes) {
+        await pdfLibs();
+        const host = document.createElement("div");
+        host.className = "aa-mock-doc aa-mock-offscreen";
+        document.body.appendChild(host);
+        try {
+            const pages = await renderMockDocInto(host, bytes, { marks: false });
+            if (!pages.length) throw new Error("Nothing to convert.");
+            const pdf = await window.PDFLib.PDFDocument.create();
+            await addPagesToPdf(pdf, pages);
+            return await pdf.save();
+        } finally {
+            host.remove();
+        }
     }
 
     const safeName = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").trim();
@@ -1696,8 +1714,9 @@
                         VENDOR_TO_CREDIT: creditVendor?.Name || "",
                     },
                     staffName: state.myName,
+                    toPdf: finalDocxToPdf,
                 });
-                filingNote = ` It's been filed into Project Files as "${filed.fileName}".`;
+                filingNote = ` It's been filed into Project Files as "${filed.fileName}".${filed.pdfFailed ? " (The PDF couldn't be made, so the Word file was filed instead.)" : ""}`;
             } catch (fileErr) {
                 console.error(`${bcNumber} was created but couldn't be filled/filed:`, fileErr);
                 filingNote = ` The BC record was saved, but filing it into Project Files failed: ${fileErr.message || "please try again."}`;
@@ -1865,8 +1884,9 @@
                         VENDOR: party.name || "",
                     },
                     staffName: state.myName,
+                    toPdf: finalDocxToPdf,
                 });
-                filingNote = ` It's been filed into Project Files as "${filed.fileName}".`;
+                filingNote = ` It's been filed into Project Files as "${filed.fileName}".${filed.pdfFailed ? " (The PDF couldn't be made, so the Word file was filed instead.)" : ""}`;
             } catch (fileErr) {
                 console.error(`${vpoNumber} was created but couldn't be filled/filed:`, fileErr);
                 filingNote = ` The VPO record was saved, but filing it into Project Files failed: ${fileErr.message || "please try again."}`;
