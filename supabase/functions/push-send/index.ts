@@ -150,8 +150,15 @@ function inQuietHours(s: Row, now = new Date()): boolean {
 async function pushSettings(admin: Row, staffIds: string[]): Promise<Map<string, Row>> {
   const map = new Map<string, Row>();
   if (!staffIds.length) return map;
-  const { data, error } = await admin.from("account_settings").select("staff_id, push_off, quiet_on, quiet_start, quiet_end").in("staff_id", staffIds);
+  const [{ data, error }, presence] = await Promise.all([
+    admin.from("account_settings").select("staff_id, push_off, quiet_on, quiet_start, quiet_end").in("staff_id", staffIds),
+    // Do not disturb (Staff Directory, 2026-12-04): staff_presence.dnd_until.
+    admin.from("staff_presence").select("staff_id, dnd_until").in("staff_id", staffIds),
+  ]);
   if (!error) (data || []).forEach((r: Row) => map.set(String(r.staff_id), r));
+  if (!presence.error) (presence.data || []).forEach((r: Row) => {
+    if (r.dnd_until && new Date(r.dnd_until).getTime() > Date.now()) map.set(String(r.staff_id), { ...(map.get(String(r.staff_id)) || {}), dnd: true });
+  });
   return map;
 }
 
@@ -168,7 +175,9 @@ async function notify(admin: Row, body: Row) {
   const subs = (allSubs || []).filter((s: Row) => {
     const p = prefs.get(String(s.staff_id));
     if (!p) return true;
-    if (kind !== "security" && (p.push_off || []).includes(kind)) return false;
+    if (kind === "security") return true;              // sign-in alerts always go through
+    if (p.dnd) return false;                           // Do not disturb: bell only
+    if ((p.push_off || []).includes(kind)) return false;
     return !inQuietHours(p);
   });
   if (!subs.length) return json({ ok: true, sent: 0, skipped: (allSubs || []).length });

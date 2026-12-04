@@ -188,6 +188,21 @@
         },
     };
 
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);
-    else build();
+    // Sidebar: "Staff Directory" under Vendors on every page (2026-12-04).
+    function addDirectoryLink() {
+        const sidebar = document.querySelector(".sidebar");
+        if (!sidebar || sidebar.querySelector('a[href="/pages/staff-directory.html"]')) return;
+        const after = sidebar.querySelector('a.nav-item[href="/pages/vendors.html"]') || sidebar.querySelector('a.nav-item[href="/pages/project-home.html"]');
+        if (!after) return;
+        const a = document.createElement("a");
+        a.href = "/pages/staff-directory.html";
+        a.className = "nav-item";
+        if (/staff-directory/.test(location.pathname)) a.classList.add("active");
+        a.innerHTML = '<span class="staff-dir-nav-icon"></span><span class="nav-text">Staff Directory</span>';
+        after.after(a);
+    }
+
+    function start() { build(); addDirectoryLink(); }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
 })();

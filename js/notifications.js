@@ -328,7 +328,7 @@ if (document.readyState === "loading") {
 
 // "Hi, name" pill + account menu, and your profile picture in it (2026-12-04).
 (function loadHeaderMenu() {
-    ["/js/header-menu.js", "/js/account-avatar.js"].forEach(function (src) {
+    ["/js/header-menu.js", "/js/account-avatar.js", "/js/presence.js"].forEach(function (src) {
         if (document.querySelector('script[src="' + src + '"]')) return;
         const s = document.createElement("script");
         s.src = src;
