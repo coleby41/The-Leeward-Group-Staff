@@ -202,7 +202,6 @@
     }
 
     function render() {
-        renderCounts();
         renderMe();
         $("#sdChips").innerHTML = CHIPS.map(([id, label]) => `<button type="button" class="sd-chip${state.filter === id ? " is-on" : ""}" data-filter="${id}" aria-pressed="${state.filter === id}">${label}</button>`).join("");
         const list = rows();
@@ -219,13 +218,6 @@
                     <a class="sd-icon-btn" href="/pages/calendar.html?new=1" aria-label="New event with ${esc(p.full_name)}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 13v5M9.5 15.5h5"/></svg></a>
                 </span>
             </div>`).join("") : `<p class="sd-empty">No one matches that.</p>`;
-    }
-
-    function renderCounts() {
-        const c = { on: 0, idle: 0, dnd: 0, off: 0 };
-        state.staff.forEach((p) => { c[statusOf(p).key]++; });
-        $("#sdCounts").innerHTML = `<span><i class="sd-dot sd-dot--on"></i>${c.on} online</span><span><i class="sd-dot sd-dot--idle"></i>${c.idle} idle</span>`
-            + `<span><i class="sd-dot sd-dot--dnd"></i>${c.dnd} do not disturb</span><span><i class="sd-dot sd-dot--off"></i>${c.off} offline</span>`;
     }
 
     function renderMe() {
