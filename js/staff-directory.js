@@ -256,6 +256,7 @@
         const { error } = await sb().from("staff_presence").upsert(row, { onConflict: "staff_id" });
         if (error) { console.error("staff_presence save failed:", error); if (msg) { msg.textContent = "Couldn't save that. Please try again."; msg.className = "sd-me-msg is-error"; } return; }
         state.presence.set(String(state.me.id), { ...(state.presence.get(String(state.me.id)) || {}), ...row });
+        if ("dnd_until" in patch) window.LeewardHeaderMenu?.setStatus(patch.dnd_until && new Date(patch.dnd_until) > new Date() ? "dnd" : "on");
         render();
     }
 

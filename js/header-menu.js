@@ -55,7 +55,7 @@
         toggle.setAttribute("aria-haspopup", "true");
         toggle.setAttribute("aria-expanded", "false");
         toggle.setAttribute("aria-controls", "notificationDropdown");
-        toggle.innerHTML = '<span class="hm-avatar" aria-hidden="true"></span>';
+        toggle.innerHTML = '<span class="hm-av-wrap" aria-hidden="true"><span class="hm-avatar"></span><i class="hm-dot"></i></span>';
         nameEl.textContent = nameEl.textContent.trim();
         toggle.append(nameEl);
         const count = bell.querySelector(".notification-count") || document.querySelector(".notification-count");
@@ -85,7 +85,7 @@
         profile.className = "hm-profile";
         profile.href = "/pages/account-settings.html";
         profile.setAttribute("role", "menuitem");
-        profile.innerHTML = `<span class="hm-avatar hm-avatar--big" aria-hidden="true"></span>
+        profile.innerHTML = `<span class="hm-av-wrap" aria-hidden="true"><span class="hm-avatar hm-avatar--big"></span><i class="hm-dot hm-dot--big"></i></span>
             <span class="hm-profile-text"><strong class="hm-hi"></strong><span>View your profile</span></span>${CHEV_RIGHT}`;
 
         const notif = document.createElement("div");
@@ -170,7 +170,25 @@
         try { const cached = localStorage.getItem("staffAvatarUrl"); if (cached) window.LeewardHeaderMenu.setPhoto(cached); } catch (_) { /* fine */ }
     }
 
+    // Your status dot on your photo (Staff Directory, 2026-12-04): green while
+    // the portal is open, red with a line during Do not disturb.
+    let myStatus = "on";
+    function paintStatus() {
+        document.querySelectorAll(".hm-dot").forEach((d) => { d.className = d.className.replace(/\bhm-dot--(on|dnd|idle|off)\b/g, "").trim() + ` hm-dot--${myStatus}`; });
+        document.querySelectorAll(".hm-toggle").forEach((t) => t.setAttribute("data-status", myStatus === "dnd" ? "Do not disturb" : "Online"));
+    }
+    async function loadStatus(attempt = 0) {
+        const me = window.currentSupabaseProfile;
+        if (!window.supabaseClient || !me) { if (attempt < 25) setTimeout(() => loadStatus(attempt + 1), 200); return; }
+        const { data, error } = await window.supabaseClient.from("staff_presence").select("dnd_until").eq("staff_id", me.id).maybeSingle();
+        if (error) return; // not set up yet: stays green
+        myStatus = data?.dnd_until && new Date(data.dnd_until).getTime() > Date.now() ? "dnd" : "on";
+        paintStatus();
+    }
+
     window.LeewardHeaderMenu = {
+        // js/staff-directory.js calls this when you turn Do not disturb on or off.
+        setStatus(key) { myStatus = key === "dnd" ? "dnd" : "on"; paintStatus(); },
         // js/account-avatar.js calls this with your photo's URL ("" = initials).
         setPhoto(url) {
             const name = document.getElementById("headerUserName")?.textContent || "";
@@ -202,7 +220,7 @@
         after.after(a);
     }
 
-    function start() { build(); addDirectoryLink(); }
+    function start() { build(); addDirectoryLink(); paintStatus(); loadStatus(); setInterval(loadStatus, 60000); }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
     else start();
 })();

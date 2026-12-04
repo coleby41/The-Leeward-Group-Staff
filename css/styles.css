@@ -21944,7 +21944,10 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .hm-toggle:hover, .hm-ready.is-open .hm-toggle { border-color: rgba(8, 92, 152, .35); box-shadow: 0 8px 22px rgba(8, 92, 152, .16); }
 .hm-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hm-toggle #headerUserName { font-size: 16px; font-weight: 600; color: var(--text); white-space: nowrap; }
-.hm-toggle #headerUserName::before { content: "Hi, "; }
+.hm-av-wrap { position: relative; display: inline-flex; flex: none; }
+.hm-dot { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; box-sizing: content-box; border-radius: 50%; border: 3px solid #fff; background: #1f9d55; }
+.hm-dot--big { width: 20px; height: 20px; right: -2px; bottom: -2px; }
+.hm-dot--dnd { background: #d0342c linear-gradient(#fff, #fff) center / 55% 2px no-repeat; }
 .hm-avatar { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--accent) center / cover no-repeat;
   color: #fff; font-weight: 700; font-size: 15px; letter-spacing: .02em; }
 .hm-avatar.has-photo { color: transparent; }
