@@ -21836,3 +21836,20 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .aa-mock-foot { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: #8a96a3; pointer-events: none; }
 .aa-mock-loading { margin: 0; padding: 40px; text-align: center; color: var(--text-soft); }
 .aa-mock-banner { margin: 0; padding: 12px 14px; border-radius: 10px; background: #fff7e8; border: 1px solid #f3d9a6; color: #6b4a12; font-size: 14px; line-height: 1.45; }
+
+/* VPO/BC mockup fonts (2026-12-03): the templates use Microsoft's Aptos.
+   Computers with Office have it and get the real thing; everyone else gets
+   Carlito, a free look-alike, instead of a serif fallback. Only the
+   mockup preview uses these names. */
+@font-face { font-family: "Aptos"; font-style: normal; font-weight: 400; font-display: swap; src: local("Aptos"), local("Aptos-Regular"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Aptos"; font-style: normal; font-weight: 700; font-display: swap; src: local("Aptos Bold"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Aptos"; font-style: italic; font-weight: 400; font-display: swap; src: local("Aptos Italic"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Aptos"; font-style: italic; font-weight: 700; font-display: swap; src: local("Aptos Bold Italic"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-italic.woff2") format("woff2"); }
+@font-face { font-family: "Aptos Display"; font-style: normal; font-weight: 400; font-display: swap; src: local("Aptos Display"), local("Aptos-Display"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Aptos Display"; font-style: normal; font-weight: 700; font-display: swap; src: local("Aptos Display"), local("Aptos-Display"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Aptos Display"; font-style: italic; font-weight: 400; font-display: swap; src: local("Aptos Display"), local("Aptos-Display"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Aptos Display"; font-style: italic; font-weight: 700; font-display: swap; src: local("Aptos Display"), local("Aptos-Display"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-italic.woff2") format("woff2"); }
+@font-face { font-family: "Calibri"; font-style: normal; font-weight: 400; font-display: swap; src: local("Calibri"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Calibri"; font-style: normal; font-weight: 700; font-display: swap; src: local("Calibri Bold"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Calibri"; font-style: italic; font-weight: 400; font-display: swap; src: local("Calibri Italic"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Calibri"; font-style: italic; font-weight: 700; font-display: swap; src: local("Calibri Bold Italic"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-italic.woff2") format("woff2"); }

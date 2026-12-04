@@ -1110,6 +1110,90 @@
         }
     }
 
+    // Saves the preview exactly as shown (watermark and footer included) as a
+    // PDF, one page per document page (2026-12-03). Each page is captured as
+    // a picture and placed on a letter-size PDF page, all in the browser.
+    async function downloadMockupPdf() {
+        const m = state.mock;
+        const docEl = document.getElementById("aaMockDoc");
+        const msg = document.getElementById("aaMockMessage");
+        const btn = document.getElementById("aaMockPdfBtn");
+        const pages = [...docEl.querySelectorAll("section.docx")];
+        if (!m || !pages.length) return;
+        btn.disabled = true; const label = btn.textContent; btn.textContent = "Making PDF…";
+        try {
+            await loadScriptOnce("https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js", () => !!window.html2canvas);
+            await loadScriptOnce("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js", () => !!window.PDFLib);
+            await document.fonts.ready;
+            const pdf = await window.PDFLib.PDFDocument.create();
+            for (const sec of pages) {
+                // Word crops and stretches pictures (like the logo) with CSS
+                // clip-path + transform, which the capture can't draw. So each
+                // such picture is pre-cropped to exactly what's on screen and
+                // put back in the same spot in the copy that gets captured.
+                const fixes = [];
+                const secBox = sec.getBoundingClientRect();
+                sec.querySelectorAll("img").forEach((img, i) => {
+                    const cs = getComputedStyle(img);
+                    // Crop as [top, right, bottom, left] fractions measured from
+                    // the top-left corner. Word's rect() form, or the inset()
+                    // form the browser reports it as.
+                    let crop = null;
+                    const rectM = /rect\(([^)]+)\)/.exec(img.style.clipPath || "") || /rect\(([^)]+)\)/.exec(cs.clipPath || "");
+                    const insetM = /inset\(([^)]+)\)/.exec(cs.clipPath || "");
+                    if (rectM) crop = rectM[1].trim().split(/\s+/).map(v => parseFloat(v) / 100);
+                    else if (insetM) {
+                        const v = insetM[1].trim().split(/\s+/).map(x => (parseFloat(x) || 0) / 100);
+                        const [t, r = t, b = t, l = r] = v;
+                        crop = [t, 1 - r, 1 - b, l];
+                    }
+                    if (!crop && (cs.transform === "none" || !cs.transform)) return;
+                    const [top, right, bottom, left] = crop || [0, 1, 1, 0];
+                    const r = img.getBoundingClientRect();
+                    const box = { x: r.left + r.width * left, y: r.top + r.height * top, w: r.width * (right - left), h: r.height * (bottom - top) };
+                    if (!img.naturalWidth || box.w <= 0 || box.h <= 0) return;
+                    const c = document.createElement("canvas");
+                    c.width = Math.round(box.w * 2); c.height = Math.round(box.h * 2);
+                    try {
+                        c.getContext("2d").drawImage(img, img.naturalWidth * left, img.naturalHeight * top, img.naturalWidth * (right - left), img.naturalHeight * (bottom - top), 0, 0, c.width, c.height);
+                        img.dataset.mockFix = String(i);
+                        fixes.push({ i, url: c.toDataURL("image/png"), left: box.x - secBox.left, top: box.y - secBox.top, w: box.w, h: box.h });
+                    } catch (_) { /* leave this one as is */ }
+                });
+                const canvas = await window.html2canvas(sec, {
+                    scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false,
+                    onclone: (doc, clonedSec) => {
+                        fixes.forEach(f => {
+                            const old = clonedSec.querySelector(`img[data-mock-fix="${f.i}"]`);
+                            if (old) old.style.visibility = "hidden";
+                            const im = doc.createElement("img");
+                            im.src = f.url;
+                            im.style.cssText = `position:absolute;left:${f.left}px;top:${f.top}px;width:${f.w}px;height:${f.h}px;z-index:3`;
+                            clonedSec.appendChild(im);
+                        });
+                    },
+                });
+                sec.querySelectorAll("img[data-mock-fix]").forEach(im => im.removeAttribute("data-mock-fix"));
+                const png = await pdf.embedPng(canvas.toDataURL("image/png"));
+                // CSS px → PDF points (72 per inch, 96 px per inch).
+                const w = sec.offsetWidth * 0.75, h = sec.offsetHeight * 0.75;
+                const page = pdf.addPage([w, h]);
+                page.drawImage(png, { x: 0, y: 0, width: w, height: h });
+            }
+            pdf.setTitle(`${m.kind === "bc" ? "Back Charge" : "VPO"} MOCKUP`);
+            const bytes = await pdf.save();
+            const safe = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").trim();
+            const name = `${m.kind === "bc" ? "Back Charge" : "VPO"} MOCKUP - ${safe(m.project?.name) || "Project"}${m.report.buildings ? " - Bldg " + safe(m.report.buildings) : ""}.pdf`;
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); a.download = name;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        } catch (err) {
+            console.error("Mockup PDF failed:", err);
+            msg.textContent = err?.message || "Couldn't make the PDF. Please try again."; msg.className = "auth-message error";
+        } finally { btn.disabled = false; btn.textContent = label; }
+    }
+
     function closeMockup() {
         state.mock = null; mockRun++;
         document.getElementById("aaMockOverlay").classList.add("hidden");
@@ -1648,6 +1732,7 @@
         document.getElementById("aaCancelDateBtn")?.addEventListener("click", closeDatePopup);
         document.getElementById("aaMockCloseBtn")?.addEventListener("click", closeMockup);
         document.getElementById("aaMockDownloadBtn")?.addEventListener("click", downloadMockup);
+        document.getElementById("aaMockPdfBtn")?.addEventListener("click", downloadMockupPdf);
         document.getElementById("aaMockCloseX")?.addEventListener("click", closeMockup);
         document.getElementById("aaMockOverlay")?.addEventListener("click", (e) => { if (e.target.id === "aaMockOverlay") closeMockup(); });
         document.getElementById("aaConfirmDateBtn")?.addEventListener("click", confirmDateChange);
