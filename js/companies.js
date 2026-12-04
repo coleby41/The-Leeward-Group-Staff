@@ -2605,6 +2605,14 @@ window.initCompaniesPage = async function () {
         }
     }
 
+    // ?add=1 opens Add Vendor straight away (2026-12-03): the VPO picker's
+    // "Create new › Vendor" links here so new vendors go through onboarding.
+    if (!editId && new URLSearchParams(window.location.search).get("add") === "1") {
+        try { await window.Permissions?.initPermissions?.(); } catch (e) { /* fail open */ }
+        if (vendorsCan("vendors.add_edit_vendor")) openCompanyModal(null);
+        history.replaceState(null, "", window.location.pathname);
+    }
+
     // Close any open W9/COI doc badge dropdown on an outside click, Escape,
     // or the page scrolling/resizing (same pattern as the Manage Tags "?"
     // tour's reposition-on-scroll, and the same reasoning as All Files'

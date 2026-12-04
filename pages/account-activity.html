@@ -567,6 +567,32 @@
 </div>
 
 
+<!-- VPO / BC mockup (2026-12-03): the approver sees the real template
+     filled from the report before deciding. Built in the browser only:
+     nothing is saved, no number is used, closing throws it away. -->
+<div class="popup-overlay hidden" id="aaMockOverlay">
+    <div class="popup popup--corporate aa-mock-popup" role="dialog" aria-modal="true" aria-labelledby="aaMockTitle">
+        <div class="aa-files-popup-header aa-mock-head">
+            <div>
+                <p class="aa-files-popup-eyebrow">The Leeward Group</p>
+                <h2 id="aaMockTitle">VPO mockup</h2>
+                <p class="aa-files-popup-subtitle">Preview only. Nothing is saved and no number is used. Closing this throws it away.</p>
+            </div>
+            <button type="button" class="rpt-close" id="aaMockCloseX" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <div class="aa-corporate-popup-body aa-mock-body">
+            <div class="aa-mock-pickers" id="aaMockPickers"></div>
+            <p class="aa-mock-template" id="aaMockTemplate"></p>
+            <p class="auth-message" id="aaMockMessage" role="status"></p>
+            <div class="aa-mock-doc" id="aaMockDoc" aria-label="Document mockup"></div>
+            <div class="popup-buttons">
+                <button type="button" class="auth-button" id="aaMockCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+
 <!-- "Is this a BC or a VPO?" -- shown right after an incident report is
      approved (see openBcVpoChoicePopup() in js/account-activity.js). No
      close button and no backdrop-dismiss on purpose, per Coleby: "it must
@@ -660,7 +686,7 @@
             <div>
                 <p class="aa-files-popup-eyebrow">The Leeward Group</p>
                 <h2>Create VPO</h2>
-                <p class="aa-files-popup-subtitle">Project, building, price, explanation, etc. all come from the incident report — just pick the vendor below.</p>
+                <p class="aa-files-popup-subtitle">Project, building, price and the explanation all come from the incident report. Just pick who the budget is adjusted for.</p>
             </div>
         </div>
 
@@ -669,12 +695,14 @@
                 <span id="aaVpoTemplateStatusText">Checking template…</span>
             </div>
 
-            <label class="auth-field">
-                Vendor
-                <select id="aaVpoVendor">
-                    <option value="">Select a vendor…</option>
-                </select>
-            </label>
+            <!-- Client / Vendor to adjust budget (2026-12-03): a searchable
+                 list of clients + this project's Accounts-page vendors, with
+                 Create new › Client (legal name) or › Vendor (onboarding). -->
+            <div class="auth-field aa-party-field">
+                <span class="aa-party-label" id="aaVpoPartyLabel">Client / Vendor to adjust budget</span>
+                <div id="aaVpoParty"></div>
+                <p class="aa-party-note">Only vendors on this project's Accounts page are listed. If you don't see a vendor, that doesn't mean they're not in the system. It just means they aren't on this project's Accounts page.</p>
+            </div>
 
             <p class="auth-message" id="aaVpoMessage" role="status"></p>
 

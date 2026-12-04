@@ -313,6 +313,9 @@
             more.push(`<button type="button" class="pav-menu-item aa-preview-btn" data-id="${id}">View PDF</button>`);
             // The approver can fix just the date instead of rejecting.
             more.push(`<button type="button" class="pav-menu-item aa-change-date-btn" data-id="${id}">Change date</button>`);
+            // See the VPO or BC this would become, before deciding (nothing saved).
+            more.push(`<button type="button" class="pav-menu-item aa-mock-btn" data-id="${id}" data-kind="vpo">Preview VPO</button>`);
+            more.push(`<button type="button" class="pav-menu-item aa-mock-btn" data-id="${id}" data-kind="bc">Preview BC</button>`);
         }
         if (report.status === "rejected" && isMine) {
             main.push(`<a class="auth-button aa-edit-resubmit-btn" href="/pages/incident-report.html?edit=${encodeURIComponent(report.id)}">Edit &amp; Resubmit</a>`);
@@ -520,6 +523,7 @@
         container.querySelectorAll(".aa-approve-btn").forEach(btn => btn.addEventListener("click", () => approveReport(btn.dataset.id, btn)));
         container.querySelectorAll(".aa-reject-btn").forEach(btn => btn.addEventListener("click", () => openRejectPopup(btn.dataset.id)));
         container.querySelectorAll(".aa-change-date-btn").forEach(btn => btn.addEventListener("click", () => openDatePopup(btn.dataset.id)));
+        container.querySelectorAll(".aa-mock-btn").forEach(btn => btn.addEventListener("click", () => openMockup(btn.dataset.kind, btn.dataset.id)));
         container.querySelectorAll(".aa-retry-file-btn").forEach(btn => btn.addEventListener("click", () => retryFileReport(btn.dataset.id, btn)));
         container.querySelectorAll(".aa-view-filed-btn").forEach(btn => btn.addEventListener("click", () => viewFiledReportPdf(btn.dataset.id)));
         container.querySelectorAll(".aa-view-form-btn").forEach(btn => btn.addEventListener("click", () => viewFormSubmissionPdf(btn.dataset.path)));
@@ -790,6 +794,300 @@
         } finally {
             if (btn) btn.disabled = false;
         }
+    }
+
+    /* ---------- searchable Client / Vendor picker (2026-12-03) ----------
+       Used by Create VPO ("Client / Vendor to adjust budget") and by the
+       VPO/BC mockups. Options are { type: 'client' | 'vendor', id, name, sub }.
+       Create new (VPO only): Client = just the legal name, saved to the
+       clients table (sql/supabase-vpo-clients.sql); Vendor = a note to add
+       them through vendor onboarding, with a link to Vendors › Add Vendor. */
+
+    async function loadClients() {
+        const { data, error } = await window.supabaseClient.from("clients").select("id, legal_name").order("legal_name", { ascending: true });
+        if (error) { console.warn("Couldn't load clients (has sql/supabase-vpo-clients.sql been run?):", error.message); state.clients = []; return; }
+        state.clients = data || [];
+    }
+
+    state.projectVendors = state.projectVendors || new Map();
+    async function loadProjectVendors(projectId) {
+        const { data, error } = await window.supabaseClient.rpc("project_vendors", { p_project_id: projectId });
+        if (error) { console.warn("Couldn't load this project's vendors:", error.message); state.projectVendors.set(String(projectId), []); return; }
+        state.projectVendors.set(String(projectId), (data || []).filter(v => v.company_id != null));
+    }
+
+    const VENDOR_SOURCE = { awarded: "Awarded", assigned: "Added to project", invoice: "Invoice", invited: "Invited to bid" };
+    function vpoPartyOptions(projectId) {
+        const clients = (state.clients || []).map(c => ({ type: "client", id: c.id, name: c.legal_name }));
+        const vendors = (state.projectVendors.get(String(projectId)) || []).map(v => ({
+            type: "vendor", id: v.company_id, name: v.company_name || "Unnamed vendor",
+            sub: (v.sources || []).map(x => VENDOR_SOURCE[x] || x).join(", "),
+        })).sort((a, b) => a.name.localeCompare(b.name));
+        return clients.concat(vendors);
+    }
+
+    function allVendorOptions() {
+        return (state.allVendors || []).map(v => ({ type: "vendor", id: v.id, name: v.Name || "Unnamed vendor" }));
+    }
+
+    const PICK_ICON_SEARCH = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+    const PICK_ICON_CHEV = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+    let pickerSeq = 0;
+
+    function createPicker(host, cfg) {
+        const uid = `aaPick${++pickerSeq}`;
+        let selected = null;
+        let active = -1;
+        let shown = [];
+        host.innerHTML = `
+            <div class="aa-pick">
+                <div class="aa-pick-box">
+                    ${PICK_ICON_SEARCH}
+                    <input type="text" class="aa-pick-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="${uid}List" ${cfg.labelledBy ? `aria-labelledby="${cfg.labelledBy}"` : ""} placeholder="${aaEscapeHtml(cfg.placeholder || "Search")}" autocomplete="off">
+                    <button type="button" class="aa-pick-clear hidden" aria-label="Clear">&times;</button>
+                    <span class="aa-pick-chev" aria-hidden="true">${PICK_ICON_CHEV}</span>
+                </div>
+                <div class="aa-pick-list hidden" id="${uid}List" role="listbox"></div>
+                <div class="aa-pick-create hidden"></div>
+            </div>`;
+        const root = host.querySelector(".aa-pick");
+        const input = root.querySelector(".aa-pick-input");
+        const list = root.querySelector(".aa-pick-list");
+        const clearBtn = root.querySelector(".aa-pick-clear");
+        const createEl = root.querySelector(".aa-pick-create");
+
+        const open = (yes) => { list.classList.toggle("hidden", !yes); input.setAttribute("aria-expanded", yes ? "true" : "false"); };
+
+        function render() {
+            const terms = (selected ? "" : input.value).trim().toLowerCase().split(/\s+/).filter(Boolean);
+            const all = cfg.options();
+            shown = all.filter(o => terms.every(t => `${o.name} ${o.sub || ""}`.toLowerCase().includes(t)));
+            let html = "";
+            let i = 0;
+            (cfg.groups || [["vendor", "Vendors"]]).forEach(([type, label]) => {
+                const rows = shown.filter(o => o.type === type);
+                if (!rows.length) return;
+                html += `<div class="aa-pick-group">${aaEscapeHtml(label)}</div>`;
+                rows.forEach(o => {
+                    const idx = shown.indexOf(o);
+                    html += `<button type="button" class="aa-pick-opt${idx === active ? " is-active" : ""}${selected && selected.type === o.type && String(selected.id) === String(o.id) ? " is-selected" : ""}" role="option" id="${uid}o${idx}" data-i="${idx}">
+                        <span class="aa-pick-name">${aaEscapeHtml(o.name)}${o.sub ? `<span class="aa-pick-sub">${aaEscapeHtml(o.sub)}</span>` : ""}</span>
+                        ${cfg.groups && cfg.groups.length > 1 ? `<span class="aa-pick-tag aa-pick-tag--${o.type}">${o.type === "client" ? "Client" : "Vendor"}</span>` : ""}
+                    </button>`;
+                    i++;
+                });
+            });
+            if (!i) html += `<p class="aa-pick-empty">${terms.length ? "Nothing matches that." : "Nothing to pick yet."}</p>`;
+            if (cfg.allowCreate) html += `<div class="aa-pick-foot"><button type="button" class="aa-pick-new"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Create new</button></div>`;
+            list.innerHTML = html;
+            if (active >= 0) input.setAttribute("aria-activedescendant", `${uid}o${active}`); else input.removeAttribute("aria-activedescendant");
+        }
+
+        function choose(opt) {
+            selected = opt;
+            input.value = opt ? opt.name : "";
+            clearBtn.classList.toggle("hidden", !opt);
+            open(false);
+            createEl.classList.add("hidden");
+            cfg.onChange && cfg.onChange(opt);
+        }
+
+        input.addEventListener("focus", () => { active = -1; render(); open(true); });
+        input.addEventListener("click", () => { render(); open(true); });
+        input.addEventListener("input", () => {
+            if (selected) { selected = null; clearBtn.classList.add("hidden"); cfg.onChange && cfg.onChange(null); }
+            active = -1; render(); open(true);
+        });
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                if (list.classList.contains("hidden")) { render(); open(true); }
+                if (!shown.length) return;
+                active = e.key === "ArrowDown" ? Math.min(shown.length - 1, active + 1) : Math.max(0, active - 1);
+                render();
+                list.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
+            } else if (e.key === "Enter") {
+                if (!list.classList.contains("hidden") && shown[active >= 0 ? active : 0] && !selected) { e.preventDefault(); choose(shown[active >= 0 ? active : 0]); }
+            } else if (e.key === "Escape") {
+                if (!list.classList.contains("hidden")) { e.stopPropagation(); open(false); }
+            }
+        });
+        list.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the box
+        list.addEventListener("click", (e) => {
+            const opt = e.target.closest(".aa-pick-opt");
+            if (opt) { choose(shown[Number(opt.dataset.i)]); return; }
+            if (e.target.closest(".aa-pick-new")) { open(false); showCreate(); }
+        });
+        clearBtn.addEventListener("click", () => { choose(null); input.focus(); });
+        root.addEventListener("focusout", () => setTimeout(() => { if (!root.contains(document.activeElement)) open(false); }, 0));
+
+        // Create new › Client (legal name) or › Vendor (onboarding).
+        function showCreate(kind) {
+            kind = kind || "client";
+            createEl.classList.remove("hidden");
+            createEl.innerHTML = `
+                <div class="aa-pick-create-head"><span>Create new</span><button type="button" class="aa-pick-cancel">Cancel</button></div>
+                <p class="aa-pick-create-q">Is this a client or a vendor?</p>
+                <div class="aa-pick-seg" role="radiogroup" aria-label="Client or vendor">
+                    <button type="button" role="radio" data-kind="client" aria-checked="${kind === "client"}" class="${kind === "client" ? "is-on" : ""}">Client</button>
+                    <button type="button" role="radio" data-kind="vendor" aria-checked="${kind === "vendor"}" class="${kind === "vendor" ? "is-on" : ""}">Vendor</button>
+                </div>
+                ${kind === "client" ? `
+                    <label class="aa-pick-create-label" for="${uid}Legal">Client legal name</label>
+                    <input type="text" id="${uid}Legal" class="aa-pick-legal" autocomplete="off" value="${aaEscapeHtml(selected ? "" : input.value)}">
+                    <span class="aa-pick-hint">Use the full legal name, exactly as it appears on the contract.</span>
+                    <p class="auth-message aa-pick-msg" role="status"></p>
+                    <button type="button" class="auth-button aa-pick-add">Add client</button>
+                ` : `
+                    <p class="aa-pick-vendor-copy">Vendors are added through vendor onboarding, not here. Add them on the Vendors page, then add them to this project so they show on its Accounts page.</p>
+                    <a class="aa-pick-vendor-link" href="/pages/vendors.html?add=1" target="_blank" rel="noopener">Open Vendors › Add Vendor
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg></a>
+                    <span class="aa-pick-hint">Opens in a new tab, so this VPO stays open.</span>
+                `}`;
+            createEl.querySelector(".aa-pick-cancel").onclick = () => { createEl.classList.add("hidden"); input.focus(); };
+            createEl.querySelectorAll(".aa-pick-seg button").forEach(b => b.onclick = () => showCreate(b.dataset.kind));
+            const legal = createEl.querySelector(".aa-pick-legal");
+            if (legal) {
+                legal.focus();
+                legal.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addClient(); } });
+                createEl.querySelector(".aa-pick-add").onclick = addClient;
+            }
+        }
+
+        async function addClient() {
+            const legal = createEl.querySelector(".aa-pick-legal");
+            const msg = createEl.querySelector(".aa-pick-msg");
+            const btn = createEl.querySelector(".aa-pick-add");
+            const name = legal.value.trim().replace(/\s+/g, " ");
+            const say = (t) => { msg.textContent = t; msg.className = "auth-message aa-pick-msg error"; };
+            if (!name) { say("Type the client's legal name."); legal.focus(); return; }
+            const existing = (state.clients || []).find(c => c.legal_name.trim().toLowerCase() === name.toLowerCase());
+            if (existing) { choose({ type: "client", id: existing.id, name: existing.legal_name }); return; }
+            btn.disabled = true; btn.textContent = "Adding…";
+            try {
+                const { data, error } = await window.supabaseClient.from("clients")
+                    .insert({ legal_name: name, created_by_id: state.myStaffId, created_by_name: state.myName })
+                    .select("id, legal_name").single();
+                if (error) {
+                    if (error.code === "23505") { await loadClients(); const again = state.clients.find(c => c.legal_name.trim().toLowerCase() === name.toLowerCase()); if (again) { choose({ type: "client", id: again.id, name: again.legal_name }); return; } }
+                    throw error;
+                }
+                state.clients = (state.clients || []).concat(data).sort((a, b) => a.legal_name.localeCompare(b.legal_name));
+                choose({ type: "client", id: data.id, name: data.legal_name });
+                window.showToast?.("Client added.");
+            } catch (err) {
+                console.error("Couldn't add client:", err);
+                say(/clients/.test(err?.message || "") && /exist|relation|schema/.test(err?.message || "")
+                    ? "Clients aren't set up yet. Ask IT to run sql/supabase-vpo-clients.sql."
+                    : "Couldn't add that client. Please try again.");
+            } finally { btn.disabled = false; btn.textContent = "Add client"; }
+        }
+
+        return { get: () => selected, set: choose, refresh: render, focus: () => input.focus() };
+    }
+
+    /* ---------- VPO / BC mockup (2026-12-03) ----------
+       The approver sees the real template filled from the report before
+       deciding. Built in the browser only: nothing saved, no number used
+       ("MOCKUP" where the number goes), every page marked MOCKUP with the
+       footer "Not for official use." Closing it throws it away. The Word
+       file is shown with docx-preview (loaded only when needed). */
+
+    function loadScriptOnce(src, ready) {
+        if (ready()) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+            const el = document.createElement("script");
+            el.src = src; el.async = true;
+            el.onload = () => ready() ? resolve() : reject(new Error("Couldn't load the document viewer."));
+            el.onerror = () => reject(new Error("Couldn't load the document viewer. Check your connection and try again."));
+            document.head.appendChild(el);
+        });
+    }
+    async function docxViewer() {
+        await loadScriptOnce("https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js", () => !!window.JSZip);
+        await loadScriptOnce("https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js", () => !!(window.docx && window.docx.renderAsync));
+        return window.docx;
+    }
+
+    async function openMockup(kind, reportId) {
+        const report = state.reportsById.get(String(reportId));
+        if (!report) return;
+        const project = projectFor(report.project_id);
+        state.mock = { kind, report, project, picks: {} };
+        document.getElementById("aaMockTitle").textContent = kind === "vpo" ? "VPO mockup" : "Back Charge mockup";
+        const msg = document.getElementById("aaMockMessage");
+        msg.textContent = ""; msg.className = "auth-message";
+        const docEl = document.getElementById("aaMockDoc");
+        docEl.innerHTML = `<p class="aa-mock-loading">Building the mockup…</p>`;
+        document.getElementById("aaMockTemplate").textContent = "";
+        const pickers = document.getElementById("aaMockPickers");
+
+        document.getElementById("aaMockOverlay").classList.remove("hidden");
+        document.body.classList.add("popup-active");
+
+        if (kind === "vpo") {
+            await Promise.all([loadClients(), loadProjectVendors(report.project_id)]);
+            pickers.innerHTML = `<div class="aa-party-field"><span class="aa-party-label" id="aaMockPartyLabel">Client / Vendor to adjust budget</span><div id="aaMockParty"></div></div>`;
+            createPicker(document.getElementById("aaMockParty"), {
+                labelledBy: "aaMockPartyLabel", placeholder: "Pick one to see it on the mockup",
+                options: () => vpoPartyOptions(report.project_id),
+                groups: [["client", "Clients"], ["vendor", "Vendors on this project"]],
+                onChange: (o) => { state.mock.picks.VENDOR = o ? o.name : ""; renderMockup(); },
+            });
+        } else {
+            if (!state.allVendors.length) await loadAllVendors();
+            pickers.innerHTML = `<div class="aa-mock-two">
+                <div class="aa-party-field"><span class="aa-party-label" id="aaMockChargeLabel">Vendor to charge</span><div id="aaMockCharge"></div></div>
+                <div class="aa-party-field"><span class="aa-party-label" id="aaMockCreditLabel">Vendor to credit back</span><div id="aaMockCredit"></div></div>
+            </div>`;
+            createPicker(document.getElementById("aaMockCharge"), { labelledBy: "aaMockChargeLabel", placeholder: "Search vendors", options: allVendorOptions, onChange: (o) => { state.mock.picks.VENDOR_TO_CHARGE = o ? o.name : ""; renderMockup(); } });
+            createPicker(document.getElementById("aaMockCredit"), { labelledBy: "aaMockCreditLabel", placeholder: "Search vendors", options: allVendorOptions, onChange: (o) => { state.mock.picks.VENDOR_TO_CREDIT = o ? o.name : ""; renderMockup(); } });
+        }
+        renderMockup();
+    }
+
+    let mockRun = 0;
+    async function renderMockup() {
+        const m = state.mock;
+        if (!m) return;
+        const run = ++mockRun;
+        const docEl = document.getElementById("aaMockDoc");
+        const msg = document.getElementById("aaMockMessage");
+        try {
+            const [viewer, filled] = await Promise.all([
+                docxViewer(),
+                window.BcVpoDocs.fillOnly(m.kind, { report: m.report, project: m.project, docNumber: "MOCKUP", extraTags: m.picks }),
+            ]);
+            if (run !== mockRun || !state.mock) return;
+            const t = filled.templateStatus || {};
+            document.getElementById("aaMockTemplate").textContent = `Template: ${t.source === "project" ? "this project's" : t.source === "default" ? "the company default" : "the built-in"} ${m.kind === "vpo" ? "VPO" : "Back Charge"} template${t.fileName ? ` (${t.fileName})` : ""}.`;
+            const scratch = document.createElement("div");
+            await viewer.renderAsync(new Blob([filled.bytes]), scratch, null, { inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true, experimental: false });
+            if (run !== mockRun || !state.mock) return;
+            // Every page: MOCKUP at the top, "Not for official use." at the bottom.
+            scratch.querySelectorAll("section.docx").forEach(sec => {
+                sec.classList.add("aa-mock-page");
+                const top = document.createElement("div"); top.className = "aa-mock-stamp aa-mock-stamp--top"; top.textContent = "MOCKUP";
+                const foot = document.createElement("div"); foot.className = "aa-mock-stamp aa-mock-stamp--foot"; foot.textContent = "Not for official use.";
+                sec.prepend(top); sec.append(foot);
+            });
+            docEl.replaceChildren(...scratch.childNodes);
+            msg.textContent = ""; msg.className = "auth-message";
+        } catch (err) {
+            if (run !== mockRun) return;
+            console.error("Mockup failed:", err);
+            docEl.innerHTML = "";
+            msg.textContent = err?.message || "Couldn't build the mockup.";
+            msg.className = "auth-message error";
+        }
+    }
+
+    function closeMockup() {
+        state.mock = null; mockRun++;
+        document.getElementById("aaMockOverlay").classList.add("hidden");
+        document.getElementById("aaMockDoc").innerHTML = "";   // thrown away
+        document.getElementById("aaMockPickers").innerHTML = "";
+        document.body.classList.remove("popup-active");
     }
 
     /* ---------- approve + file ---------- */
@@ -1130,8 +1428,17 @@
         const messageEl = document.getElementById("aaVpoMessage");
         if (messageEl) { messageEl.textContent = ""; messageEl.className = "auth-message"; }
 
-        if (!state.allVendors.length) await loadAllVendors();
-        document.getElementById("aaVpoVendor").innerHTML = bcVendorOptionsHtml();
+        // Client / Vendor to adjust budget (2026-12-03).
+        state.vpoParty = null;
+        await Promise.all([loadClients(), loadProjectVendors(report.project_id)]);
+        state.vpoPicker = createPicker(document.getElementById("aaVpoParty"), {
+            labelledBy: "aaVpoPartyLabel",
+            placeholder: "Search clients and vendors",
+            options: () => vpoPartyOptions(report.project_id),
+            groups: [["client", "Clients"], ["vendor", "Vendors on this project"]],
+            allowCreate: true,
+            onChange: (opt) => { state.vpoParty = opt; },
+        });
 
         document.getElementById("aaVpoOverlay").classList.remove("hidden");
         document.body.classList.add("popup-active");
@@ -1207,12 +1514,11 @@
         if (!report) return;
         if (!incidentReportsCan("incident_reports.approve")) return;
 
-        const vendorId = document.getElementById("aaVpoVendor").value;
+        const party = state.vpoParty;
         const messageEl = document.getElementById("aaVpoMessage");
 
-        if (!vendorId) { messageEl.textContent = "Please select a vendor."; messageEl.className = "auth-message error"; return; }
+        if (!party) { messageEl.textContent = "Pick the client or vendor the budget is adjusted for."; messageEl.className = "auth-message error"; return; }
 
-        const vendor = state.allVendors.find(v => String(v.id) === String(vendorId));
         const project = projectFor(report.project_id);
 
         const btn = document.getElementById("aaVpoConfirmBtn");
@@ -1228,8 +1534,12 @@
                 building_number: report.buildings || null,
                 building_seq: buildingSeq,
                 project_total_at_creation: projectTotal,
-                vendor_id: vendor?.id || null,
-                vendor_name: vendor?.Name || null,
+                // A client keeps vendor_id empty; vendor_name holds the
+                // name either way so older screens still show who it's for.
+                vendor_id: party.type === "vendor" ? party.id : null,
+                vendor_name: party.name,
+                budget_party_type: party.type,
+                client_id: party.type === "client" ? party.id : null,
                 project_name: project?.name || null,
                 report_date: report.report_date || null,
                 unit_numbers: report.unit_numbers || null,
@@ -1255,7 +1565,7 @@
                     recordId: vpoRow.id,
                     docNumber: vpoNumber,
                     extraTags: {
-                        VENDOR: vendor?.Name || "",
+                        VENDOR: party.name || "",
                     },
                     staffName: state.myName,
                 });
@@ -1272,7 +1582,9 @@
             await refreshEverything();
         } catch (error) {
             console.error("Failed to create VPO:", error);
-            messageEl.textContent = error.message || "Something went wrong creating this VPO. Please try again.";
+            messageEl.textContent = /budget_party_type|client_id/.test(error.message || "")
+                ? "Clients on VPOs aren't set up yet. Ask IT to run sql/supabase-vpo-clients.sql."
+                : (error.message || "Something went wrong creating this VPO. Please try again.");
             messageEl.className = "auth-message error";
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = "Create VPO"; }
@@ -1306,6 +1618,9 @@
         document.getElementById("aaCancelRejectBtn")?.addEventListener("click", closeRejectPopup);
         document.getElementById("aaConfirmRejectBtn")?.addEventListener("click", confirmReject);
         document.getElementById("aaCancelDateBtn")?.addEventListener("click", closeDatePopup);
+        document.getElementById("aaMockCloseBtn")?.addEventListener("click", closeMockup);
+        document.getElementById("aaMockCloseX")?.addEventListener("click", closeMockup);
+        document.getElementById("aaMockOverlay")?.addEventListener("click", (e) => { if (e.target.id === "aaMockOverlay") closeMockup(); });
         document.getElementById("aaConfirmDateBtn")?.addEventListener("click", confirmDateChange);
         document.getElementById("aaFormsShowAllBtn")?.addEventListener("click", openFormsPopup);
         document.getElementById("aaFormsCloseBtn")?.addEventListener("click", closeFormsPopup);

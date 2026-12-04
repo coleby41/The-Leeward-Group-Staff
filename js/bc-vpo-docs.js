@@ -411,6 +411,21 @@ window.BcVpoDocs = (function () {
         return { projectFileId: filedRow.id, filedAt: nowIso, fileName, templateSource: templateStatus.source };
     }
 
+    // Mockup only (2026-12-03): fills the template the same way fillAndFile()
+    // does but files nothing, saves nothing and uses no number. Used by the
+    // approver's "Preview VPO / Preview BC" in Account Activity.
+    async function fillOnly(kind, { report, project, docNumber, extraTags }) {
+        const cfg = kindConfig(kind);
+        const templateStatus = await getTemplateStatus(kind, project?.id);
+        const templateBytes = await loadTemplateBytes(kind, templateStatus);
+        const tagData = Object.assign(
+            { [cfg.idTagName]: docNumber },
+            buildCommonTags(report, project),
+            extraTags || {}
+        );
+        return { bytes: fillTemplate(templateBytes, tagData), templateStatus };
+    }
+
     // Files a COPY of a just-uploaded project-specific BC/VPO Word template
     // into Project Files (Contracts & Procurement > Project Form
     // Downloadable), so staff can browse to and download the current
@@ -473,6 +488,7 @@ window.BcVpoDocs = (function () {
         getTemplateStatus,
         uploadTemplate,
         fillAndFile,
+        fillOnly,
         fileExistingDocument,
         fileTemplateCopyIntoProjectFiles,
     };
