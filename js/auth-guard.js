@@ -58,7 +58,20 @@
       return; // on login.html, leave it to login.js to show the reset form
     }
 
-    if (isLoginPage) window.location.replace('/pages/dashboard.html');
+    if (isLoginPage) { window.location.replace('/pages/dashboard.html'); return; }
+
+    // Signed out from another device (Account settings › Security,
+    // 2026-12-04): this browser still has its token, but its session was
+    // removed. Checked in the background so pages don't wait on it; if the
+    // check isn't set up yet (my_session_ok missing) nothing happens.
+    window.supabaseClient.rpc('my_session_ok').then(function (res) {
+      if (res && !res.error && res.data === false) {
+        window.supabaseClient.auth.signOut({ scope: 'local' }).finally(function () {
+          try { localStorage.removeItem('staffProfile'); } catch (e) { /* fine */ }
+          window.location.replace('/pages/login.html');
+        });
+      }
+    }, function () { /* offline: leave the page alone */ });
   }
 
   checkSession();

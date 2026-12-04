@@ -94,6 +94,41 @@ async function goToResetIfNeeded(profile) {
   return false;
 }
 
+// Account settings (2026-12-04): where to land after signing in, and the
+// "new sign-in" alert. Both quietly do nothing if account_settings isn't set
+// up yet (sql/supabase-account-settings.sql) or can't be read.
+const START_PAGES = { dashboard: '/pages/dashboard.html', projects: '/pages/projects.html', calendar: '/pages/calendar.html', 'my-tasks': '/pages/my-tasks.html' };
+
+function thisDeviceName() {
+  const ua = navigator.userAgent || '';
+  const device = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'Mac'
+    : /Windows/.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : 'a device';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox'
+    : /Safari\//.test(ua) ? 'Safari' : /iPhone|iPad/.test(ua) ? 'Home-screen app' : '';
+  return browser ? `${device} · ${browser}` : device;
+}
+
+async function afterSignIn(profile) {
+  let page = START_PAGES.dashboard;
+  try {
+    const { data } = await window.supabaseClient.from('account_settings')
+      .select('start_page, new_signin_alert').eq('staff_id', profile.id).maybeSingle();
+    if (data && START_PAGES[data.start_page]) page = START_PAGES[data.start_page];
+    if (!data || data.new_signin_alert !== false) {
+      const when = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      await window.supabaseClient.from('notifications').insert({
+        user_id: profile.id,
+        title: 'New sign-in',
+        message: `${thisDeviceName()} signed in to your account (${when}). Not you? Sign it out in Account settings and change your password.`,
+        type: 'security',
+        link_url: '/pages/account-settings.html#acctSecurity',
+        link_label: 'Account settings',
+      });
+    }
+  } catch (e) { /* not set up yet: go Home, no alert */ }
+  return page;
+}
+
 if (form) {
   form.addEventListener('submit', async function (event) {
     event.preventDefault();
@@ -136,8 +171,9 @@ if (form) {
       return;
     }
 
+    const startPage = await afterSignIn(matchedUser);
     setTimeout(() => {
-      window.location.href = '/pages/dashboard.html';
+      window.location.href = startPage;
     }, 700);
   });
 }

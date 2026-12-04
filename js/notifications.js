@@ -326,6 +326,15 @@ if (document.readyState === "loading") {
     startNotifications();
 }
 
+// Profile picture in the header + "Account settings" in this menu (2026-12-04).
+(function loadAccountAvatar() {
+    if (document.querySelector('script[src="/js/account-avatar.js"]')) return;
+    const s = document.createElement("script");
+    s.src = "/js/account-avatar.js";
+    s.defer = true;
+    document.head.appendChild(s);
+})();
+
 // Phone push notifications (2026-11-20): every page with the bell also loads
 // js/push-notifications.js (service worker, "Turn on" button, app badge).
 (function loadPushNotifications() {

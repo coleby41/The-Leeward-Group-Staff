@@ -122,15 +122,56 @@ async function sendAll(admin: Row, subs: Row[], payloadFor: (sub: Row) => Promis
   return { sent, removed };
 }
 
+// Account settings (2026-12-04): each person picks which kinds of
+// notifications reach their phone, plus quiet hours (account_settings,
+// sql/supabase-account-settings.sql). The bell always keeps everything.
+// Keys match PUSH_KINDS in js/account-settings.js.
+function pushKind(type: string): string {
+  const t = String(type || "");
+  if (t === "security") return "security";              // sign-in alerts: their own switch
+  if (t === "calendar") return "calendar";
+  if (t.startsWith("incident_report")) return "incident_reports";
+  if (t === "project_todo_assignment" || t === "todo" || t === "task") return "tasks";
+  if (t === "form_submission") return "forms";
+  if (t === "timesheet") return "timesheets";
+  return "other";
+}
+
+function nyClock(now = new Date()): string {
+  return now.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+function inQuietHours(s: Row, now = new Date()): boolean {
+  if (!s?.quiet_on) return false;
+  const t = nyClock(now), a = String(s.quiet_start || "21:00").slice(0, 5), b = String(s.quiet_end || "07:00").slice(0, 5);
+  if (a === b) return false;
+  return a < b ? (t >= a && t < b) : (t >= a || t < b);
+}
+// staff id -> their account_settings row (none if the table isn't there yet).
+async function pushSettings(admin: Row, staffIds: string[]): Promise<Map<string, Row>> {
+  const map = new Map<string, Row>();
+  if (!staffIds.length) return map;
+  const { data, error } = await admin.from("account_settings").select("staff_id, push_off, quiet_on, quiet_start, quiet_end").in("staff_id", staffIds);
+  if (!error) (data || []).forEach((r: Row) => map.set(String(r.staff_id), r));
+  return map;
+}
+
 async function notify(admin: Row, body: Row) {
   const { data: n, error } = await admin.from("notifications").select("*").eq("id", body.notification_id).maybeSingle();
   if (error) throw error;
   if (!n) return fail("not_found", 404);
   let q = admin.from("push_subscriptions").select("*");
   if (n.user_id) q = q.eq("staff_id", n.user_id);
-  const { data: subs, error: subError } = await q;
+  const { data: allSubs, error: subError } = await q;
   if (subError) throw subError;
-  if (!subs?.length) return json({ ok: true, sent: 0 });
+  const kind = pushKind(n.type);
+  const prefs = await pushSettings(admin, [...new Set((allSubs || []).map((s: Row) => String(s.staff_id)))]);
+  const subs = (allSubs || []).filter((s: Row) => {
+    const p = prefs.get(String(s.staff_id));
+    if (!p) return true;
+    if (kind !== "security" && (p.push_off || []).includes(kind)) return false;
+    return !inQuietHours(p);
+  });
+  if (!subs.length) return json({ ok: true, sent: 0, skipped: (allSubs || []).length });
   const badges = new Map<string, number | null>();
   const result = await sendAll(admin, subs, async (sub) => {
     if (!badges.has(sub.staff_id)) badges.set(sub.staff_id, await unreadCount(admin, sub.staff_id));
@@ -202,6 +243,9 @@ async function reminders(admin: Row) {
     });
   }
   if (!targets.length) return json({ ok: true, sent: 0 });
+  // People who turned event reminders off for their phone (Account settings).
+  const reminderPrefs = await pushSettings(admin, [...new Set(targets.map((t) => String(t.staffId)))]);
+  const remindersOff = (id: string) => (reminderPrefs.get(String(id))?.push_off || []).includes("reminders");
   let due = 0, sent = 0;
   const subsByStaff = new Map<string, Row[]>();
   const windowFrom = new Date(now.getTime() - 86400000), windowTo = new Date(now.getTime() + MAX_REMINDER_MS + 86400000);
@@ -218,7 +262,7 @@ async function reminders(admin: Row) {
         if (!claimed?.length) continue;
         due++;
         if (!subsByStaff.has(t.staffId)) {
-          const { data } = await admin.from("push_subscriptions").select("*").eq("staff_id", t.staffId);
+          const { data } = remindersOff(t.staffId) ? { data: [] } : await admin.from("push_subscriptions").select("*").eq("staff_id", t.staffId);
           subsByStaff.set(t.staffId, data || []);
         }
         const subs = subsByStaff.get(t.staffId)!;
