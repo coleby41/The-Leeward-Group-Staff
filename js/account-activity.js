@@ -1077,6 +1077,7 @@
                 sec.append(foot);
             });
             docEl.replaceChildren(...scratch.childNodes);
+            fixFloatingPictures(docEl, filled.bytes);
             msg.textContent = ""; msg.className = "auth-message";
         } catch (err) {
             if (run !== mockRun) return;
@@ -1180,10 +1181,71 @@
     }
 
     // Renders a filled template into `host` with the mockup marks.
+    // docx-preview draws a floating picture (like the logo) where its anchor
+    // sits in the text, so in a centered title line it lands in the middle.
+    // Word places it from the margin/page instead. This re-reads each
+    // picture's position from the .docx and moves it to where Word puts it
+    // (left/right only; up/down already matches). 2026-12-04.
+    function fixFloatingPictures(host, bytes) {
+        try {
+            const xml = new window.PizZip(bytes).file("word/document.xml")?.asText();
+            if (!xml) return;
+            const dom = new DOMParser().parseFromString(xml, "application/xml");
+            const WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+            const PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+            const body = dom.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "body")[0];
+            if (!body) return;
+            // Every picture in the body in order, inline or floating.
+            const wraps = [...body.getElementsByTagNameNS(WP, "*")]
+                .filter(n => (n.localName === "anchor" || n.localName === "inline") && n.getElementsByTagNameNS(PIC, "pic").length);
+            const sections = [...host.querySelectorAll("section.docx")];
+            const drawn = sections.flatMap(sec => [...sec.querySelectorAll("article img")]
+                .map(img => img.parentElement)
+                .filter(d => d && d.tagName === "DIV" && d.style.position === "relative" && d.style.display === "inline-block"));
+            if (drawn.length !== wraps.length) return; // can't match them up safely
+            const emuPx = (v) => (Number(v) || 0) / 9525;
+            wraps.forEach((w, i) => {
+                if (w.localName !== "anchor") return;
+                // A floating picture takes no room in the line in Word, so
+                // the text beside it (the title) stays where it is.
+                drawn[i].style.verticalAlign = "top";
+                const ph = w.getElementsByTagNameNS(WP, "positionH")[0];
+                if (!ph) return;
+                const rel = ph.getAttribute("relativeFrom") || "column";
+                if (!["column", "margin", "page"].includes(rel)) return;
+                const off = ph.getElementsByTagNameNS(WP, "posOffset")[0];
+                const align = ph.getElementsByTagNameNS(WP, "align")[0]?.textContent;
+                const div = drawn[i];
+                const sec = div.closest("section.docx");
+                const sr = sec.getBoundingClientRect();
+                const cs = getComputedStyle(sec);
+                const padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
+                const usePage = rel === "page";
+                const left = usePage ? sr.left : sr.left + padL;
+                const right = usePage ? sr.right : sr.right - padR;
+                const img = div.querySelector("img");
+                const width = img ? img.getBoundingClientRect().width : 0;
+                let target;
+                if (off) target = left + emuPx(off.textContent);
+                else if (align === "center") target = (left + right) / 2 - width / 2;
+                else if (align === "right") target = right - width;
+                else if (align === "left") target = left;
+                else return;
+                div.style.left = "0px";
+                const base = div.getBoundingClientRect().left;
+                div.style.left = `${target - base}px`;
+            });
+        } catch (err) {
+            console.warn("Couldn't place floating pictures:", err);
+        }
+    }
+
     async function renderMockDocInto(host, bytes, { marks = true } = {}) {
         const viewer = await docxViewer();
         host.innerHTML = "";
         await viewer.renderAsync(new Blob([bytes]), host, null, { inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true, experimental: false });
+        await document.fonts.ready;
+        fixFloatingPictures(host, bytes);
         if (marks) host.querySelectorAll("section.docx").forEach(sec => {
             sec.classList.add("aa-mock-page");
             const foot = document.createElement("div"); foot.className = "aa-mock-foot"; foot.textContent = "Not for official use.";
