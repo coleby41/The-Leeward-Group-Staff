@@ -45,7 +45,7 @@
         if (!pill || !wrapper || !bell || !dropdown || !nameEl || pill.classList.contains("hm-ready")) return;
         pill.classList.add("hm-ready");
 
-        // Top-left tile: the Leeward logo again (your photo is in the pill now).
+        // Top-left tile: hidden (your photo is in the pill now).
         document.getElementById("brandInitials")?.classList.add("hm-logo");
 
         /* ---- the pill ---- */

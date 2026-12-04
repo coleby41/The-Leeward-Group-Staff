@@ -21935,7 +21935,7 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .acct-page .cal-soft a { color: var(--accent); font-weight: 600; }
 
 /* ---------- Header: "Hi, name" pill + account menu (js/header-menu.js, 2026-12-04) ---------- */
-.brand-mark__icon.hm-logo { background: #fff url("/assets/logos/leewaed-logo.png") center / 80% no-repeat; color: transparent; border: 1px solid var(--border); }
+.brand-mark__icon.hm-logo { display: none; } /* no tile top-left (2026-12-04): just "The Leeward Group / Staff Portal" */
 .header-user-pill.hm-ready { padding: 0; background: none; }
 .hm-ready .notification-wrapper { margin-left: 0; }
 .hm-hidden-bell { display: none !important; }
