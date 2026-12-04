@@ -21853,3 +21853,27 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 @font-face { font-family: "Calibri"; font-style: normal; font-weight: 700; font-display: swap; src: local("Calibri Bold"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-normal.woff2") format("woff2"); }
 @font-face { font-family: "Calibri"; font-style: italic; font-weight: 400; font-display: swap; src: local("Calibri Italic"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-400-italic.woff2") format("woff2"); }
 @font-face { font-family: "Calibri"; font-style: italic; font-weight: 700; font-display: swap; src: local("Calibri Bold Italic"), url("https://cdn.jsdelivr.net/npm/@fontsource/carlito@5.3.0/files/carlito-latin-700-italic.woff2") format("woff2"); }
+
+/* Merge VPO mockups (2026-12-03). */
+.aa-approval-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.aa-merge-open { min-height: 40px; padding: 0 16px; border: 1px solid var(--accent); border-radius: 10px; background: #fff; color: var(--accent); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: none; }
+.aa-merge-open:hover { background: #eef5fb; }
+.aa-merge-popup { width: min(96vw, 760px); max-width: 760px; max-height: 92vh; display: flex; flex-direction: column; }
+.aa-merge-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
+.aa-merge-listhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 4px; }
+.aa-merge-all { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.aa-merge-count { font-size: 14px; color: var(--text-soft); }
+.aa-merge-list { border: 1px solid #dce2e8; border-radius: 10px; max-height: 40vh; overflow-y: auto; }
+.aa-merge-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 48px; cursor: pointer; }
+.aa-merge-row + .aa-merge-row { border-top: 1px solid #eef1f4; }
+.aa-merge-row:hover { background: #f7f8fb; }
+.aa-merge-row input, .aa-merge-all input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--accent); }
+.aa-merge-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.aa-merge-title { font-weight: 600; color: var(--text); }
+.aa-merge-sub { font-size: 13px; color: var(--text-soft); }
+.aa-merge-status { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--text-soft); }
+.aa-merge-progress.hidden { display: none; }
+.aa-merge-progress { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--text); }
+.aa-merge-bar { display: block; height: 8px; border-radius: 4px; background: #e7eef3; overflow: hidden; }
+.aa-merge-bar > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
+.aa-mock-offscreen { position: fixed !important; left: -20000px; top: 0; width: 1000px; max-height: none !important; overflow: visible !important; background: #fff !important; }

@@ -1110,22 +1110,11 @@
         }
     }
 
-    // Saves the preview exactly as shown (watermark and footer included) as a
-    // PDF, one page per document page (2026-12-03). Each page is captured as
-    // a picture and placed on a letter-size PDF page, all in the browser.
-    async function downloadMockupPdf() {
-        const m = state.mock;
-        const docEl = document.getElementById("aaMockDoc");
-        const msg = document.getElementById("aaMockMessage");
-        const btn = document.getElementById("aaMockPdfBtn");
-        const pages = [...docEl.querySelectorAll("section.docx")];
-        if (!m || !pages.length) return;
-        btn.disabled = true; const label = btn.textContent; btn.textContent = "Making PDF…";
-        try {
-            await loadScriptOnce("https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js", () => !!window.html2canvas);
-            await loadScriptOnce("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js", () => !!window.PDFLib);
-            await document.fonts.ready;
-            const pdf = await window.PDFLib.PDFDocument.create();
+    // Captures each rendered page (as shown) and adds it to one or more
+    // pdf-lib documents. Pictures Word crops/stretches (the logo) are
+    // pre-cropped first so they land where they show on screen.
+    async function addPagesToPdf(pdfOrList, pages) {
+        const pdfs = Array.isArray(pdfOrList) ? pdfOrList : [pdfOrList];
             for (const sec of pages) {
                 // Word crops and stretches pictures (like the logo) with CSS
                 // clip-path + transform, which the capture can't draw. So each
@@ -1174,12 +1163,64 @@
                     },
                 });
                 sec.querySelectorAll("img[data-mock-fix]").forEach(im => im.removeAttribute("data-mock-fix"));
-                const png = await pdf.embedPng(canvas.toDataURL("image/png"));
+                const dataUrl = canvas.toDataURL("image/png");
                 // CSS px → PDF points (72 per inch, 96 px per inch).
                 const w = sec.offsetWidth * 0.75, h = sec.offsetHeight * 0.75;
-                const page = pdf.addPage([w, h]);
-                page.drawImage(png, { x: 0, y: 0, width: w, height: h });
+                for (const pdf of pdfs) {
+                    const png = await pdf.embedPng(dataUrl);
+                    pdf.addPage([w, h]).drawImage(png, { x: 0, y: 0, width: w, height: h });
+                }
             }
+    }
+
+    async function pdfLibs() {
+        await loadScriptOnce("https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js", () => !!window.html2canvas);
+        await loadScriptOnce("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js", () => !!window.PDFLib);
+        await document.fonts.ready;
+    }
+
+    // Renders a filled template into `host` with the mockup marks.
+    async function renderMockDocInto(host, bytes) {
+        const viewer = await docxViewer();
+        host.innerHTML = "";
+        await viewer.renderAsync(new Blob([bytes]), host, null, { inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true, experimental: false });
+        host.querySelectorAll("section.docx").forEach(sec => {
+            sec.classList.add("aa-mock-page");
+            const foot = document.createElement("div"); foot.className = "aa-mock-foot"; foot.textContent = "Not for official use.";
+            sec.append(foot);
+        });
+        await document.fonts.ready;
+        await Promise.all([...host.querySelectorAll("img")].map(im => im.complete ? null : new Promise(r => { im.onload = im.onerror = r; })));
+        return [...host.querySelectorAll("section.docx")];
+    }
+
+    const safeName = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").trim();
+    function mockFileName(kind, report, ext) {
+        const project = projectFor(report.project_id);
+        return `${kind === "bc" ? "Back Charge" : "VPO"} MOCKUP - ${safeName(project?.name) || "Project"}${report.buildings ? " - Bldg " + safeName(report.buildings) : ""}${report.ir_number ? " - " + safeName(report.ir_number) : ""}.${ext}`;
+    }
+    function saveBlob(blob, name) {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+    }
+
+    // Saves the preview exactly as shown (watermark and footer included) as a
+    // PDF, one page per document page (2026-12-03). Each page is captured as
+    // a picture and placed on a letter-size PDF page, all in the browser.
+    async function downloadMockupPdf() {
+        const m = state.mock;
+        const docEl = document.getElementById("aaMockDoc");
+        const msg = document.getElementById("aaMockMessage");
+        const btn = document.getElementById("aaMockPdfBtn");
+        const pages = [...docEl.querySelectorAll("section.docx")];
+        if (!m || !pages.length) return;
+        btn.disabled = true; const label = btn.textContent; btn.textContent = "Making PDF…";
+        try {
+            await pdfLibs();
+            const pdf = await window.PDFLib.PDFDocument.create();
+            await addPagesToPdf(pdf, pages);
             pdf.setTitle(`${m.kind === "bc" ? "Back Charge" : "VPO"} MOCKUP`);
             const bytes = await pdf.save();
             const safe = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").trim();
@@ -1192,6 +1233,150 @@
             console.error("Mockup PDF failed:", err);
             msg.textContent = err?.message || "Couldn't make the PDF. Please try again."; msg.className = "auth-message error";
         } finally { btn.disabled = false; btn.textContent = label; }
+    }
+
+    /* ---------- Merge VPO mockups (2026-12-03) ----------
+       Pick reports with checkboxes, pick the client/vendor ONCE, and get one
+       merged PDF of every VPO mockup plus a .zip with one PDF per report.
+       Nothing is saved, no numbers are used: same rules as one mockup. */
+
+    function mergeReportsList() {
+        return [...state.reportsById.values()]
+            .filter((r, i, all) => all.findIndex(x => String(x.id) === String(r.id)) === i)
+            .sort((a, b) => String(b.report_date || "").localeCompare(String(a.report_date || "")));
+    }
+
+    async function openMergePopup() {
+        const reports = mergeReportsList();
+        state.merge = { party: null, selected: new Set(), busy: false };
+        const list = document.getElementById("aaMergeList");
+        const msg = document.getElementById("aaMergeMessage");
+        msg.textContent = ""; msg.className = "auth-message";
+        document.getElementById("aaMergeProgress").classList.add("hidden");
+        const statusLabel = (r) => (STATUS_META[r.status] || { label: r.status }).label;
+        list.innerHTML = reports.length ? reports.map(r => {
+            const project = projectFor(r.project_id);
+            const bits = [project?.name || "Unknown project", r.buildings ? `Bldg ${r.buildings}` : "", r.price != null ? formatMoney(r.price) : "", formatDate(r.report_date)].filter(Boolean);
+            return `<label class="aa-merge-row">
+                <input type="checkbox" value="${aaEscapeHtml(r.id)}">
+                <span class="aa-merge-text"><span class="aa-merge-title">${aaEscapeHtml(reportTitle(r))}</span><span class="aa-merge-sub">${bits.map(aaEscapeHtml).join(" · ")}</span></span>
+                <span class="aa-merge-status">${aaEscapeHtml(statusLabel(r))}</span>
+            </label>`;
+        }).join("") : `<p class="aa-pick-empty">No incident reports to pick from.</p>`;
+        list.querySelectorAll("input[type=checkbox]").forEach(cb => cb.addEventListener("change", () => {
+            cb.checked ? state.merge.selected.add(cb.value) : state.merge.selected.delete(cb.value);
+            updateMergeCount();
+        }));
+        document.getElementById("aaMergeAll").checked = false;
+        updateMergeCount();
+
+        // Clients + the vendors on every project these reports belong to.
+        const projectIds = [...new Set(reports.map(r => String(r.project_id)))];
+        await Promise.all([loadClients(), ...projectIds.map(id => loadProjectVendors(id))]);
+        createPicker(document.getElementById("aaMergeParty"), {
+            labelledBy: "aaMergePartyLabel",
+            placeholder: "Search clients and vendors",
+            options: () => {
+                const clients = (state.clients || []).map(c => ({ type: "client", id: c.id, name: c.legal_name }));
+                const seen = new Set();
+                const vendors = projectIds.flatMap(id => state.projectVendors.get(id) || [])
+                    .filter(v => !seen.has(String(v.company_id)) && seen.add(String(v.company_id)))
+                    .map(v => ({ type: "vendor", id: v.company_id, name: v.company_name || "Unnamed vendor" }))
+                    .sort((a, b) => a.name.localeCompare(b.name));
+                return clients.concat(vendors);
+            },
+            groups: [["client", "Clients"], ["vendor", "Vendors on these projects"]],
+            allowCreate: true,
+            onChange: (o) => { state.merge.party = o; if (o) { const m = document.getElementById("aaMergeMessage"); m.textContent = ""; m.className = "auth-message"; } },
+        });
+
+        document.getElementById("aaMergeOverlay").classList.remove("hidden");
+        document.body.classList.add("popup-active");
+    }
+
+    function updateMergeCount() {
+        const n = state.merge ? state.merge.selected.size : 0;
+        document.getElementById("aaMergeCount").textContent = n === 1 ? "1 report picked" : `${n} reports picked`;
+        const btn = document.getElementById("aaMergeGoBtn");
+        btn.disabled = !n || (state.merge && state.merge.busy);
+        btn.textContent = n ? `Make ${n} mockup${n === 1 ? "" : "s"}` : "Make mockups";
+    }
+
+    function closeMergePopup() {
+        if (state.merge && state.merge.busy) return;
+        state.merge = null;
+        document.getElementById("aaMergeOverlay").classList.add("hidden");
+        document.getElementById("aaMergeParty").innerHTML = "";
+        document.body.classList.remove("popup-active");
+    }
+
+    async function runMerge() {
+        const mg = state.merge;
+        if (!mg || mg.busy) return;
+        const msg = document.getElementById("aaMergeMessage");
+        const say = (t, cls) => { msg.textContent = t; msg.className = `auth-message ${cls || ""}`.trim(); };
+        if (!mg.selected.size) { say("Pick at least one report.", "error"); return; }
+        if (!mg.party) { say("Pick the client or vendor to put on every mockup.", "error"); return; }
+        const reports = mergeReportsList().filter(r => mg.selected.has(String(r.id)));
+        mg.busy = true; updateMergeCount();
+        document.getElementById("aaMergeCloseBtn").disabled = true;
+        const bar = document.getElementById("aaMergeProgress");
+        const fill = bar.querySelector(".aa-merge-bar > span");
+        const label = bar.querySelector(".aa-merge-progress-text");
+        bar.classList.remove("hidden");
+        say("");
+        // Rendered off screen, one report at a time.
+        const host = document.createElement("div");
+        host.className = "aa-mock-doc aa-mock-offscreen";
+        document.body.appendChild(host);
+        const failed = [];
+        try {
+            await pdfLibs();
+            await loadScriptOnce("https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js", () => !!window.JSZip);
+            const merged = await window.PDFLib.PDFDocument.create();
+            merged.setTitle("VPO MOCKUPS");
+            const zip = new window.JSZip();
+            const usedNames = new Set();
+            for (let i = 0; i < reports.length; i++) {
+                const r = reports[i];
+                label.textContent = `Building ${i + 1} of ${reports.length}…`;
+                fill.style.width = `${Math.round((i / reports.length) * 100)}%`;
+                try {
+                    const project = projectFor(r.project_id);
+                    const filled = await window.BcVpoDocs.fillOnly("vpo", { report: r, project, docNumber: "MOCKUP", extraTags: { VENDOR: mg.party.name } });
+                    const pages = await renderMockDocInto(host, filled.bytes);
+                    const single = await window.PDFLib.PDFDocument.create();
+                    single.setTitle("VPO MOCKUP");
+                    await addPagesToPdf([merged, single], pages);
+                    let name = mockFileName("vpo", r, "pdf");
+                    for (let n = 2; usedNames.has(name); n++) name = name.replace(/( \(\d+\))?\.pdf$/, ` (${n}).pdf`);
+                    usedNames.add(name);
+                    zip.file(name, await single.save());
+                } catch (err) {
+                    console.error("Merge: mockup failed for", r.id, err);
+                    failed.push(reportTitle(r));
+                }
+            }
+            fill.style.width = "100%";
+            if (failed.length === reports.length) throw new Error("None of the mockups could be made.");
+            label.textContent = "Saving…";
+            const d = new Date(); const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+            saveBlob(new Blob([await merged.save()], { type: "application/pdf" }), `VPO MOCKUPS - ${reports.length - failed.length} reports - ${stamp}.pdf`);
+            const zipBlob = await zip.generateAsync({ type: "blob" });
+            setTimeout(() => saveBlob(zipBlob, `VPO MOCKUPS - separate PDFs - ${stamp}.zip`), 600);
+            label.textContent = "Done.";
+            say(failed.length
+                ? `Downloaded ${reports.length - failed.length} of ${reports.length}. These couldn't be made: ${failed.join(", ")}.`
+                : `Downloaded the merged PDF and a .zip with ${reports.length} separate PDF${reports.length === 1 ? "" : "s"}.`,
+                failed.length ? "error" : "success");
+        } catch (err) {
+            console.error("Merge failed:", err);
+            say(err?.message || "Couldn't make the mockups. Please try again.", "error");
+        } finally {
+            host.remove();
+            mg.busy = false; updateMergeCount();
+            document.getElementById("aaMergeCloseBtn").disabled = false;
+        }
     }
 
     function closeMockup() {
@@ -1733,6 +1918,18 @@
         document.getElementById("aaMockCloseBtn")?.addEventListener("click", closeMockup);
         document.getElementById("aaMockDownloadBtn")?.addEventListener("click", downloadMockup);
         document.getElementById("aaMockPdfBtn")?.addEventListener("click", downloadMockupPdf);
+        document.getElementById("aaMergeOpenBtn")?.addEventListener("click", openMergePopup);
+        document.getElementById("aaMergeCloseBtn")?.addEventListener("click", closeMergePopup);
+        document.getElementById("aaMergeCloseX")?.addEventListener("click", closeMergePopup);
+        document.getElementById("aaMergeGoBtn")?.addEventListener("click", runMerge);
+        document.getElementById("aaMergeAll")?.addEventListener("change", (e) => {
+            if (!state.merge) return;
+            document.querySelectorAll("#aaMergeList input[type=checkbox]").forEach(cb => {
+                cb.checked = e.target.checked;
+                e.target.checked ? state.merge.selected.add(cb.value) : state.merge.selected.delete(cb.value);
+            });
+            updateMergeCount();
+        });
         document.getElementById("aaMockCloseX")?.addEventListener("click", closeMockup);
         document.getElementById("aaMockOverlay")?.addEventListener("click", (e) => { if (e.target.id === "aaMockOverlay") closeMockup(); });
         document.getElementById("aaConfirmDateBtn")?.addEventListener("click", confirmDateChange);

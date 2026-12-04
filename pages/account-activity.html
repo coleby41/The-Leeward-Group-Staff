@@ -474,8 +474,9 @@
          rejecting is something only the assigned person can do, not
          something Super Admin/IT can do on someone else's behalf. -->
     <div class="card aa-section hidden" id="aaNeedsApprovalSection">
-        <div class="card-header">
+        <div class="card-header aa-approval-head">
             <h2 class="card-title">Needs Your Approval</h2>
+            <button type="button" class="aa-merge-open" id="aaMergeOpenBtn">Merge VPO mockups</button>
         </div>
         <div id="aaNeedsApprovalList" class="aa-report-list"></div>
         <p class="aa-empty-note hidden" id="aaNeedsApprovalEmpty">Nothing waiting on your approval right now.</p>
@@ -590,6 +591,43 @@
                 <button type="button" class="auth-button aa-mock-pdf" id="aaMockPdfBtn">Download PDF</button>
                 <button type="button" class="auth-button auth-button--secondary aa-mock-download" id="aaMockDownloadBtn">Download Word file</button>
                 <button type="button" class="auth-button" id="aaMockCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+<!-- Merge VPO mockups (2026-12-03): pick reports with checkboxes, pick the
+     client/vendor once, download one merged PDF + a .zip of separate PDFs.
+     Nothing is saved and no numbers are used. -->
+<div class="popup-overlay hidden" id="aaMergeOverlay">
+    <div class="popup popup--corporate aa-merge-popup" role="dialog" aria-modal="true" aria-labelledby="aaMergeTitle">
+        <div class="aa-files-popup-header aa-mock-head">
+            <div>
+                <p class="aa-files-popup-eyebrow">The Leeward Group</p>
+                <h2 id="aaMergeTitle">Merge VPO mockups</h2>
+                <p class="aa-files-popup-subtitle">Pick the reports and one client or vendor. You'll get one merged PDF plus a .zip with a separate PDF for each. Nothing is saved and no number is used.</p>
+            </div>
+            <button type="button" class="rpt-close" id="aaMergeCloseX" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <div class="aa-corporate-popup-body aa-merge-body">
+            <div class="aa-party-field">
+                <span class="aa-party-label" id="aaMergePartyLabel">Client / Vendor for every mockup</span>
+                <div id="aaMergeParty"></div>
+            </div>
+            <div class="aa-merge-listhead">
+                <label class="aa-merge-all"><input type="checkbox" id="aaMergeAll"> Select all</label>
+                <span class="aa-merge-count" id="aaMergeCount">0 reports picked</span>
+            </div>
+            <div class="aa-merge-list" id="aaMergeList"></div>
+            <div class="aa-merge-progress hidden" id="aaMergeProgress">
+                <span class="aa-merge-progress-text">Building…</span>
+                <span class="aa-merge-bar"><span></span></span>
+            </div>
+            <p class="auth-message" id="aaMergeMessage" role="status"></p>
+            <div class="popup-buttons">
+                <button type="button" class="auth-button auth-button--secondary" id="aaMergeCloseBtn">Close</button>
+                <button type="button" class="auth-button" id="aaMergeGoBtn" disabled>Make mockups</button>
             </div>
         </div>
     </div>
