@@ -922,16 +922,18 @@
         root.addEventListener("focusout", () => setTimeout(() => { if (!root.contains(document.activeElement)) open(false); }, 0));
 
         // Create new › Client (legal name) or › Vendor (onboarding).
+        const createKinds = cfg.createKinds || ["client", "vendor"];
         function showCreate(kind) {
-            kind = kind || "client";
+            kind = createKinds.includes(kind) ? kind : createKinds[0];
+            const both = createKinds.length > 1;
             createEl.classList.remove("hidden");
             createEl.innerHTML = `
                 <div class="aa-pick-create-head"><span>Create new</span><button type="button" class="aa-pick-cancel">Cancel</button></div>
-                <p class="aa-pick-create-q">Is this a client or a vendor?</p>
+                ${both ? `<p class="aa-pick-create-q">Is this a client or a vendor?</p>
                 <div class="aa-pick-seg" role="radiogroup" aria-label="Client or vendor">
                     <button type="button" role="radio" data-kind="client" aria-checked="${kind === "client"}" class="${kind === "client" ? "is-on" : ""}">Client</button>
                     <button type="button" role="radio" data-kind="vendor" aria-checked="${kind === "vendor"}" class="${kind === "vendor" ? "is-on" : ""}">Vendor</button>
-                </div>
+                </div>` : ""}
                 ${kind === "client" ? `
                     <label class="aa-pick-create-label" for="${uid}Legal">Client legal name</label>
                     <input type="text" id="${uid}Legal" class="aa-pick-legal" autocomplete="off" value="${aaEscapeHtml(selected ? "" : input.value)}">
@@ -939,10 +941,10 @@
                     <p class="auth-message aa-pick-msg" role="status"></p>
                     <button type="button" class="auth-button aa-pick-add">Add client</button>
                 ` : `
-                    <p class="aa-pick-vendor-copy">Vendors are added through vendor onboarding, not here. Add them on the Vendors page, then add them to this project so they show on its Accounts page.</p>
+                    <p class="aa-pick-vendor-copy">Vendors are added through vendor onboarding, not here. ${both ? "Add them on the Vendors page, then add them to this project so they show on its Accounts page." : "Add them on the Vendors page, and they'll show in this list."}</p>
                     <a class="aa-pick-vendor-link" href="/pages/vendors.html?add=1" target="_blank" rel="noopener">Open Vendors › Add Vendor
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg></a>
-                    <span class="aa-pick-hint">Opens in a new tab, so this VPO stays open.</span>
+                    <span class="aa-pick-hint">Opens in a new tab, so this stays open.</span>
                 `}`;
             createEl.querySelector(".aa-pick-cancel").onclick = () => { createEl.classList.add("hidden"); input.focus(); };
             createEl.querySelectorAll(".aa-pick-seg button").forEach(b => b.onclick = () => showCreate(b.dataset.kind));
@@ -1032,6 +1034,7 @@
                 labelledBy: "aaMockPartyLabel", placeholder: "Pick one to see it on the mockup",
                 options: () => vpoPartyOptions(report.project_id),
                 groups: [["client", "Clients"], ["vendor", "Vendors on this project"]],
+                allowCreate: true,
                 onChange: (o) => { state.mock.picks.VENDOR = o ? o.name : ""; renderMockup(); },
             });
         } else {
@@ -1040,8 +1043,8 @@
                 <div class="aa-party-field"><span class="aa-party-label" id="aaMockChargeLabel">Vendor to charge</span><div id="aaMockCharge"></div></div>
                 <div class="aa-party-field"><span class="aa-party-label" id="aaMockCreditLabel">Vendor to credit back</span><div id="aaMockCredit"></div></div>
             </div>`;
-            createPicker(document.getElementById("aaMockCharge"), { labelledBy: "aaMockChargeLabel", placeholder: "Search vendors", options: allVendorOptions, onChange: (o) => { state.mock.picks.VENDOR_TO_CHARGE = o ? o.name : ""; renderMockup(); } });
-            createPicker(document.getElementById("aaMockCredit"), { labelledBy: "aaMockCreditLabel", placeholder: "Search vendors", options: allVendorOptions, onChange: (o) => { state.mock.picks.VENDOR_TO_CREDIT = o ? o.name : ""; renderMockup(); } });
+            createPicker(document.getElementById("aaMockCharge"), { labelledBy: "aaMockChargeLabel", placeholder: "Search vendors", options: allVendorOptions, allowCreate: true, createKinds: ["vendor"], onChange: (o) => { state.mock.picks.VENDOR_TO_CHARGE = o ? o.name : ""; renderMockup(); } });
+            createPicker(document.getElementById("aaMockCredit"), { labelledBy: "aaMockCreditLabel", placeholder: "Search vendors", options: allVendorOptions, allowCreate: true, createKinds: ["vendor"], onChange: (o) => { state.mock.picks.VENDOR_TO_CREDIT = o ? o.name : ""; renderMockup(); } });
         }
         renderMockup();
     }
@@ -1059,6 +1062,7 @@
                 window.BcVpoDocs.fillOnly(m.kind, { report: m.report, project: m.project, docNumber: "MOCKUP", extraTags: m.picks }),
             ]);
             if (run !== mockRun || !state.mock) return;
+            state.mock.bytes = filled.bytes;
             const t = filled.templateStatus || {};
             document.getElementById("aaMockTemplate").textContent = `Template: ${t.source === "project" ? "this project's" : t.source === "default" ? "the company default" : "the built-in"} ${m.kind === "vpo" ? "VPO" : "Back Charge"} template${t.fileName ? ` (${t.fileName})` : ""}.`;
             const scratch = document.createElement("div");
@@ -1083,31 +1087,27 @@
         }
     }
 
-    // Prints just the mockup pages (watermark and footer included), from a
-    // hidden frame on this page, so nothing opens in a new tab.
-    function printMockup() {
-        const docEl = document.getElementById("aaMockDoc");
-        if (!docEl.querySelector("section.docx")) return;
-        const frame = document.createElement("iframe");
-        frame.setAttribute("aria-hidden", "true");
-        frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
-        document.body.appendChild(frame);
-        const pageCss = [...document.styleSheets].map(sh => { try { return [...sh.cssRules].filter(r => /aa-mock-/.test(r.cssText)).map(r => r.cssText).join("\n"); } catch (_) { return ""; } }).join("\n");
-        const d = frame.contentDocument;
-        d.open();
-        d.write(`<!doctype html><html><head><title>${state.mock?.kind === "bc" ? "Back Charge" : "VPO"} mockup</title><style>
-            @page { margin: 0; }
-            html, body { margin: 0; background: #fff; }
-            ${pageCss}
-            .docx-wrapper { background: #fff !important; padding: 0 !important; display: block !important; }
-            section.docx { margin: 0 auto !important; box-shadow: none !important; page-break-after: always; break-after: page; }
-            section.docx:last-of-type { page-break-after: auto; break-after: auto; }
-            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            .aa-mock-doc { max-height: none !important; overflow: visible !important; background: #fff !important; padding: 0 !important; border-radius: 0 !important; }
-        </style></head><body><div class="aa-mock-doc">${docEl.innerHTML}</div></body></html>`);
-        d.close();
-        const go = () => { try { frame.contentWindow.focus(); frame.contentWindow.print(); } finally { setTimeout(() => frame.remove(), 1500); } };
-        if (d.readyState === "complete") setTimeout(go, 300); else frame.onload = () => setTimeout(go, 300);
+    // Saves the mockup as the real Word file (2026-12-03): the exact
+    // document the VPO/BC would be, plus a real Word watermark (gray
+    // MOCKUP behind the text) and "Not for official use." in the footer.
+    // Closer to the real thing than the in-portal preview.
+    function downloadMockup() {
+        const m = state.mock;
+        const msg = document.getElementById("aaMockMessage");
+        if (!m || !m.bytes) return;
+        try {
+            const marked = window.BcVpoDocs.addMockupMarks(m.bytes, { watermark: "MOCKUP", footer: "Not for official use." });
+            const blob = new Blob([marked], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+            const safe = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").trim();
+            const name = `${m.kind === "bc" ? "Back Charge" : "VPO"} MOCKUP - ${safe(m.project?.name) || "Project"}${m.report.buildings ? " - Bldg " + safe(m.report.buildings) : ""}.docx`;
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob); a.download = name;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        } catch (err) {
+            console.error("Mockup download failed:", err);
+            msg.textContent = "Couldn't make the Word file. Please try again."; msg.className = "auth-message error";
+        }
     }
 
     function closeMockup() {
@@ -1647,7 +1647,7 @@
         document.getElementById("aaConfirmRejectBtn")?.addEventListener("click", confirmReject);
         document.getElementById("aaCancelDateBtn")?.addEventListener("click", closeDatePopup);
         document.getElementById("aaMockCloseBtn")?.addEventListener("click", closeMockup);
-        document.getElementById("aaMockPrintBtn")?.addEventListener("click", printMockup);
+        document.getElementById("aaMockDownloadBtn")?.addEventListener("click", downloadMockup);
         document.getElementById("aaMockCloseX")?.addEventListener("click", closeMockup);
         document.getElementById("aaMockOverlay")?.addEventListener("click", (e) => { if (e.target.id === "aaMockOverlay") closeMockup(); });
         document.getElementById("aaConfirmDateBtn")?.addEventListener("click", confirmDateChange);
