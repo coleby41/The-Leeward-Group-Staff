@@ -1064,12 +1064,13 @@
             const scratch = document.createElement("div");
             await viewer.renderAsync(new Blob([filled.bytes]), scratch, null, { inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true, experimental: false });
             if (run !== mockRun || !state.mock) return;
-            // Every page: MOCKUP at the top, "Not for official use." at the bottom.
+            // Every page: a gray MOCKUP watermark far behind the text (like a
+            // Word / Google Docs watermark) and "Not for official use." at the
+            // bottom. Both print.
             scratch.querySelectorAll("section.docx").forEach(sec => {
                 sec.classList.add("aa-mock-page");
-                const top = document.createElement("div"); top.className = "aa-mock-stamp aa-mock-stamp--top"; top.textContent = "MOCKUP";
-                const foot = document.createElement("div"); foot.className = "aa-mock-stamp aa-mock-stamp--foot"; foot.textContent = "Not for official use.";
-                sec.prepend(top); sec.append(foot);
+                const foot = document.createElement("div"); foot.className = "aa-mock-foot"; foot.textContent = "Not for official use.";
+                sec.append(foot);
             });
             docEl.replaceChildren(...scratch.childNodes);
             msg.textContent = ""; msg.className = "auth-message";
@@ -1080,6 +1081,33 @@
             msg.textContent = err?.message || "Couldn't build the mockup.";
             msg.className = "auth-message error";
         }
+    }
+
+    // Prints just the mockup pages (watermark and footer included), from a
+    // hidden frame on this page, so nothing opens in a new tab.
+    function printMockup() {
+        const docEl = document.getElementById("aaMockDoc");
+        if (!docEl.querySelector("section.docx")) return;
+        const frame = document.createElement("iframe");
+        frame.setAttribute("aria-hidden", "true");
+        frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+        document.body.appendChild(frame);
+        const pageCss = [...document.styleSheets].map(sh => { try { return [...sh.cssRules].filter(r => /aa-mock-/.test(r.cssText)).map(r => r.cssText).join("\n"); } catch (_) { return ""; } }).join("\n");
+        const d = frame.contentDocument;
+        d.open();
+        d.write(`<!doctype html><html><head><title>${state.mock?.kind === "bc" ? "Back Charge" : "VPO"} mockup</title><style>
+            @page { margin: 0; }
+            html, body { margin: 0; background: #fff; }
+            ${pageCss}
+            .docx-wrapper { background: #fff !important; padding: 0 !important; display: block !important; }
+            section.docx { margin: 0 auto !important; box-shadow: none !important; page-break-after: always; break-after: page; }
+            section.docx:last-of-type { page-break-after: auto; break-after: auto; }
+            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .aa-mock-doc { max-height: none !important; overflow: visible !important; background: #fff !important; padding: 0 !important; border-radius: 0 !important; }
+        </style></head><body><div class="aa-mock-doc">${docEl.innerHTML}</div></body></html>`);
+        d.close();
+        const go = () => { try { frame.contentWindow.focus(); frame.contentWindow.print(); } finally { setTimeout(() => frame.remove(), 1500); } };
+        if (d.readyState === "complete") setTimeout(go, 300); else frame.onload = () => setTimeout(go, 300);
     }
 
     function closeMockup() {
@@ -1619,6 +1647,7 @@
         document.getElementById("aaConfirmRejectBtn")?.addEventListener("click", confirmReject);
         document.getElementById("aaCancelDateBtn")?.addEventListener("click", closeDatePopup);
         document.getElementById("aaMockCloseBtn")?.addEventListener("click", closeMockup);
+        document.getElementById("aaMockPrintBtn")?.addEventListener("click", printMockup);
         document.getElementById("aaMockCloseX")?.addEventListener("click", closeMockup);
         document.getElementById("aaMockOverlay")?.addEventListener("click", (e) => { if (e.target.id === "aaMockOverlay") closeMockup(); });
         document.getElementById("aaConfirmDateBtn")?.addEventListener("click", confirmDateChange);
