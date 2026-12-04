@@ -1,9 +1,8 @@
 /* ===========================
-   Profile picture in the header + "Account settings" in the bell menu
-   (Coleby, 2026-12-04). Loaded on every page with the bell by
-   js/notifications.js. The initials tile at the top-left (#brandInitials)
-   shows your photo when you have one; the initials stay underneath for
-   screen readers and as the fallback.
+   Profile picture in the header (Coleby, 2026-12-04). Loaded on every page
+   with the bell by js/notifications.js. Your photo shows in the "Hi, name"
+   pill and at the top of its menu (js/header-menu.js); your initials show
+   when you don't have one.
 
    Photos live in the public `avatars` bucket at <staff id>/<time>.jpg
    (sql/supabase-account-settings.sql). Account Settings calls
@@ -13,16 +12,7 @@
     const CACHE_KEY = "staffAvatarUrl";
 
     function apply(url) {
-        const tile = document.getElementById("brandInitials");
-        if (tile) {
-            if (url) {
-                tile.style.backgroundImage = `url("${String(url).replace(/"/g, "%22")}")`;
-                tile.classList.add("has-photo");
-            } else {
-                tile.style.backgroundImage = "";
-                tile.classList.remove("has-photo");
-            }
-        }
+        window.LeewardHeaderMenu?.setPhoto(url || "");
         try { url ? localStorage.setItem(CACHE_KEY, url) : localStorage.removeItem(CACHE_KEY); } catch (_) { /* fine */ }
     }
 
@@ -30,17 +20,6 @@
         if (!path || !window.supabaseClient) return "";
         const { data } = window.supabaseClient.storage.from("avatars").getPublicUrl(path);
         return data?.publicUrl ? `${data.publicUrl}?v=${encodeURIComponent(stamp || "1")}` : "";
-    }
-
-    function addMenuLink() {
-        const dropdown = document.getElementById("notificationDropdown");
-        if (!dropdown || dropdown.querySelector(".notification-account-link")) return;
-        const help = dropdown.querySelector(".notification-help-link");
-        const a = document.createElement("a");
-        a.href = "/pages/account-settings.html";
-        a.className = "notification-help-link notification-account-link";
-        a.innerHTML = '<span class="notification-account-link-icon" aria-hidden="true"></span>Account settings';
-        if (help) help.before(a); else dropdown.append(a);
     }
 
     async function load(attempt) {
@@ -60,7 +39,6 @@
 
     function start() {
         try { const cached = localStorage.getItem(CACHE_KEY); if (cached) apply(cached); } catch (_) { /* fine */ }
-        addMenuLink();
         load();
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

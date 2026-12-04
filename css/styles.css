@@ -21933,3 +21933,59 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
 .cal-btn.acct-danger { color: #b24b4b; border-color: #b24b4b; font-weight: 700; }
 .cal-btn.acct-danger:hover { color: #8f2f2f; border-color: #8f2f2f; }
 .acct-page .cal-soft a { color: var(--accent); font-weight: 600; }
+
+/* ---------- Header: "Hi, name" pill + account menu (js/header-menu.js, 2026-12-04) ---------- */
+.brand-mark__icon.hm-logo { background: #fff url("/assets/logos/leewaed-logo.png") center / 80% no-repeat; color: transparent; border: 1px solid var(--border); }
+.header-user-pill.hm-ready { padding: 0; background: none; }
+.hm-ready .notification-wrapper { margin-left: 0; }
+.hm-hidden-bell { display: none !important; }
+.hm-toggle { display: inline-flex; align-items: center; gap: 12px; height: 54px; padding: 0 16px 0 7px; border: 1px solid rgba(20, 38, 58, .1); border-radius: 999px;
+  background: rgba(255, 255, 255, .9); box-shadow: 0 6px 18px rgba(8, 92, 152, .1); color: var(--text); font: inherit; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.hm-toggle:hover, .hm-ready.is-open .hm-toggle { border-color: rgba(8, 92, 152, .35); box-shadow: 0 8px 22px rgba(8, 92, 152, .16); }
+.hm-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hm-toggle #headerUserName { font-size: 16px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.hm-toggle #headerUserName::before { content: "Hi, "; }
+.hm-avatar { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--accent) center / cover no-repeat;
+  color: #fff; font-weight: 700; font-size: 15px; letter-spacing: .02em; }
+.hm-avatar.has-photo { color: transparent; }
+.hm-toggle .notification-count { position: static; min-width: 22px; height: 22px; padding: 0 7px; border: 0; border-radius: 999px; background: #e0262f; font-size: 12.5px; box-sizing: border-box; }
+.hm-chev { display: inline-flex; color: var(--text); transition: transform .15s; }
+.hm-ready.is-open .hm-toggle > .hm-chev, .hm-notif.is-open .hm-notif-toggle > .hm-chev { transform: rotate(180deg); }
+
+.notification-dropdown.hm-menu { top: 64px; width: 400px; padding: 12px; box-sizing: border-box; border-radius: 22px; border-color: rgba(20, 38, 58, .08);
+  box-shadow: 0 22px 54px rgba(10, 24, 36, .16); max-height: calc(100vh - 100px); overflow-y: auto; }
+.hm-menu svg { flex: none; }
+.hm-profile { display: flex; align-items: center; gap: 16px; padding: 10px 10px 14px; border-radius: 14px; color: var(--text); text-decoration: none; }
+.hm-profile:hover { background: var(--surface-alt); }
+.hm-avatar--big { width: 64px; height: 64px; font-size: 23px; }
+.hm-profile-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.hm-profile-text strong { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-profile-text span { font-size: 14px; color: var(--text-soft); }
+.hm-notif { border-radius: 14px; background: var(--accent-soft); }
+.hm-notif-toggle, .hm-item { width: 100%; display: flex; align-items: center; gap: 14px; height: 52px; padding: 0 14px; border: 0; border-radius: 14px; background: none;
+  color: var(--text); font: inherit; font-size: 16px; text-decoration: none; cursor: pointer; text-align: left; box-shadow: none; box-sizing: border-box; }
+.hm-item:hover { background: var(--surface-alt); }
+.hm-notif-toggle { font-weight: 600; }
+.hm-label { flex: 1; }
+.hm-count { min-width: 26px; height: 26px; padding: 0 8px; box-sizing: border-box; border-radius: 999px; background: #e0262f; color: #fff; font-size: 13.5px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; }
+.hm-count[hidden] { display: none; }
+.hm-notif-body { padding: 0 8px 10px; }
+.hm-notif-body[hidden] { display: none; }
+.hm-notif-body #notificationList.notif-card { margin: 0; border-radius: 12px; overflow: hidden; background: #fff; }
+.hm-notif-body #notificationEmpty { margin: 0; border-radius: 12px; background: #fff; }
+.hm-notif-foot { display: flex; justify-content: space-between; align-items: center; padding: 10px 8px 0; }
+.hm-notif-foot a, .hm-notif-foot .mark-read-btn { border: 0; background: none; padding: 4px 2px; color: var(--accent); font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; cursor: pointer; box-shadow: none; }
+.hm-rule { height: 1px; background: var(--border); margin: 10px 4px; }
+.hm-signout { width: 100%; height: 52px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 0; border-radius: 14px; background: #eef2f6;
+  color: var(--text); font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; box-shadow: none; }
+.hm-signout:hover { background: #e3e9ef; }
+.hm-menu .notif-banner { display: none; }
+
+@media (max-width: 768px) {
+  .hm-toggle { height: 44px; gap: 8px; padding: 0 10px 0 4px; }
+  .hm-avatar { width: 34px; height: 34px; font-size: 13px; }
+  .hm-avatar--big { width: 56px; height: 56px; font-size: 20px; }
+  .notification-dropdown.hm-menu { top: calc(var(--header-height) + 8px); left: 10px; right: 10px; width: auto; max-height: calc(100dvh - var(--header-height) - 24px); }
+}
+#notificationDropdown .hm-notif-foot .mark-read-btn { background: none; border: 0; box-shadow: none; padding: 4px 2px; color: var(--accent); font-size: 14px; font-weight: 700; }

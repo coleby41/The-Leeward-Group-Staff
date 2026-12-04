@@ -326,13 +326,15 @@ if (document.readyState === "loading") {
     startNotifications();
 }
 
-// Profile picture in the header + "Account settings" in this menu (2026-12-04).
-(function loadAccountAvatar() {
-    if (document.querySelector('script[src="/js/account-avatar.js"]')) return;
-    const s = document.createElement("script");
-    s.src = "/js/account-avatar.js";
-    s.defer = true;
-    document.head.appendChild(s);
+// "Hi, name" pill + account menu, and your profile picture in it (2026-12-04).
+(function loadHeaderMenu() {
+    ["/js/header-menu.js", "/js/account-avatar.js"].forEach(function (src) {
+        if (document.querySelector('script[src="' + src + '"]')) return;
+        const s = document.createElement("script");
+        s.src = src;
+        s.async = false; // header-menu.js first, then account-avatar.js
+        document.head.appendChild(s);
+    });
 })();
 
 // Phone push notifications (2026-11-20): every page with the bell also loads
