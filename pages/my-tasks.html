@@ -419,5 +419,63 @@ if (signOutButton) {
 })();
 </script>
 
+<!-- Name, initials, workgroup pill and sidebar items for this page (2026-12-04: was missing here). -->
+<script>
+const userNameElement = document.getElementById("headerUserName");
+const brandInitials = document.getElementById("brandInitials");
+
+function updateStaffName(profile) {
+    if (!profile) return;
+    const name = profile.full_name || profile.username || "Staff";
+    if (userNameElement) userNameElement.textContent = name;
+    if (brandInitials) {
+        const words = String(name).trim().split(/\s+/).filter(Boolean);
+        const initials = words.length >= 2
+            ? `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
+            : words[0]?.substring(0, 2).toUpperCase() || "ST";
+        brandInitials.textContent = initials;
+    }
+    const sidebarGroupPill = document.getElementById("sidebarGroupPill");
+    if (sidebarGroupPill) {
+        const groups = window.getSupabaseUserGroups ? window.getSupabaseUserGroups(profile) : [];
+        sidebarGroupPill.textContent = groups.length
+            ? groups.map(g => g.charAt(0).toUpperCase() + g.slice(1)).join(", ")
+            : "No Group";
+    }
+}
+
+function updateNavAccess(profile) {
+    const shouldShowAdminNav = window.isSupabaseUserInGroup
+        ? (window.isSupabaseUserInGroup(profile, "IT") || window.isSupabaseUserInGroup(profile, "Super Admin"))
+        : false;
+    const adminNavGroup = document.getElementById("adminNavGroup");
+    if (adminNavGroup) adminNavGroup.style.display = shouldShowAdminNav ? "block" : "none";
+
+    const payrollToolsNavItem = document.getElementById("payrollToolsNavItem");
+    const shouldShowPayrollTools = window.isSupabaseUserInGroup
+        ? (window.isSupabaseUserInGroup(profile, "Office") || window.isSupabaseUserInGroup(profile, "Accounting") || window.isSupabaseUserInGroup(profile, "Super Admin"))
+        : false;
+    if (payrollToolsNavItem) payrollToolsNavItem.style.display = shouldShowPayrollTools ? "flex" : "none";
+}
+
+const storedProfile = localStorage.getItem("staffProfile");
+if (storedProfile) {
+    try {
+        const parsedProfile = JSON.parse(storedProfile);
+        updateStaffName(parsedProfile);
+        updateNavAccess(parsedProfile);
+    } catch (error) {
+        console.warn("Unable to parse stored profile:", error);
+    }
+}
+
+window.addEventListener("DOMContentLoaded", function () {
+    const profile = window.currentSupabaseProfile || null;
+    if (profile) {
+        updateStaffName(profile);
+        updateNavAccess(profile);
+    }
+});
+</script>
 </body>
 </html>
