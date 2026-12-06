@@ -162,6 +162,7 @@
                         <button type="button" data-ah="report">Committed cost report <small>CSV</small></button>
                         <button type="button" data-ah="statement">Vendor statement <small>CSV</small></button>
                         <button type="button" data-ah="checkrun">Check run list <small>CSV</small></button>
+                        <button type="button" data-ah="templates">Templates <small>SOV, budget, PO</small></button>
                     </div>
                 </details>
             </div>
@@ -250,6 +251,7 @@
         }
         else if (a === "report") costReport();
         else if (a === "checkrun") checkRun();
+        else if (a === "templates" && window.AcctTemplates) window.AcctTemplates.openLibrary();
         else if (a === "statement") statement();
     }
 

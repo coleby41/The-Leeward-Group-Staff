@@ -164,6 +164,7 @@
                 ${can.manage ? `<div class="po-new-wrap">
                     <button type="button" class="auth-button" data-po="new-award">+ PO from awarded bid</button>
                     <button type="button" class="auth-button auth-button--secondary" data-po="new-manual">+ Manual PO</button>
+                    <button type="button" class="dr-linkbtn" data-po="templates">Templates</button>
                 </div>` : ""}
             </div>
             <div class="acct-toolbar">
@@ -463,6 +464,7 @@
                 <label class="auth-field">Ship to<input type="text" id="poEdShip" value="${esc(project.site_address || "")}" maxlength="200"></label>
             </div>` : ""}
             ${!S.budgetLines.length ? `<p class="dr-note">This project has no budget lines yet. Set them up on the Budget tab so each item can feed the draws.</p>` : ""}
+            <div class="po-ed-foot"><span class="po-eg-acts"><button type="button" class="dr-linkbtn" data-tpl-po-use>Start from a template…</button><button type="button" class="dr-linkbtn" data-tpl-po-save>Save items as template</button></span></div>
             <div class="acct-table-wrap"><table class="acct-table po-ed">
                 <thead><tr><th>Item</th><th style="width:80px">Qty</th><th style="width:70px">Unit</th><th style="width:110px">Unit cost</th><th style="width:230px">Budget line</th><th class="acct-num" style="width:130px">Amount</th><th style="width:30px"></th></tr></thead>
                 <tbody>${E.lines.map((l, i) => `<tr>
@@ -524,12 +526,14 @@
                     <span class="po-eg-acts"><button type="button" class="dr-linkbtn" data-s-add="${gi}">+ Add draw</button>
                     <button type="button" class="dr-linkbtn" data-split="${gi}">Split by %…</button>
                     <label class="po-inline"><input type="checkbox" data-g="retention" data-gi="${gi}"${g.retention ? " checked" : ""}> Retention draw</label>
-                    <button type="button" class="dr-linkbtn" data-g-copy="${gi}">Copy group</button></span>
+                    <button type="button" class="dr-linkbtn" data-g-copy="${gi}">Copy group</button>
+                    <button type="button" class="dr-linkbtn" data-tpl-use="${gi}">Use template…</button>
+                    <button type="button" class="dr-linkbtn" data-tpl-save="${gi}">Save as template</button></span>
                     <span class="po-ed-total">Per building <strong>${money(gTotal(g))}</strong> · Group <strong>${money(gTotal(g) * (num(g.qty) || 1))}</strong></span>
                 </div>
             </section>`).join("")}
             <div class="po-ed-foot">
-                <button type="button" class="dr-linkbtn" data-g-add>+ Add group</button>
+                <span class="po-eg-acts"><button type="button" class="dr-linkbtn" data-g-add>+ Add group</button><button type="button" class="dr-linkbtn" data-g-add-tpl>+ Add group from a template</button></span>
                 <span class="po-ed-total"><label class="po-inline">Default retainage % <input type="text" inputmode="decimal" id="poEdRet" value="${esc(p.retainage_pct)}"></label>Contract total <strong id="poEdTotal">${money(grand)}</strong></span>
             </div>
             <p class="auth-message" id="poEdMsg"></p>
@@ -567,11 +571,62 @@
         }
     }
 
+    // Templates (2026-12-06, js/acct-templates.js): a trade's draw steps as %
+    // of the group's per-building price, with their retainage.
+    function applySovTemplate(g, t) {
+        const body = t.body || {};
+        let total = g.steps.reduce((s, l) => s + num(l.per_building_amount), 0);
+        if (!total) {
+            const ans = prompt(`Price for ONE building in "${g.name || t.name}"? The template splits it into its draws.`, "");
+            if (ans === null) return false;
+            total = num(ans);
+        }
+        let left = r2(total);
+        const steps = body.steps || [];
+        g.steps = steps.map((st, i) => {
+            const amt = i === steps.length - 1 ? left : r2(total * num(st.pct) / 100);
+            left = r2(left - amt);
+            const old = g.steps[i] || {};
+            return { id: old.id, description: st.description, per_building_amount: amt, retainage_pct: st.retainage_pct ?? null };
+        });
+        g.retention = Boolean(body.retention);
+        if (body.note) g.note = body.note;
+        if (!String(g.name || "").trim()) g.name = t.name;
+        return true;
+    }
+    function sovTemplateBody(g) {
+        const total = g.steps.reduce((s, l) => s + num(l.per_building_amount), 0);
+        const steps = g.steps.map(l => ({ description: String(l.description || "").trim(), pct: total ? Math.round(num(l.per_building_amount) / total * 10000) / 100 : r2(100 / g.steps.length),
+            retainage_pct: String(l.retainage_pct ?? "").trim() === "" ? null : num(l.retainage_pct) }));
+        const sum = steps.reduce((s, x) => s + x.pct, 0);
+        if (steps.length) steps[steps.length - 1].pct = r2(steps[steps.length - 1].pct + 100 - sum);
+        return { steps, retention: Boolean(g.retention), note: String(g.note || "").trim() || undefined };
+    }
+
     function sovEditorClick(e, body) {
         const E = editor; if (!E || E.manual) return false;
         const re = () => renderSovEditor({ body });
         const at = (sel) => e.target.closest(sel);
         let b;
+        if ((b = at("[data-tpl-use]")) && window.AcctTemplates) {
+            const g = E.groups[+b.dataset.tplUse];
+            window.AcctTemplates.pick("sov_group", `Replaces the draws in "${g.name || "this group"}". The group's per-building price is split by the template's %.`).then(t => { if (t && applySovTemplate(g, t)) re(); });
+            return true;
+        }
+        if ((b = at("[data-tpl-save]")) && window.AcctTemplates) {
+            const g = E.groups[+b.dataset.tplSave];
+            if (!g.steps.some(s => String(s.description || "").trim())) { alert("Add the draws first."); return true; }
+            window.AcctTemplates.save("sov_group", sovTemplateBody(g), g.name);
+            return true;
+        }
+        if (at("[data-g-add-tpl]") && window.AcctTemplates) {
+            window.AcctTemplates.pick("sov_group").then(t => {
+                if (!t) return;
+                const g = { key: "g" + Date.now().toString(36), name: "", type: "", numbers: "", qty: 1, note: "", retention: true, budget_line_id: null, steps: [] };
+                if (applySovTemplate(g, t)) { E.groups.push(g); re(); }
+            });
+            return true;
+        }
         if ((b = at("[data-s-add]"))) { const g = E.groups[+b.dataset.sAdd]; g.steps.push({ description: "", per_building_amount: "", retainage_pct: null }); re(); return true; }
         if ((b = at("[data-s-remove]"))) { const g = E.groups[+b.dataset.gi]; g.steps.splice(+b.dataset.sRemove, 1); re(); return true; }
         if ((b = at("[data-g-remove]"))) { if (E.groups.length > 1 && confirm("Remove this group and its draws?")) { E.groups.splice(+b.dataset.gRemove, 1); re(); } return true; }
@@ -899,6 +954,28 @@
         const pick = e.target.closest("[data-po='pick-award']");
         if (pick && ov._ctx) { const inv = ov._ctx.list.find(i => i.id === pick.dataset.id); createFromAward(inv, ov._ctx.pkgById.get(inv.package_id)); return; }
         if (sovEditorClick(e, ov.querySelector(".po-pop-body"))) return;
+        if (e.target.closest("[data-tpl-po-use]") && window.AcctTemplates && editor && editor.manual) {
+            window.AcctTemplates.pick("po_items", "Replaces the items below.").then(t => {
+                if (!t) return;
+                const b = t.body || {}, bl = (editor.lines[0] || {}).budget_line_id || null;
+                const keep = { vendor: ($("poEdVendor") || {}).value, title: ($("poEdTitle") || {}).value, needed: ($("poEdNeeded") || {}).value, ship: ($("poEdShip") || {}).value };
+                editor.lines = (b.items || []).map(it => ({ description: it.description, qty: it.qty, unit: it.unit, unit_cost: it.unit_cost, budget_line_id: bl }));
+                renderEditor({ body: ov.querySelector(".po-pop-body") });
+                if ($("poEdVendor") && keep.vendor) $("poEdVendor").value = keep.vendor;
+                if ($("poEdTitle")) $("poEdTitle").value = keep.title || t.name;
+                if ($("poEdNeeded") && keep.needed) $("poEdNeeded").value = keep.needed;
+                if ($("poEdShip") && keep.ship) $("poEdShip").value = keep.ship;
+                if ($("poEdTax")) $("poEdTax").value = b.tax_pct ?? 0;
+                if ($("poEdNotes") && b.notes) $("poEdNotes").value = b.notes;
+            });
+            return;
+        }
+        if (e.target.closest("[data-tpl-po-save]") && window.AcctTemplates && editor && editor.manual) {
+            const items = editor.lines.filter(l => String(l.description || "").trim()).map(l => ({ description: String(l.description).trim(), qty: num(l.qty), unit: String(l.unit || "").trim(), unit_cost: num(l.unit_cost) }));
+            if (!items.length) { alert("Add the items first."); return; }
+            window.AcctTemplates.save("po_items", { items, tax_pct: num(($("poEdTax") || {}).value), notes: (($("poEdNotes") || {}).value || "").trim() || undefined }, ($("poEdTitle") || {}).value || "");
+            return;
+        }
         if (e.target.closest("[data-ed-add]")) {
             const last = editor.lines[editor.lines.length - 1] || {};
             editor.lines.push({ description: "", qty: 1, unit: last.unit || "ea", unit_cost: 0, budget_line_id: last.budget_line_id || null });
@@ -921,6 +998,7 @@
         else if (a === "hist") { const id = b.dataset.id; openHist.has(id) ? openHist.delete(id) : openHist.add(id); renderPOs(); }
         else if (a === "new-award") openNewFromAward();
         else if (a === "new-manual") openNewManual();
+        else if (a === "templates" && window.AcctTemplates) window.AcctTemplates.openLibrary();
         else if (a === "edit-lines" && p) openLineEditor(p);
         else if (a === "send" && p) sendPo(p);
         else if (a === "adjust" && p) openAdjust(p);

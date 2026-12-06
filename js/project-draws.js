@@ -333,7 +333,7 @@
                 <div class="dr-callout">
                     <div><p class="dr-callout-title">No budget yet</p>
                     <p class="dr-callout-sub">Import it from the project's AIA draw workbook (the Continuation Sheet). Draws already done in the workbook come in as the starting balance.</p></div>
-                    ${can.manage_budget ? `<div class="dr-callout-form"><button type="button" class="pov-link-muted dr-linkbtn" data-dr-b="add">Add a line by hand</button><button type="button" class="auth-button" data-dr-b="import">Import workbook</button></div>` : ""}
+                    ${can.manage_budget ? `<div class="dr-callout-form"><button type="button" class="pov-link-muted dr-linkbtn" data-dr-b="add">Add a line by hand</button><button type="button" class="auth-button auth-button--secondary" data-tpl-budget="start">Start from a template</button><button type="button" class="auth-button" data-dr-b="import">Import workbook</button></div>` : ""}
                 </div>`;
             return;
         }
@@ -349,7 +349,7 @@
                     <div class="pov-tile"><p class="pov-tile-label">Loan</p><p class="pov-tile-value">${short(total - equity)}</p></div>
                 </div>
             </div>
-            ${can.manage_budget ? `<div class="dr-actions dr-actions--left"><button type="button" class="auth-button pov-btn" data-dr-b="add">+ Add line</button></div>` : ""}
+            ${can.manage_budget ? `<div class="dr-actions dr-actions--left"><button type="button" class="auth-button pov-btn" data-dr-b="add">+ Add line</button><button type="button" class="dr-linkbtn" data-tpl-budget="save">Save as template</button></div>` : ""}
             <section class="dr-table">
                 <div class="dr-row dr-row--head dr-row--budget"><span>Line</span><span>Budget</span><span>Equity</span><span>Loan</span><span>Drawn</span><span>Retainage</span></div>
                 ${state.groups.map(g => {
@@ -647,6 +647,13 @@
     function wire() {
         $("drawsRoot").addEventListener("click", e => { const b = e.target.closest("[data-dr]"); if (b) { e.preventDefault(); onAction(b); } });
         $("drawsRoot").addEventListener("change", e => { const el = e.target.closest("[data-dr-field]"); if (el && el.dataset.drField !== "tagline") onChange(el); });
+        // Templates (2026-12-06, js/acct-templates.js)
+        $("budgetRoot").addEventListener("click", async e => {
+            const t = e.target.closest("[data-tpl-budget]");
+            if (!t || !window.AcctTemplates) return;
+            if (t.dataset.tplBudget === "start") { if (await window.AcctTemplates.startBudget(project.id)) await reload(); }
+            else window.AcctTemplates.save("budget", window.AcctTemplates.budgetBodyFromState(state), project.name);
+        });
         $("budgetRoot").addEventListener("click", e => {
             const b = e.target.closest("[data-dr-b]");
             if (!b) return;

@@ -22367,3 +22367,7 @@ button.ah-item:hover strong { color: var(--accent-strong); }
 .ah-reports-menu button:hover { background: var(--surface-alt); }
 .ah-reports-menu small { color: var(--text-soft); }
 @media (max-width: 700px) { .ah-top { flex-direction: column; } .ah-reports { align-self: flex-end; } }
+/* Accounting templates library (js/acct-templates.js) — 2026-12-06 */
+.tpl-list { display: flex; flex-direction: column; margin-top: 8px; }
+.tpl-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 12px 0; border-bottom: 1px solid #eef1f4; font-size: 0.92rem; }
+.tpl-acts { display: flex; gap: 14px; flex: 0 0 auto; }
