@@ -131,7 +131,10 @@
         }
 
         const rule = () => { const d = document.createElement("div"); d.className = "hm-rule"; return d; };
-        dropdown.replaceChildren(profile, notif, rule(), ...items, ...(signOut ? [rule(), signOut] : []));
+        const sec = document.createElement("div");
+        sec.className = "hm-sec"; // "Account" label; shown on phone only
+        sec.textContent = "Account";
+        dropdown.replaceChildren(profile, notif, rule(), sec, ...items, ...(signOut ? [rule(), signOut] : []));
         // Anything else that was in the old menu (the old blue banner, header, footer) is gone.
         header?.remove(); oldFooter?.remove();
 

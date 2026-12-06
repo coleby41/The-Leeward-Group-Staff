@@ -22118,18 +22118,60 @@ body.theo-page { background: #f7f9fc; color: var(--text); }
   .sd-chip { flex: none; }
 }
 
-/* Phone only: Liquid Glass account menu + pill (2026-12-05). Frosted, see-through
-   panels with a light edge; no gradients. Desktop is unchanged. */
+/* "Account" label in the menu: phone only (see below). */
+.hm-sec { display: none; }
+
+/* Phone only: account menu in the More sheet's smoky glass (2026-12-05).
+   A floating card under the top bar; white text, glass icon tiles, the
+   notifications in their own glass card. Desktop is unchanged. */
 @media (max-width: 768px) {
-  .hm-toggle { background: rgba(255, 255, 255, .55); border-color: rgba(255, 255, 255, .75);
-    -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 6px 20px rgba(8, 40, 70, .12); }
-  #notificationDropdown.hm-menu { background: rgba(250, 252, 255, .44); border: 1px solid rgba(255, 255, 255, .75);
-    -webkit-backdrop-filter: blur(30px) saturate(190%); backdrop-filter: blur(30px) saturate(190%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 0 0 1px rgba(255, 255, 255, .25), 0 24px 60px rgba(8, 30, 55, .22); }
-  .hm-menu .hm-notif { background: rgba(255, 255, 255, .4); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8); }
-  .hm-menu .hm-signout { background: rgba(255, 255, 255, .5); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85); }
-  .hm-menu .hm-signout:active, .hm-menu .hm-item:active, .hm-menu .hm-profile:active { background: rgba(255, 255, 255, .7); }
-  .hm-menu .hm-rule { background: rgba(20, 38, 58, .1); }
-  .hm-menu .hm-notif-body #notificationList.notif-card, .hm-menu .hm-notif-body #notificationEmpty { background: rgba(255, 255, 255, .65); }
+  #notificationDropdown.hm-menu { left: 10px; right: 10px; padding: 0 12px; border-radius: 24px; color: #fff;
+    background: rgba(28, 36, 44, .56); border: 1px solid rgba(255, 255, 255, .22);
+    -webkit-backdrop-filter: blur(30px) saturate(160%); backdrop-filter: blur(30px) saturate(160%);
+    box-shadow: 0 16px 44px rgba(7, 20, 30, .28), inset 0 1px 0 rgba(255, 255, 255, .3); }
+  #notificationDropdown.hm-menu::after { content: ""; display: block; width: 38px; height: 4px; margin: 2px auto 9px; border-radius: 2px; background: rgba(255, 255, 255, .45); }
+  .hm-menu .hm-chev { color: rgba(255, 255, 255, .7); }
+  .hm-menu svg { color: inherit; }
+
+  /* You */
+  .hm-menu .hm-profile { margin: 0 -12px; padding: 16px 18px 14px; border-radius: 0; color: #fff; border-bottom: 1px solid rgba(255, 255, 255, .12); }
+  .hm-menu .hm-profile > svg { color: rgba(255, 255, 255, .45); }
+  .hm-menu .hm-avatar--big { width: 46px; height: 46px; font-size: 16px; }
+  .hm-menu .hm-dot--big { width: 14px; height: 14px; right: -3px; bottom: -3px; }
+  .hm-menu .hm-profile-text strong { font-size: 16px; }
+  .hm-menu .hm-profile-text span { font-size: 13px; color: rgba(255, 255, 255, .65); }
+
+  /* Icon tiles, like the More sheet */
+  .hm-menu .hm-icon { width: 32px; height: 32px; padding: 7px; box-sizing: border-box; border-radius: 9px; color: #fff;
+    background: rgba(255, 255, 255, .12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+
+  /* Notifications card */
+  .hm-menu .hm-notif { margin-top: 12px; padding: 4px 4px 2px; border-radius: 16px; background: rgba(255, 255, 255, .08);
+    border: 1px solid rgba(255, 255, 255, .16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
+  .hm-menu .hm-notif-toggle, .hm-menu .hm-item { height: 48px; padding: 0 8px; gap: 12px; color: #fff; font-size: 15px; }
+  .hm-menu .hm-notif-body { padding: 2px 6px 0; }
+  .hm-menu .hm-notif-body #notificationList.notif-card, .hm-menu .hm-notif-body #notificationEmpty { border: 0; border-radius: 12px;
+    background: rgba(255, 255, 255, .1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); color: rgba(255, 255, 255, .75); }
+  .hm-menu .notif-row { padding: 10px 12px; gap: 10px; border-bottom-color: rgba(255, 255, 255, .1); background: none; }
+  .hm-menu .notif-row:hover, .hm-menu .notif-row:active { background: rgba(255, 255, 255, .08); }
+  .hm-menu .notif-row-top strong { color: #fff; font-size: 14.5px; font-weight: 600; }
+  .hm-menu .notif-row-time { color: rgba(255, 255, 255, .55); }
+  .hm-menu .notif-row-body p { color: rgba(255, 255, 255, .62); font-size: 12.5px; }
+  .hm-menu .notif-row-link { color: #9fd0ff; }
+  .hm-menu .notif-chevron { border-color: rgba(255, 255, 255, .45); }
+  .hm-menu .hm-notif-foot { padding: 10px 6px; }
+  .hm-menu .hm-notif-foot a, #notificationDropdown .hm-notif-foot .mark-read-btn { color: rgba(255, 255, 255, .85); font-size: 14px; font-weight: 600; }
+
+  /* Account list */
+  .hm-menu .hm-rule:has(+ .hm-sec) { display: none; }
+  .hm-menu .hm-sec { display: block; padding: 14px 6px 6px; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: rgba(255, 255, 255, .55); }
+  .hm-menu .hm-item > svg:last-child { color: rgba(255, 255, 255, .45); }
+  .hm-menu .hm-item:hover, .hm-menu .hm-item:active, .hm-menu .hm-notif-toggle:active, .hm-menu .hm-profile:active { background: rgba(255, 255, 255, .1); }
+  .hm-menu .hm-rule { margin: 8px -12px 10px; background: rgba(255, 255, 255, .12); }
+
+  /* Sign out: the More sheet's red-tinted button */
+  .hm-menu .hm-signout { height: 44px; margin-bottom: 8px; border-radius: 12px; font-size: 14.5px; font-weight: 600;
+    background: rgba(255, 120, 120, .18); border: 1px solid rgba(255, 140, 140, .3); color: #ffc9c9; box-shadow: none; }
+  .hm-menu .hm-signout .hm-icon { display: none; }
+  .hm-menu .hm-signout:hover, .hm-menu .hm-signout:active { background: rgba(255, 120, 120, .26); }
 }
