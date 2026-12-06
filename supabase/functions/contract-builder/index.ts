@@ -26,7 +26,7 @@
 import { CORS_HEADERS, json, serviceClient } from "../_shared/bid-common.ts";
 import { notifyStaff, STAFF_PORTAL_URL } from "../_shared/vendor-common.ts";
 import {
-  type ContractData, type ContractLayout, type Exhibit, type ExhibitFile, addAuditPage, buildContractPdf,
+  type ContractData, type ContractLayout, type Exhibit, type ExhibitFile, type SovExhibit, type SovGroup, type SovRow, addAuditPage, buildContractPdf,
   dollarWords, money, percentWords, sha256Hex, stampGc, stateName,
 } from "../_shared/contract-pdf.ts";
 
@@ -89,6 +89,26 @@ async function loadAll(admin: Row, projectId: string, companyId: number) {
     }
   }
 
+  // The vendor's contract PO + schedule of values (2026-12-06). When there is
+  // one, Exhibit B is generated from it, and only once the vendor accepted it.
+  let sov: Row = null;
+  {
+    const { data: pos, error } = await admin.from("purchase_orders").select("*")
+      .eq("project_id", projectId).eq("company_id", companyId).eq("kind", "contract").neq("status", "void")
+      .order("created_at", { ascending: false }).limit(1);
+    if (error && !/purchase_orders/.test(error.message || "")) throw error;   // table not set up yet: old behavior
+    const po = (pos || [])[0];
+    if (po) {
+      const [lr, cr] = await Promise.all([
+        admin.from("po_lines").select("*").eq("po_id", po.id).order("sort_order"),
+        admin.from("po_line_changes").select("po_line_id, amount").eq("po_id", po.id),
+      ]);
+      if (lr.error) throw lr.error;
+      if (cr.error) throw cr.error;
+      sov = { po, lines: lr.data || [], changes: cr.data || [] };
+    }
+  }
+
   // Project Manager(s): Project Members with the Project Manager role.
   const pmAuthIds = (membersRes.data || []).map((m: Row) => m.user_id);
   let pms: Row[] = [];
@@ -98,7 +118,7 @@ async function loadAll(admin: Row, projectId: string, companyId: number) {
     pms = (data || []).filter((s: Row) => s.active !== false);
   }
 
-  return { project, company, contacts: contactsRes.data || [], contract: contractRes.data || null, award, pms };
+  return { project, company, contacts: contactsRes.data || [], contract: contractRes.data || null, award, pms, sov };
 }
 
 function vendorLegalName(c: Row): string {
@@ -148,7 +168,14 @@ function missingList(all: Row, fx: Row): string[] {
   need(fx.amount != null && fx.amount > 0, "Contract sum");
   need(fx.retainage != null && fx.retainage >= 0 && fx.retainage <= 100, "Retainage %");
   need(all.pms.length, "Project Manager (Project Members) — they sign for Leeward");
-  need(fx.sov_file_id, "Exhibit B — Schedule of Values");
+  if (all.sov) {
+    // Generated from the PO's schedule of values -- the vendor has to accept it first.
+    if (!["active", "closed"].includes(all.sov.po.status)) m.push(`Exhibit B — the vendor hasn't accepted the schedule of values yet (${all.sov.po.po_number})`);
+    else {
+      const total = sovExhibit(all).total;
+      if (fx.amount != null && Math.abs(total - Number(fx.amount)) > 0.5) m.push(`Contract sum (${money(Number(fx.amount))}) doesn't match the schedule of values total (${money(total)})`);
+    }
+  } else need(fx.sov_file_id, "Exhibit B — Schedule of Values");
   need(fx.plans_file_id, "Exhibit C — Plans (cover sheet)");
   need(fx.proposal_file_id, "Exhibit E — Proposal");
   if (c.W9Exempt && !c.W9FilePath) m.push("Exhibit F — W-9 (vendor is W-9 exempt, no W-9 on file)");
@@ -200,6 +227,49 @@ async function projectFile(admin: Row, projectId: string, id: string | null): Pr
   return { name: f.file_name, file: { bytes, kind } };
 }
 
+// Exhibit B data from the PO's SOV lines: groups (scope × building type) with
+// their draws per building, retention per draw, the Retention draw and totals.
+function sovExhibit(all: Row): SovExhibit {
+  const { po, lines, changes } = all.sov;
+  const chg = new Map<string, number>();
+  (changes || []).forEach((c: Row) => chg.set(c.po_line_id, (chg.get(c.po_line_id) || 0) + Number(c.amount)));
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const order: string[] = [];
+  const byKey = new Map<string, Row[]>();
+  for (const l of lines) {
+    const k = l.group_key || l.id;
+    if (!byKey.has(k)) { byKey.set(k, []); order.push(k); }
+    byKey.get(k)!.push(l);
+  }
+  const groups: SovGroup[] = order.map((k) => {
+    const ls = byKey.get(k)!.sort((a: Row, b: Row) => (Number(a.is_retention) - Number(b.is_retention)) || ((a.step_no || 0) - (b.step_no || 0)));
+    const head = ls[0];
+    const qty = Math.max(1, Number(head.building_qty) || 1);
+    const steps = ls.filter((l: Row) => !l.is_retention);
+    const ret = ls.find((l: Row) => l.is_retention);
+    const rows: SovRow[] = steps.map((l: Row, i: number) => {
+      const full = r2((Number(l.original_amount) + (chg.get(l.id) || 0)) / qty);
+      const pct = l.retainage_pct != null ? Number(l.retainage_pct) : Number(po.retainage_pct) || 0;
+      const retention = r2(full * pct / 100);
+      return { draw: `Draw ${l.step_no || i + 1}`, description: l.description, full, retention, less: r2(full - retention) };
+    });
+    const retentionTotal = r2(rows.reduce((s, r) => s + r.retention, 0));
+    const perBuilding = r2(rows.reduce((s, r) => s + r.full, 0));
+    const title = [head.group_name, head.building_type].filter(Boolean).join(" - ") + (head.building_numbers ? ` ${head.building_numbers}` : "");
+    return {
+      title, note: head.group_note || null, qty, rows,
+      retentionLabel: ret ? (ret.description || "Retention") : null,
+      retentionTotal, perBuilding, extended: r2(perBuilding * qty),
+    };
+  });
+  const p = all.project;
+  return {
+    heading: [clean(p.owner_entity) || clean(p.name), 'Exhibit "B" Schedule of Values', vendorLegalName(all.company), clean(po.title || all.award?.package_name || "")],
+    groups,
+    total: r2(groups.reduce((s, g) => s + g.extended, 0)),
+  };
+}
+
 // Builds the PDF. Missing exhibits become a "MISSING" page in a preview.
 async function build(admin: Row, all: Row, fx: Row) {
   const pid = all.project.id;
@@ -218,7 +288,11 @@ async function build(admin: Row, all: Row, fx: Row) {
     return { letter: "F", name: "W9", files: [{ bytes, kind }] };
   })();
   const exhibits: Exhibit[] = [
-    await exhibit("B", "Schedule of Values", fx.sov_file_id, "Upload the Schedule of Values"),
+    all.sov
+      ? (["active", "closed"].includes(all.sov.po.status)
+        ? { letter: "B", name: "Schedule of Values", sov: sovExhibit(all) }
+        : { letter: "B", name: "Schedule of Values", missing: `The vendor hasn't accepted the schedule of values yet (${all.sov.po.po_number})` })
+      : await exhibit("B", "Schedule of Values", fx.sov_file_id, "Upload the Schedule of Values"),
     await exhibit("C", "Plans and Specifications", fx.plans_file_id, "Pick the plans PDF", true),
     { letter: "D1", name: "Monthly Lien Waiver", generate: "D1" },
     { letter: "D2", name: "Final Lien Waiver", generate: "D2" },
@@ -284,6 +358,9 @@ async function prefill(admin: Row, all: Row) {
     pm: all.pms.length ? { names: all.pms.map((s: Row) => s.full_name || s.username) } : null,
     plan_files: plans.map((f: Row) => ({ id: f.id, name: f.file_name, folder: f.category })),
     fields: { ...fx, sov_file_name: nameOf(fx.sov_file_id), proposal_file_name: nameOf(fx.proposal_file_id) },
+    // Exhibit B from the PO's schedule of values (2026-12-06), when there is one.
+    sov_po: all.sov ? { id: all.sov.po.id, po_number: all.sov.po.po_number, status: all.sov.po.status,
+      accepted: ["active", "closed"].includes(all.sov.po.status), total: sovExhibit(all).total } : null,
     missing,
     status: k?.builder_status || null,
     sent: Boolean(k?.generated && k?.file_id),

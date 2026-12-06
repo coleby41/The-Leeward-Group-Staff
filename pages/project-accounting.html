@@ -180,6 +180,9 @@
         <button type="button" class="dash-tab active" role="tab" data-acct-tab="home" aria-selected="true">Home</button>
         <button type="button" class="dash-tab" role="tab" data-acct-tab="invoices" aria-selected="false">Invoices <span class="project-tab-count" id="acctInvoiceCount">0</span></button>
     <!-- Draws + Budget (2026-11-16): unhidden by js/project-draws.js for people with draws access -->
+    <!-- Purchase orders + Pay requests (2026-12-05): unhidden by js/project-po.js for people with PO access -->
+    <button type="button" class="dash-tab" role="tab" data-acct-tab="po" aria-selected="false" hidden>Purchase orders <span class="project-tab-count" id="acctPoCount">0</span></button>
+    <button type="button" class="dash-tab" role="tab" data-acct-tab="payreq" aria-selected="false" hidden>Pay requests <span class="project-tab-count" id="acctPrCount" hidden>0</span></button>
     <button type="button" class="dash-tab" role="tab" data-acct-tab="draws" aria-selected="false" hidden>Draws</button>
     <button type="button" class="dash-tab" role="tab" data-acct-tab="budget" aria-selected="false" hidden>Budget</button>
     </div>
@@ -193,6 +196,16 @@
             </div>
         </div>
     </section>
+
+    <!-- Purchase orders (SOVs, VPO / back charge history) — js/project-po.js -->
+<section id="acctPoPanel" class="acct-panel dr-panel" hidden>
+    <div id="poRoot"><p class="pov-empty">Loading purchase orders…</p></div>
+</section>
+
+<!-- Pay requests (vendor bills against POs: PM, then Accounting) — js/project-po.js -->
+<section id="acctPayreqPanel" class="acct-panel dr-panel" hidden>
+    <div id="prRoot"><p class="pov-empty">Loading pay requests…</p></div>
+</section>
 
     <!-- Draws (AIA pay applications) — js/project-draws.js -->
 <section id="acctDrawsPanel" class="acct-panel dr-panel" hidden>
@@ -427,6 +440,7 @@
 <script src="/js/draws-import.js"></script>
 <script src="/js/draws-export.js"></script>
 <script src="/js/project-draws.js"></script>
+<script src="/js/project-po.js"></script>
 
 <script>
 

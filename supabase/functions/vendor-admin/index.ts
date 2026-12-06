@@ -16,6 +16,8 @@
 //       After staff add a vendor to a project (vendor page › Manage Projects):
 //       emails the vendor's account holder a 72-hour sign-in link that opens
 //       that project's folder in the Vendor Portal to upload the COI.
+//   { action: "po_notify", po_id, event } / { action: "pay_request_notify", pay_request_id, decision }
+//       Vendor emails for purchase orders and pay requests (./po-notify.ts).
 //   { action: "view_as", company_id }   (vendors.view_as_vendor, 2026-11-12)
 //       A read-only, 1-hour Vendor Portal session as the vendor's account
 //       holder, for staff portal › Vendor Portal Preview. vendor-api refuses
@@ -24,6 +26,7 @@
 // Deploy:  supabase functions deploy vendor-admin
 
 import { CORS_HEADERS, json, requireStaffPermission, sendEmail, serviceClient } from "../_shared/bid-common.ts";
+import { payRequestNotify, poNotify } from "./po-notify.ts";
 import { renderApprovedEmail, renderProjectCoiEmail, renderRejectedEmail } from "../_shared/bid-email.ts";
 import { PORTAL_URL, type Row, TEAM_INVITE_LINK_HOURS, clean, createLoginLink, createPreviewSession, lang, normalizeEmail } from "../_shared/vendor-common.ts";
 
@@ -290,6 +293,14 @@ Deno.serve(async (req: Request) => {
   let body: Row;
   try { body = await req.json(); } catch { return json({ ok: false, error: "Invalid JSON body" }, 400); }
   const action = String(body?.action || "");
+  // Purchase orders + pay requests (2026-12-05): checked per project in ./po-notify.ts.
+  try {
+    if (action === "po_notify") return await poNotify(req, body);
+    if (action === "pay_request_notify") return await payRequestNotify(req, body);
+  } catch (error) {
+    console.error(`vendor-admin ${action} failed:`, error);
+    return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
+  }
   if (!["approve", "reject", "w9_url", "request_project_coi", "view_as"].includes(action)) return json({ ok: false, error: `Unknown action "${action}"` }, 400);
 
   const auth = await requireStaffPermission(req, action === "request_project_coi" ? "vendors.add_edit_vendor" : action === "view_as" ? "vendors.view_as_vendor" : APPROVE);

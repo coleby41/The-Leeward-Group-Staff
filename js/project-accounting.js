@@ -55,7 +55,7 @@
 
     // Draws + Budget tabs (2026-11-16, js/project-draws.js) start hidden and
     // are only shown once draws_access() says this person may see them.
-    const TABS = ["home", "invoices", "draws", "budget"];
+    const TABS = ["home", "invoices", "po", "payreq", "draws", "budget"];
     function tabAllowed(name) {
         const btn = document.querySelector(`[data-acct-tab="${name}"]`);
         return btn && !btn.hidden;
@@ -72,7 +72,7 @@
         $("acctInvoicesPanel").hidden = tab !== "invoices";
         // style.display too, not just [hidden] — the Draws/Budget panels must
         // never show under Home or Invoices.
-        [["acctDrawsPanel", "draws"], ["acctBudgetPanel", "budget"]].forEach(([id, name]) => {
+        [["acctPoPanel", "po"], ["acctPayreqPanel", "payreq"], ["acctDrawsPanel", "draws"], ["acctBudgetPanel", "budget"]].forEach(([id, name]) => {
             const el = $(id);
             if (!el) return;
             el.hidden = tab !== name;

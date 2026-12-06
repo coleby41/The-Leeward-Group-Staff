@@ -666,3 +666,16 @@ export function renderScheduleChangedEmail(
   const note = strings(lng).approvedNote(hours);
   return { subject, html: simpleEmail(lng, banner, name, paras, link, button, note), text: textOf(name, lng, textParas, link, note) };
 }
+
+// Purchase orders + pay requests (2026-12-05, vendor-admin po_notify /
+// pay_request_notify). The caller writes the words (English or Spanish);
+// this wraps them in the standard Leeward email.
+export function renderPlainVendorEmail(
+  lng: Lang, name: string, subject: string, banner: string, paragraphs: string[], link: string | null, buttonLabel: string | null, note: string | null,
+): Rendered {
+  return {
+    subject,
+    html: simpleEmail(lng, banner, name, paragraphs.map((t) => escapeHtml(t)), link, buttonLabel, note),
+    text: textOf(name, lng, paragraphs, link, note),
+  };
+}

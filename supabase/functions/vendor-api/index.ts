@@ -42,6 +42,8 @@
 //   doc_url { kind }           short-lived link to their W-9 / COI on file
 //   team_add { name, email, title?, phone? }    (account holder)
 //   team_remove { id }                          (account holder)
+//   pos, po, sov_accept, sov_comment, pay_request_upload_url, submit_pay_request,
+//   pay_request_file_url -- purchase orders + pay requests, see ./po.ts
 //
 // Deploy:  supabase functions deploy vendor-api --no-verify-jwt
 
@@ -50,6 +52,7 @@ import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 import { renderTeamInviteEmail } from "../_shared/bid-email.ts";
 import { paperworkState } from "../_shared/paperwork.ts";
 import { type ContractLayout, stampVendor } from "../_shared/contract-pdf.ts";
+import { PO_ACTIONS, PO_WRITE_ACTIONS } from "./po.ts";
 import {
   STAFF_PORTAL_URL, TEAM_INVITE_LINK_HOURS, type Row, type VendorContext, clean, createLoginLink,
   findVendorUserByEmail, lang, maskTaxId, normalizeEmail, notifyStaff, requireVendor, safeFileName,
@@ -1120,6 +1123,7 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   doc_upload_url: docUploadUrl, save_doc: saveDoc, set_coi_date: setCoiDate,
   projects: projectsList, project: projectOne, project_coi_upload_url: projectCoiUploadUrl,
   save_project_coi: saveProjectCoi, project_file_url: projectFileUrl, sign_contract: signContract, doc_url: docUrl, team_add: teamAdd, team_remove: teamRemove,
+  ...PO_ACTIONS,   // purchase orders, SOV review, pay requests (./po.ts, 2026-12-05)
 };
 
 // Everything that changes data. Refused on a staff preview session.
@@ -1127,6 +1131,7 @@ const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
   "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
   "sign_contract", "team_add", "team_remove",
+  ...PO_WRITE_ACTIONS,
 ]);
 
 Deno.serve(async (req: Request) => {

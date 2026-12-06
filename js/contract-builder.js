@@ -261,7 +261,13 @@
                     <section class="cb-sec">
                         <div class="cb-sec-head"><h3>Exhibits</h3><span class="cb-src">Header + Int: lines on every page</span></div>
                         ${exhibitRow("A", "Leeward scopes of work", "Optional · on hold", chip("na", "Not used"), "", true)}
-                        ${exhibitRow("B", "Schedule of Values",
+                        ${d.sov_po
+                            // Generated from the PO's schedule of values (2026-12-06): no upload.
+                            ? exhibitRow("B", "Schedule of Values",
+                                `Generated from ${esc(d.sov_po.po_number)} · ${d.sov_po.accepted ? "accepted by the vendor" : "waiting for the vendor to accept it"}`,
+                                d.sov_po.accepted ? chip(true, "Ready") : chip(false, "Waiting on vendor"),
+                                `<a class="pav-link-btn" href="/pages/project-accounting.html?id=${encodeURIComponent(ctx.projectId || "")}#po">Open PO</a>`)
+                            : exhibitRow("B", "Schedule of Values",
                             f.sov_file_id ? esc(f.sov_file_name || "Schedule of Values PDF") : "Upload the schedule of values PDF",
                             f.sov_file_id ? chip(true, "Ready") : chip(false, "Missing"),
                             `<button type="button" class="pav-link-btn" data-upload="sov_file_id">${f.sov_file_id ? "Replace" : "Upload PDF"}</button>${f.sov_file_id ? ` <button type="button" class="pav-link-btn" data-view-file="${esc(f.sov_file_id)}">View</button>` : ""}`)}

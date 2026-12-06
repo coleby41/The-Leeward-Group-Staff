@@ -45,7 +45,15 @@ export interface ContractData {
 
 // One exhibit's pages. Files are PDFs (all pages, or just the first) or images.
 export interface ExhibitFile { bytes: Uint8Array; kind: "pdf" | "png" | "jpg"; firstPageOnly?: boolean }
-export interface Exhibit { letter: string; name: string; files?: ExhibitFile[]; generate?: "D1" | "D2"; missing?: string }
+export interface Exhibit { letter: string; name: string; files?: ExhibitFile[]; generate?: "D1" | "D2"; missing?: string; sov?: SovExhibit }
+
+// Exhibit B built from the accepted schedule of values (2026-12-06), in the
+// same layout as Leeward's SOV workbook: one block per scope × building
+// type, Draw 1..n per building with its retention and "draw less retention",
+// the Retention draw, then per building × qty and the project total.
+export interface SovRow { draw: string; description: string; full: number; retention: number; less: number }
+export interface SovGroup { title: string; note?: string | null; qty: number; rows: SovRow[]; retentionLabel?: string | null; retentionTotal: number; perBuilding: number; extended: number }
+export interface SovExhibit { heading: string[]; groups: SovGroup[]; total: number }
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -475,6 +483,11 @@ export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]):
       continue;
     }
 
+    if (ex.sov) {
+      drawSovExhibit(ex.sov, () => addPage(LETTER), helv);
+      continue;
+    }
+
     if (ex.generate) {
       const pagesBlocks = ex.generate === "D1" ? waiverD1(data) : waiverD2(data);
       pagesBlocks.forEach((blocks, idx) => {
@@ -531,6 +544,69 @@ export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]):
     layout: { revision: TEMPLATE_REVISION, contract_pages: contractPages, pages, slots: f.slots },
     problems,
   };
+}
+
+function usd(n: number): string {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// Draws Exhibit B pages. Columns follow the workbook: Draw | Description |
+// Full Draw | Retention | Draw Less Retention (all per building), then the
+// group's per-building total × Qty Bldg = extended.
+function drawSovExhibit(sov: SovExhibit, newPage: () => PDFPage, fonts: Fonts) {
+  const { reg, bold } = fonts;
+  const L = 48, R = 564, top = 742, bottom = 60;
+  const col = { draw: L, desc: L + 52, full: 380, ret: 458, less: R };   // right edges for the money columns
+  const grey = rgb(0.93, 0.94, 0.96), line = rgb(0.75, 0.78, 0.82);
+  let page = newPage();
+  let y = top;
+  const right = (t: string, x: number, yy: number, f = reg, size = 9) => page.drawText(safe(t), { x: x - f.widthOfTextAtSize(safe(t), size), y: yy, size, font: f, color: INK });
+  const center = (t: string, size: number, f = bold) => { const tt = safe(t); page.drawText(tt, { x: 306 - f.widthOfTextAtSize(tt, size) / 2, y, size, font: f, color: INK }); };
+  const fit = (t: string, f: PDFFont, size: number, max: number) => { let tt = safe(t); while (tt.length > 3 && f.widthOfTextAtSize(tt, size) > max) tt = tt.slice(0, -2); return tt; };
+
+  // Heading: owner entity, Exhibit "B" Schedule of Values, vendor, scope.
+  sov.heading.filter(Boolean).forEach((h, i) => { center(h, i === 1 ? 12 : 11, bold); y -= i === 1 ? 17 : 15; });
+  y -= 10;
+
+  for (const g of sov.groups) {
+    const need = 34 + 14 * (g.rows.length + (g.retentionLabel ? 1 : 0)) + 40;
+    if (y - need < bottom && y < top - 40) { page = newPage(); y = top; }
+    // Group title bar
+    page.drawRectangle({ x: L - 4, y: y - 5, width: R - L + 8, height: 17, color: grey });
+    page.drawText(fit(g.title, bold, 9.5, 400), { x: L, y, size: 9.5, font: bold, color: INK });
+    right(`Qty Bldg ${g.qty}`, R, y, bold, 9);
+    y -= 17;
+    if (g.note) { page.drawText(fit(g.note, reg, 8, R - L), { x: L, y, size: 8, font: reg, color: rgb(0.3, 0.35, 0.4) }); y -= 12; }
+    // Column heads
+    const hs = 7.5;
+    page.drawText("Draw", { x: col.draw, y, size: hs, font: bold, color: INK });
+    page.drawText("Description", { x: col.desc, y, size: hs, font: bold, color: INK });
+    right("Full Draw", col.full, y, bold, hs); right("Retention", col.ret, y, bold, hs); right("Draw Less Retention", col.less, y, bold, hs);
+    y -= 4; page.drawLine({ start: { x: L, y }, end: { x: R, y }, thickness: 0.5, color: line }); y -= 11;
+    for (const r of g.rows) {
+      if (y < bottom + 14) { page = newPage(); y = top; }
+      page.drawText(safe(r.draw), { x: col.draw, y, size: 9, font: reg, color: INK });
+      page.drawText(fit(r.description, reg, 9, col.full - col.desc - 70), { x: col.desc, y, size: 9, font: reg, color: INK });
+      right(usd(r.full), col.full, y); right(r.retention ? usd(r.retention) : "-", col.ret, y); right(usd(r.less), col.less, y);
+      y -= 14;
+    }
+    if (g.retentionLabel) {
+      page.drawText(safe(`Draw ${g.rows.length + 1}`), { x: col.draw, y, size: 9, font: reg, color: INK });
+      page.drawText(fit(g.retentionLabel, reg, 9, col.full - col.desc - 70), { x: col.desc, y, size: 9, font: reg, color: INK });
+      right(usd(g.retentionTotal), col.ret, y);
+      y -= 14;
+    }
+    page.drawLine({ start: { x: L, y: y + 9 }, end: { x: R, y: y + 9 }, thickness: 0.5, color: line });
+    y -= 4;
+    right(`Per building ${usd(g.perBuilding)}  x  ${g.qty}  =`, col.ret, y, bold, 9);
+    right(usd(g.extended), col.less, y, bold, 9.5);
+    y -= 22;
+  }
+  if (y < bottom + 24) { page = newPage(); y = top; }
+  page.drawLine({ start: { x: 330, y: y + 12 }, end: { x: R, y: y + 12 }, thickness: 1, color: INK });
+  right("Project Total", col.ret, y, bold, 11);
+  right(usd(sov.total), col.less, y, bold, 11);
 }
 
 // Fits a source page/image between the exhibit header and the Int: footer.
