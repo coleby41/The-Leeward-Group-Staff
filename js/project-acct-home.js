@@ -118,7 +118,7 @@
 
         /* --- watch list --- */
         const watch = [];
-        groups.filter(g => g.committed > g.budget + 0.5 && g.budget > 0).forEach(g => watch.push({ tone: "red", tag: "Over budget", title: `${g.name} is over budget`, sub: `committed ${money(g.committed)} vs ${money(g.budget)} budget` }));
+        groups.filter(g => g.committed > g.budget + 0.5 && g.budget > 0).forEach(g => watch.push({ tone: "red", tag: "Over budget", title: `${g.name} is over budget`, sub: `committed ${short(g.committed)} vs ${short(g.budget)} budget` }));
         pos.filter(p => p.status === "active" && p.current && p.billed / p.current >= 0.95).forEach(p => watch.push({ tone: "amber", tag: "Near 100%", title: `${p.vendor_name} is ${pct(p.billed / p.current)} billed`, sub: `${p.po_number} · ${money(p.current - p.billed)} left` }));
         if (hasPo) {
             const withPo = new Set(S.pos.filter(p => p.status !== "void").map(p => p.bid_invite_id).filter(Boolean));
@@ -139,63 +139,54 @@
         const tone = t => ({ red: "po-tag--red", amber: "po-tag--amber", blue: "po-tag--blue" }[t] || "po-tag--gray");
 
         if (!hasPo && !draws) {
-            root.innerHTML = `<div class="ah-wrap">
-                <div class="ah-strip ah-strip--3">
-                    <div class="ah-tile"><p>Invoices</p><strong>${invoices.length}</strong></div>
-                    <div class="ah-tile"><p>Approved, unpaid</p><strong>${money(unpaid)}</strong></div>
-                    <div class="ah-tile"><p>Paid</p><strong>${money(paid)}</strong></div>
+            root.innerHTML = `<div class="ah">
+                <div class="ah-kpis ah-kpis--3">
+                    <div><span>Invoices</span><strong>${invoices.length}</strong></div>
+                    <div><span>Approved, unpaid</span><strong>${short(unpaid)}</strong></div>
+                    <div><span>Paid</span><strong>${short(paid)}</strong></div>
                 </div>
-                <p class="dr-muted">Purchase orders, draws and the budget show here for Accounting and the project's PM.</p></div>`;
+                <p class="ah-note">Purchase orders, draws and the budget show here for Accounting and the project's PM.</p></div>`;
             return;
         }
 
-        root.innerHTML = `<div class="ah-wrap">
-            <section class="ah-panel">
-                <div class="ah-head"><h2>Waiting on you</h2><span class="dr-muted">${poCan.pm_approve ? "You approve as Project Manager" : poCan.acct_approve ? "You approve for Accounting" : ""}</span></div>
-                ${todo.length ? todo.map((t, i) => `<button type="button" class="ah-row" data-ah="go" data-i="${i}"><span class="ah-dot ah-dot--${t.tone}"></span>
-                    <span><strong>${esc(t.title)}</strong> <span class="dr-muted">· ${esc(t.sub)}</span></span>
-                    <span class="acct-num"><strong>${t.amount != null ? money(t.amount) : ""}</strong></span><span class="pov-chev" aria-hidden="true">›</span></button>`).join("")
-                    : `<p class="pov-empty">Nothing waiting on you.</p>`}
-            </section>
-            <section class="ah-strip">${tiles.map(([l, v, s]) => `<div class="ah-tile"><p>${l}</p><strong>${v}</strong><small>${esc(s)}</small></div>`).join("")}</section>
-            <div class="pov-columns">
-                <section class="ah-panel pov-col-main">
-                    <div class="ah-head"><h2>Cost to complete by budget group</h2>${drawsCan.view ? `<a href="#budget" data-ah="tab" data-tab="budget">Budget ›</a>` : ""}</div>
-                    ${groups.length ? `<div class="acct-table-wrap"><table class="acct-table">
-                        <thead><tr><th>Group</th><th class="acct-num">Budget</th><th class="acct-num">Committed</th><th class="acct-num">Billed</th><th style="width:130px">Billed of committed</th><th class="acct-num">Not yet committed</th></tr></thead>
-                        <tbody>${groups.map(g => { const b = g.committed ? g.billed / g.committed : 0, left = g.budget - g.committed; return `<tr>
-                            <td><strong>${esc(g.name)}</strong></td><td class="acct-num">${money(g.budget)}</td><td class="acct-num">${g.committed ? money(g.committed) : "—"}</td><td class="acct-num">${g.billed ? money(g.billed) : "—"}</td>
-                            <td><div class="po-billed"><div class="pov-bar"><span style="width:${Math.min(100, b * 100)}%"></span></div><small>${g.committed ? pct(b) : "—"}</small></div></td>
-                            <td class="acct-num ${left < -0.5 ? "ah-neg" : ""}"><strong>${left < 0 ? "−" + money(-left) : money(left)}</strong></td></tr>`; }).join("")}</tbody>
-                    </table></div>` : `<p class="pov-empty">${drawsCan.view ? "No budget lines yet. Set them up on the Budget tab." : "The budget shows here for people with Draws access."}</p>`}
-                </section>
-                <div class="pov-col-side">
-                    <section class="ah-panel">
-                        <div class="ah-head"><h2>Cash needed</h2></div>
-                        <p class="dr-muted" style="margin:0 0 8px">Approved, not yet paid · vendors are paid within 30 days</p>
-                        ${buckets.filter(b => b.n || b.label !== "Past due").map(b => `<div class="ah-cash"><span class="${b.label === "Past due" ? "ah-neg" : "dr-muted"}">${b.label}</span>
-                            <div class="pov-bar"><span style="width:${b.amount / maxB * 100}%"></span></div><strong class="acct-num">${money(b.amount)}</strong></div>`).join("")}
-                    </section>
-                    <section class="ah-panel">
-                        <div class="ah-head"><h2>Retainage held</h2><strong>${money(heldTotal)}</strong></div>
-                        ${heldList.length ? heldList.map(([v, a]) => `<div class="ah-kv"><span>${esc(v)}</span><strong>${money(a)}</strong></div>`).join("") : `<p class="pov-empty">None held.</p>`}
-                        <p class="dr-muted" style="margin:8px 0 0">Vendors bill each building's retention on their Retention draw once its other draws are 100%.</p>
-                    </section>
-                </div>
+        const kpi = ([l, v, s]) => `<div><span>${l}</span><strong>${v}</strong><small>${esc(s)}</small></div>`;
+        // Simplified (2026-12-06): waiting on you, three numbers, cash + retainage.
+        // The CSV reports sit in a small menu.
+        const three = [tiles[0], tiles[1], tiles[2]];
+        root.innerHTML = `<div class="ah">
+            <div class="ah-top">
+                <section class="ah-kpis ah-kpis--3">${three.map(kpi).join("")}</section>
+                <details class="ah-reports">
+                    <summary>Reports</summary>
+                    <div class="ah-reports-menu">
+                        <button type="button" data-ah="report">Committed cost report <small>CSV</small></button>
+                        <button type="button" data-ah="statement">Vendor statement <small>CSV</small></button>
+                        <button type="button" data-ah="checkrun">Check run list <small>CSV</small></button>
+                    </div>
+                </details>
             </div>
-            <div class="pov-columns">
-                <section class="ah-panel pov-col-main">
-                    <div class="ah-head"><h2>Watch list</h2></div>
-                    ${watch.length ? watch.map(w => `<div class="ah-watch"><span><strong>${esc(w.title)}</strong><br><small class="dr-muted">${esc(w.sub)}</small></span><span class="po-tag ${tone(w.tone)}">${esc(w.tag)}</span></div>`).join("") : `<p class="pov-empty">Nothing to watch right now.</p>`}
+
+            <div class="ah-cols">
+                <section class="ah-sec ah-main">
+                    <div class="ah-sec-head"><h2>Waiting on you <span class="ah-count">${todo.length}</span></h2></div>
+                    ${todo.length ? `<div class="ah-list">${todo.map((t, i) => `<button type="button" class="ah-item" data-ah="go" data-i="${i}">
+                        <span class="ah-dot ah-dot--${t.tone}"></span>
+                        <span class="ah-item-main"><strong>${esc(t.title)}</strong><small>${esc(t.sub)}</small></span>
+                        <span class="ah-item-amt">${t.amount != null ? money(t.amount) : ""}</span>
+                        <span class="ah-chev" aria-hidden="true">›</span></button>`).join("")}</div>`
+                        : `<p class="ah-empty">You're all caught up.</p>`}
                 </section>
-                <section class="pov-col-side ah-tools">
-                    <h2 class="ah-tools-h">Tools</h2>
-                    <button type="button" class="ah-tool" data-ah="report"><strong>Committed cost report</strong><small>Budget, POs, VPOs / BCs, billed and paid by budget group · CSV for Excel</small></button>
-                    <button type="button" class="ah-tool" data-ah="statement"><strong>Vendor statement</strong><small>One vendor: POs, pay requests, payments, retainage · CSV</small></button>
-                    <button type="button" class="ah-tool" data-ah="checkrun"><strong>Check run list</strong><small>Everything approved and not paid yet, oldest first · CSV</small></button>
-                    <button type="button" class="ah-tool" data-ah="tab" data-tab="po"><strong>Retainage release</strong><small>Vendors bill it per building on their Retention draw; approve it under Pay requests</small></button>
-                    <button type="button" class="ah-tool" disabled><strong>QuickBooks sync</strong><small>Coming with the QuickBooks bridge</small></button>
-                </section>
+
+                <aside class="ah-side">
+                    <section class="ah-sec">
+                        <div class="ah-sec-head"><h2>Cash needed</h2><strong class="ah-total">${money(unpaid)}</strong></div>
+                        <div class="ah-rows">${buckets.filter(b => b.n).length ? buckets.filter(b => b.n).map(b => `<div class="ah-row2${b.label === "Past due" ? " ah-neg" : ""}"><span>${b.label}</span><strong>${money(b.amount)}</strong></div>`).join("") : `<p class="ah-empty">Nothing approved and unpaid.</p>`}</div>
+                    </section>
+                    <section class="ah-sec">
+                        <div class="ah-sec-head"><h2>Retainage held</h2><strong class="ah-total">${money(heldTotal)}</strong></div>
+                        <div class="ah-rows">${heldList.length ? heldList.map(([v, a]) => `<div class="ah-row2"><span>${esc(v)}</span><strong>${money(a)}</strong></div>`).join("") : `<p class="ah-empty">None held.</p>`}</div>
+                    </section>
+                </aside>
             </div>
         </div>`;
         root._todo = todo;
