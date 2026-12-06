@@ -121,8 +121,34 @@
         return t ? `<span class="acct-draw-tag">${esc(t)}</span>` : "";
     }
 
+    // Invoices with no PO go PM, then Accounting (2026-12-06). Older invoices
+    // have no approval_status and count as approved.
+    const APPROVAL = { submitted: "PM review", pm_approved: "Accounting review", rejected: "Sent back" };
     function statusPill(inv) {
+        const a = inv.approval_status;
+        if (a && APPROVAL[a]) return `<span class="acct-pill ${a === "rejected" ? "acct-pill--unpaid" : "acct-pill--review"}" ${a === "rejected" && inv.reject_note ? `title="${esc(inv.reject_note)}"` : ""}>${APPROVAL[a]}</span>`;
         return `<span class="acct-pill ${inv.paid ? "acct-pill--paid" : "acct-pill--unpaid"}">${inv.paid ? "Paid" : "Not paid"}</span>`;
+    }
+    function myTurn(inv) {
+        const can = window.ProjectPO ? window.ProjectPO.access() : {};
+        return (inv.approval_status === "submitted" && can.pm_approve) || (inv.approval_status === "pm_approved" && can.acct_approve);
+    }
+    function decideButtons(inv, card) {
+        if (!myTurn(inv)) return "";
+        const cls = card ? "acct-card-btn" : "acct-icon-btn acct-text-btn";
+        return `<button type="button" class="${cls}" data-acct-action="approve" data-id="${inv.id}">Approve</button>
+            <button type="button" class="${cls}" data-acct-action="reject" data-id="${inv.id}">Reject</button>`;
+    }
+    async function decideInvoice(inv, decision) {
+        let note = null;
+        if (decision === "reject") { note = prompt(`Why are you sending invoice ${inv.invoice_number} back?`); if (!note || !note.trim()) return; }
+        const { error } = await window.supabaseClient.rpc("invoice_decide", { p_id: inv.id, p_decision: decision, p_note: note });
+        if (error) {
+            const m = error.message || "";
+            toast(m.includes("budget_line_required") ? "Set a budget line on this invoice first (Edit invoice)." : m.includes("not_allowed") ? "You can't approve this step." : m.includes("wrong_status") ? "Someone already decided this one." : "Couldn't save. " + m, "error");
+        } else toast(decision === "approve" ? "Approved." : "Sent back.");
+        await load();
+        if (window.AccountingHome) window.AccountingHome.refresh();
     }
 
     function vendorHtml(inv) {
@@ -153,7 +179,7 @@
                 <td>${esc(PI().formatDate(inv.invoice_date))}</td>
                 <td class="acct-num acct-strong">${esc(PI().formatMoney(inv.total_due))}</td>
                 <td>${statusPill(inv)}${drawLabel(inv)}</td>
-                <td class="acct-actions-col">${canManage ? `
+                <td class="acct-actions-col">${decideButtons(inv)}${canManage ? `
                     <button type="button" class="acct-icon-btn" data-acct-action="edit" data-id="${inv.id}" aria-label="Edit invoice ${esc(inv.invoice_number)}" title="Edit">${ICONS.edit}</button>
                     <button type="button" class="acct-icon-btn acct-icon-btn--danger" data-acct-action="delete" data-id="${inv.id}" aria-label="Delete invoice ${esc(inv.invoice_number)}" title="Delete">${ICONS.del}</button>` : ""}
                 </td>
@@ -172,7 +198,7 @@
                     </div>
                 </div>
                 ${fileLink(inv)}
-                ${canManage ? `<div class="acct-card-actions">${canManage ? `
+                ${canManage || myTurn(inv) ? `<div class="acct-card-actions">${decideButtons(inv, true)}${canManage ? `
                     <button type="button" class="acct-card-btn" data-acct-action="edit" data-id="${inv.id}">${ICONS.edit}Edit</button>
                     <button type="button" class="acct-card-btn acct-card-btn--danger" data-acct-action="delete" data-id="${inv.id}">${ICONS.del}Delete</button>` : ""}
                 </div>` : ""}
@@ -374,6 +400,7 @@
         if (action === "open") { if (searchSheet && searchSheet.contains(btn)) closeSearch(); openInvoiceFile(inv); }
         else if (action === "edit" && inv) openEdit(inv);
         else if (action === "delete" && inv) openDelete(inv);
+        else if ((action === "approve" || action === "reject") && inv) decideInvoice(inv, action);
         else if (action === "close-search") closeSearch();
     }
 

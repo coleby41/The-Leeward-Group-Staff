@@ -1788,6 +1788,8 @@
             document.body.classList.remove("popup-active");
             state.pendingBcVpoReport = null;
             alert(`${bcNumber} created.${filingNote}`);
+            // Purchase orders (2026-12-06): move the money between the vendors' PO lines.
+            if (window.POApply) window.POApply.bc(bcRow).catch(err => console.warn("Back charge not applied to a PO:", err));
             await refreshEverything();
         } catch (error) {
             console.error("Failed to create BC:", error);
@@ -1958,6 +1960,8 @@
             document.body.classList.remove("popup-active");
             state.pendingBcVpoReport = null;
             alert(`${vpoNumber} created.${filingNote}`);
+            // Purchase orders (2026-12-06): adjust the vendor's PO line by this VPO.
+            if (window.POApply) window.POApply.vpo(vpoRow).catch(err => console.warn("VPO not applied to a PO:", err));
             await refreshEverything();
         } catch (error) {
             console.error("Failed to create VPO:", error);

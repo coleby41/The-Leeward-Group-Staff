@@ -241,6 +241,11 @@
             ["Approval", missing.length
                 ? `<span class="vd-status vd-status--bad">Not Approved</span><span class="vd-sub">Missing: ${esc(missing.join(", "))}</span>`
                 : `<span class="vd-status vd-status--ok">Approved</span>`],
+            // Purchase orders (2026-12-06): most vendors only bill against a PO.
+            ["Billing", `${company.CanBillWithoutPO
+                ? `<span class="vd-status vd-status--ok">Can bill without a PO</span>`
+                : `<span>Bills against purchase orders only</span>`}${company.CanBillWithoutPOSetBy ? `<span class="vd-sub">Set by ${esc(company.CanBillWithoutPOSetBy)}${company.CanBillWithoutPOSetAt ? " · " + esc(dateOnly(String(company.CanBillWithoutPOSetAt).slice(0, 10))) : ""}</span>` : ""}${can("vendors.no_po")
+                ? ` <button type="button" class="vd-link" data-act="toggle-no-po">${company.CanBillWithoutPO ? "Turn off" : "Allow billing without a PO"}</button>` : ""}`],
         ];
         categories.forEach(cat => {
             const inCat = tags.filter(t => String(t.category_id) === String(cat.id));
@@ -1035,6 +1040,19 @@
         renderAll();
     }
 
+    // "Can bill without a PO" (2026-12-06) — Accounting / Super Admin only (vendors.no_po).
+    async function toggleNoPo() {
+        const on = !company.CanBillWithoutPO;
+        if (!confirm(on ? `Let ${company.Name} send invoices without a purchase order? Use this for rentals, supply runs and utilities.` : `Turn off billing without a PO for ${company.Name}? They'll only be able to bill against purchase orders.`)) return;
+        const { error } = await window.supabaseClient.rpc("set_vendor_no_po", { p_company_id: company.id, p_on: on });
+        if (error) { window.showToast?.(/not_allowed/.test(error.message) ? "Only Accounting can change this." : "Couldn't save. " + error.message, { type: "error" }); return; }
+        company.CanBillWithoutPO = on;
+        company.CanBillWithoutPOSetBy = (window.currentSupabaseProfile && (window.currentSupabaseProfile.full_name || window.currentSupabaseProfile.username)) || "You";
+        company.CanBillWithoutPOSetAt = new Date().toISOString();
+        renderDetails();
+        window.showToast?.(on ? "This vendor can bill without a PO." : "This vendor bills against POs only.");
+    }
+
     function wire() {
         document.addEventListener("click", e => {
             const el = e.target.closest("[data-act]");
@@ -1051,6 +1069,7 @@
             }
             else if (act === "edit-contact") openContactForm(contacts.find(x => String(x.id) === String(el.dataset.contact)));
             else if (act === "merge") openMerge(el.dataset.contact);
+            else if (act === "toggle-no-po") toggleNoPo();
         });
         $("vdSaveAllBtn").addEventListener("click", () => {
             if (contacts.length) downloadVcf(contacts.map(vcardFor).join("\r\n"), `${company.FriendlyName || company.Name || "Vendor"} contacts.vcf`);

@@ -178,7 +178,7 @@
 
     <div class="dash-tabs acct-tabs" role="tablist" id="acctTabs">
         <button type="button" class="dash-tab active" role="tab" data-acct-tab="home" aria-selected="true">Home</button>
-        <button type="button" class="dash-tab" role="tab" data-acct-tab="invoices" aria-selected="false">Invoices <span class="project-tab-count" id="acctInvoiceCount">0</span></button>
+        <button type="button" class="dash-tab" role="tab" data-acct-tab="invoices" aria-selected="false">Invoices (no PO) <span class="project-tab-count" id="acctInvoiceCount">0</span></button>
     <!-- Draws + Budget (2026-11-16): unhidden by js/project-draws.js for people with draws access -->
     <!-- Purchase orders + Pay requests (2026-12-05): unhidden by js/project-po.js for people with PO access -->
     <button type="button" class="dash-tab" role="tab" data-acct-tab="po" aria-selected="false" hidden>Purchase orders <span class="project-tab-count" id="acctPoCount">0</span></button>
@@ -187,14 +187,9 @@
     <button type="button" class="dash-tab" role="tab" data-acct-tab="budget" aria-selected="false" hidden>Budget</button>
     </div>
 
+    <!-- Home = the project's accounting summary (2026-12-06) — js/project-acct-home.js -->
     <section id="acctHomePanel" class="acct-panel">
-        <div class="acct-wip" role="status">
-            <span class="acct-wip-icon" aria-hidden="true"></span>
-            <div>
-                <strong>Work in progress</strong>
-                <p>The Accounting home page is still being built. Invoices are ready now under the Invoices tab.</p>
-            </div>
-        </div>
+        <p class="pov-empty">Loading the summary…</p>
     </section>
 
     <!-- Purchase orders (SOVs, VPO / back charge history) — js/project-po.js -->
@@ -233,7 +228,7 @@
 
         <div id="acctPageMessage" class="workbook-page-message" style="display:none;"></div>
         <div class="workbook-loading" id="acctLoading"><p>Loading invoices…</p></div>
-        <div class="workbook-empty" id="acctEmpty" style="display:none;"><p>No invoices yet. Use <strong>+ Add invoice</strong>, or the camera button on the project Overview on your phone.</p></div>
+        <div class="workbook-empty" id="acctEmpty" style="display:none;"><p>No invoices yet. Vendors with a PO bill under Pay requests. For vendors allowed to bill without a PO, use <strong>+ Add invoice</strong>, or the camera button on the project Overview on your phone.</p></div>
         <div class="workbook-empty" id="acctNoMatch" style="display:none;"><p>No invoices match.</p></div>
 
         <div class="acct-table-wrap" id="acctTableWrap" hidden>
@@ -440,7 +435,9 @@
 <script src="/js/draws-import.js"></script>
 <script src="/js/draws-export.js"></script>
 <script src="/js/project-draws.js"></script>
+<script src="/js/po-apply.js"></script>
 <script src="/js/project-po.js"></script>
+<script src="/js/project-acct-home.js"></script>
 
 <script>
 

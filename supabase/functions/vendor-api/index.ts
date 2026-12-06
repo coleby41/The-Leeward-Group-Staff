@@ -44,6 +44,8 @@
 //   team_remove { id }                          (account holder)
 //   pos, po, sov_accept, sov_comment, pay_request_upload_url, submit_pay_request,
 //   pay_request_file_url -- purchase orders + pay requests, see ./po.ts
+//   no_po_invoices, no_po_upload_url, submit_no_po_invoice -- invoices with no PO
+//       (only vendors allowed to bill without a PO)
 //
 // Deploy:  supabase functions deploy vendor-api --no-verify-jwt
 
@@ -1117,6 +1119,91 @@ async function teamRemove(ctx: VendorContext, body: Row) {
 
 // ---------------------------------------------------------------------------
 
+// ---- Invoices with no PO (2026-12-06) --------------------------------------
+// Only for vendors Leeward allowed to bill without a PO ("CanBillWithoutPO",
+// set at approval): rentals, supply runs, utilities. A plain invoice on one of
+// their open (unlocked) projects; it goes PM, then Accounting, like a pay request.
+
+const NO_PO_CATEGORY = "financial";
+const NO_PO_SUBFOLDER = "invoices";
+
+async function noPoProject(ctx: VendorContext, id: unknown): Promise<Row | null> {
+  if (!ctx.company?.CanBillWithoutPO) return null;
+  const pid = validProjectId(id);
+  if (!pid) return null;
+  const [project] = await awardedProjects(ctx, pid);
+  return project && !project.locked ? project : null;
+}
+
+async function noPoInvoices(ctx: VendorContext) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  if (!ctx.company!.CanBillWithoutPO) return json({ ok: true, allowed: false, projects: [], invoices: [] });
+  const projects = (await awardedProjects(ctx)).filter((p: Row) => !p.locked).map((p: Row) => ({ id: p.id, name: p.name }));
+  const { data, error } = await ctx.admin.from("project_invoices")
+    .select("id, project_id, invoice_number, total_due, invoice_date, approval_status, reject_note, paid, created_at")
+    .eq("vendor_id", String(ctx.company!.id)).order("created_at", { ascending: false }).limit(100);
+  if (error) throw error;
+  const names = new Map(projects.map((p: Row) => [p.id, p.name]));
+  return json({
+    ok: true, allowed: true, projects,
+    invoices: (data || []).map((r: Row) => ({ ...r, total_due: Number(r.total_due), project_name: names.get(r.project_id) || "" })),
+  });
+}
+
+async function noPoUploadUrl(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const project = await noPoProject(ctx, body.project_id);
+  if (!project) return fail("not_found", 404);
+  const name = safeFileName(body.file_name);
+  if (!/\.pdf$/i.test(name)) return fail("pdf_only");
+  const path = `${project.id}/${NO_PO_CATEGORY}/${NO_PO_SUBFOLDER}/${Date.now()}-noPo-${ctx.company!.id}-${name}`;
+  const { data, error } = await ctx.admin.storage.from(DOCS_BUCKET).createSignedUploadUrl(path);
+  if (error || !data) throw error || new Error("no upload url");
+  return json({ ok: true, bucket: DOCS_BUCKET, path, token: data.token, signed_url: data.signedUrl });
+}
+
+async function submitNoPoInvoice(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const project = await noPoProject(ctx, body.project_id);
+  if (!project) return fail("not_found", 404);
+  const invoiceNo = clean(body.invoice_number, 60);
+  const total = Number(String(body.total ?? "").replace(/[$,\s]/g, ""));
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.invoice_date || "")) ? String(body.invoice_date) : null;
+  const missing = [!invoiceNo && "invoice_number", !(Number.isFinite(total) && total > 0 && total < 1e10) && "total", !date && "invoice_date"].filter(Boolean);
+  if (missing.length) return fail("missing_fields", 400, { fields: missing });
+  const path = String(body.path || "");
+  const prefix = `${project.id}/${NO_PO_CATEGORY}/${NO_PO_SUBFOLDER}/`;
+  if (!path.startsWith(prefix) || !path.includes(`-noPo-${ctx.company!.id}-`) || path.includes("..")) return fail("missing_file", 400, { fields: ["file"] });
+  if (!(await fileExists(ctx, DOCS_BUCKET, path))) return fail("missing_file", 400, { fields: ["file"] });
+
+  const vendorName = companyName(ctx);
+  const fileName = `${project.name} - ${vendorName} - ${invoiceNo}.pdf`.replace(/[\\/]/g, "-").slice(0, 200);
+  const who = `${ctx.user.name || ctx.user.email} (${vendorName}, Vendor Portal)`;
+  const { data: fileRow, error: fileError } = await ctx.admin.from("project_files").insert({
+    project_id: project.id, category: NO_PO_CATEGORY, subfolder: NO_PO_SUBFOLDER, sub_subfolder: null,
+    bucket: DOCS_BUCKET, storage_path: path, file_name: fileName, source: "invoice", uploaded_by_name: who,
+  }).select("id").single();
+  if (fileError) throw fileError;
+  const { error } = await ctx.admin.from("project_invoices").insert({
+    project_id: project.id, vendor_id: String(ctx.company!.id), vendor_name: vendorName,
+    invoice_number: invoiceNo, total_due: Math.round(total * 100) / 100, invoice_date: date, paid: false,
+    project_file_id: fileRow.id, approval_status: "submitted", source: "vendor_portal",
+    submitted_by_vendor_user: ctx.user.id, submitted_by_name: who, created_by_name: who,
+  });
+  if (error) throw error;
+
+  // The project's PM(s) review first.
+  const { data: pmRows } = await ctx.admin.from("project_members").select("user_id").eq("project_id", project.id).in("role", ["project_manager", "project_admin"]);
+  const authIds = (pmRows || []).map((r: Row) => r.user_id);
+  const { data: pmStaff } = authIds.length ? await ctx.admin.from("staff_users").select("id").in("auth_user_id", authIds) : { data: [] };
+  await notifyStaff(ctx.admin, (pmStaff || []).map((r: Row) => r.id), {
+    title: "Invoice to review",
+    message: `${vendorName} sent invoice ${invoiceNo} for ${formatMoney(total)} on ${project.name} (no PO).`,
+    type: "vendor_document", link_url: `${STAFF_PORTAL_URL}/pages/project-accounting.html?id=${project.id}#invoices`, link_label: "Review",
+  });
+  return json({ ok: true });
+}
+
 const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Response>> = {
   me, set_language: setLanguage, update_me: updateMe, invites, invite, file_url: fileUrl, respond,
   bid_upload_url: bidUploadUrl, submit_bid: submitBid, profile, update_company: updateCompany,
@@ -1124,6 +1211,7 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   projects: projectsList, project: projectOne, project_coi_upload_url: projectCoiUploadUrl,
   save_project_coi: saveProjectCoi, project_file_url: projectFileUrl, sign_contract: signContract, doc_url: docUrl, team_add: teamAdd, team_remove: teamRemove,
   ...PO_ACTIONS,   // purchase orders, SOV review, pay requests (./po.ts, 2026-12-05)
+  no_po_invoices: noPoInvoices, no_po_upload_url: noPoUploadUrl, submit_no_po_invoice: submitNoPoInvoice,
 };
 
 // Everything that changes data. Refused on a staff preview session.
@@ -1131,7 +1219,7 @@ const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
   "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
   "sign_contract", "team_add", "team_remove",
-  ...PO_WRITE_ACTIONS,
+  ...PO_WRITE_ACTIONS, "no_po_upload_url", "submit_no_po_invoice",
 ]);
 
 Deno.serve(async (req: Request) => {

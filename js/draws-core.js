@@ -58,7 +58,7 @@
             client().from("budget_sections").select("*").eq("project_id", projectId).order("sort_order"),
             client().from("budget_lines").select("*").eq("project_id", projectId).order("sort_order"),
             client().from("draws").select("*").eq("project_id", projectId).order("draw_number"),
-            client().from("project_invoices").select("id, vendor_name, invoice_number, total_due, invoice_date, created_at, paid, budget_line_id, draw_id, is_stored_material, project_file_id").eq("project_id", projectId)
+            client().from("project_invoices").select("*").eq("project_id", projectId)
         ]);
         for (const res of [sec, lines, draws]) if (res.error) throw res.error;
         const drawIds = (draws.data || []).map(d => d.id);
@@ -68,13 +68,59 @@
             if (dl.error) throw dl.error;
             drawLines = dl.data || [];
         }
+        // Invoices with no PO count once fully approved (PM, then Accounting —
+        // 2026-12-06). Older invoices have no approval_status and count as before.
+        const invoiceRows = (invoices.error ? [] : (invoices.data || [])).filter(i => !i.approval_status || i.approval_status === "approved");
         return buildState({
             sections: sec.data || [],
             lines: lines.data || [],
             draws: draws.data || [],
             drawLines,
-            invoices: invoices.error ? [] : (invoices.data || [])
+            invoices: invoiceRows.concat(await payRequestRows(projectId))
         });
+    }
+
+    // Approved / paid vendor pay requests (purchase orders, 2026-12-06) show up
+    // like invoices: one row per pay request × budget line, dated when
+    // Accounting approved it. Retention releases aren't new work, so they're
+    // left out. Ids start "pr:" so they're never written to project_invoices.
+    async function payRequestRows(projectId) {
+        try {
+            const prs = await client().from("pay_requests").select("id, po_id, request_number, status, invoice_number, invoice_file_id, acct_decided_at, submitted_at, draw_id")
+                .eq("project_id", projectId).in("status", ["approved", "paid"]);
+            if (prs.error || !prs.data || !prs.data.length) return [];
+            const prIds = prs.data.map(r => r.id), poIds = [...new Set(prs.data.map(r => r.po_id))];
+            const [prl, pos] = await Promise.all([
+                client().from("pay_request_lines").select("pay_request_id, po_line_id, entered_as, amount").in("pay_request_id", prIds),
+                client().from("purchase_orders").select("id, po_number, vendor_name").in("id", poIds)
+            ]);
+            if (prl.error || pos.error) return [];
+            const lineIds = [...new Set((prl.data || []).map(l => l.po_line_id))];
+            const pl = lineIds.length ? await client().from("po_lines").select("id, budget_line_id").in("id", lineIds) : { data: [] };
+            const budgetOf = new Map((pl.data || []).map(l => [l.id, l.budget_line_id]));
+            const poById = new Map((pos.data || []).map(p => [p.id, p]));
+            const out = new Map();
+            (prl.data || []).forEach(l => {
+                if (l.entered_as === "retention") return;
+                const pr = prs.data.find(r => r.id === l.pay_request_id);
+                const bl = budgetOf.get(l.po_line_id) || null;
+                const key = pr.id + "|" + (bl || "");
+                if (!out.has(key)) {
+                    const po = poById.get(pr.po_id) || {};
+                    out.set(key, {
+                        id: "pr:" + key, pay_request_id: pr.id, source: "pay_request", vendor_name: po.vendor_name || "Vendor",
+                        invoice_number: `${po.po_number || "PO"} #${pr.request_number}${pr.invoice_number ? " (" + pr.invoice_number + ")" : ""}`,
+                        total_due: 0, invoice_date: (pr.acct_decided_at || pr.submitted_at || "").slice(0, 10), created_at: pr.submitted_at,
+                        paid: pr.status === "paid", budget_line_id: bl, draw_id: pr.draw_id, is_stored_material: false, project_file_id: pr.invoice_file_id
+                    });
+                }
+                out.get(key).total_due = r2(out.get(key).total_due + num(l.amount));
+            });
+            return [...out.values()];
+        } catch (e) {
+            console.warn("[draws] pay requests not loaded:", e);
+            return [];
+        }
     }
 
     function buildState(raw) {
@@ -340,7 +386,13 @@
     // Lock the window's tagged invoices to this draw (best effort — an
     // invoice the person can't edit just stays matched by date).
     async function stampInvoices(state, draw) {
-        const ids = invoiceWindow(state, draw).tagged.filter(i => !i.draw_id).map(i => i.id);
+        const tagged = invoiceWindow(state, draw).tagged.filter(i => !i.draw_id);
+        const ids = tagged.filter(i => i.source !== "pay_request").map(i => i.id);
+        const prIds = [...new Set(tagged.filter(i => i.source === "pay_request").map(i => i.pay_request_id))];
+        if (prIds.length) {
+            const { error } = await client().rpc("pay_requests_stamp_draw", { p_draw_id: draw.id, p_ids: prIds });
+            if (error) console.warn("[draws] couldn't stamp pay requests:", error.message);
+        }
         if (!ids.length) return;
         const { error } = await client().from("project_invoices").update({ draw_id: draw.id }).in("id", ids);
         if (error) console.warn("[draws] couldn't stamp invoices:", error.message);
@@ -352,6 +404,7 @@
     }
 
     async function tagInvoice(invoiceId, lineId) {
+        if (String(invoiceId).startsWith("pr:")) throw new Error("This is a vendor pay request. Set its budget line on the PO's schedule of values (Accounting › Purchase orders).");
         const { data, error } = await client().from("project_invoices").update({ budget_line_id: lineId }).eq("id", invoiceId).select("id");
         if (error) throw error;
         if (!data || !data.length) throw new Error("You don't have permission to edit this invoice.");

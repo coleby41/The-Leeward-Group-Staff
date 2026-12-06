@@ -151,6 +151,9 @@
             catsByCompany.get(key).add(String(tag.category_id));
         });
         const approved = (companiesRes.data || []).filter(c => {
+            // Purchase orders (2026-12-06): everyone else bills against a PO in
+            // the vendor portal. Only vendors allowed to bill without one show here.
+            if (!c.CanBillWithoutPO) return false;
             if (["Name", "Street", "City", "State", "Zip"].some(k => isBlank(c[k]))) return false;
             if (isBlank(c["SSN/FID"]) && !c.W9Exempt) return false;
             if (!c.W9FilePath && !c.W9Exempt) return false;
@@ -337,6 +340,7 @@
             paid: !!paid,
             ...(budgetLineId !== undefined ? { budget_line_id: budgetLineId || null, is_stored_material: !!isStored } : {}),
             project_file_id: fileRow.id,
+            approval_status: "submitted",   // PM, then Accounting (2026-12-06)
             created_by: staffId(),
             created_by_name: staffName()
         }).select("*, project_files(id, file_name, storage_path, bucket)").single();

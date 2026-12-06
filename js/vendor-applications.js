@@ -216,6 +216,8 @@
         $("vendorAppRejectBtn").textContent = "Reject";
         $("vendorAppApproveBtn").classList.remove("hidden");
         $("vendorAppMergeBox").classList.remove("hidden");
+        if ($("vendorAppNoPo")) $("vendorAppNoPo").checked = false;
+        if ($("vendorAppNoPoRow")) $("vendorAppNoPoRow").classList.remove("hidden");
         setMessage("");
     }
 
@@ -234,7 +236,8 @@
         setMessage("Approving…");
         const mergeId = mergeChoice.get(app.id) || "";
         const target = companies.find(c => String(c.id) === mergeId);
-        const { data, error } = await callAdmin({ action: "approve", application_id: app.id, ...(mergeId ? { merge_company_id: Number(mergeId) } : {}) });
+        const noPo = Boolean($("vendorAppNoPo") && $("vendorAppNoPo").checked);
+        const { data, error } = await callAdmin({ action: "approve", application_id: app.id, can_bill_without_po: noPo, ...(mergeId ? { merge_company_id: Number(mergeId) } : {}) });
         setBusy(false);
         if (error) { setMessage(`Couldn't approve: ${error}`, "error"); return; }
         const done = target ? `${app.legal_name} merged into ${target.Name} (${vendorId(target.id)})` : `${app.legal_name} approved`;
@@ -257,6 +260,7 @@
             $("vendorAppRejectBtn").textContent = "Reject & Email Applicant";
             $("vendorAppApproveBtn").classList.add("hidden");
             $("vendorAppMergeBox").classList.add("hidden");
+            if ($("vendorAppNoPoRow")) $("vendorAppNoPoRow").classList.add("hidden");
             $("vendorAppRejectReason").focus();
             return;
         }

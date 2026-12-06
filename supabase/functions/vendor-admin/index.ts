@@ -1,7 +1,7 @@
 // Vendor Portal -- staff actions (called from the staff portal with the
 // signed-in staff member's session; needs vendors.approve_applications).
 //
-//   { action: "approve", application_id, merge_company_id? }
+//   { action: "approve", application_id, merge_company_id?, can_bill_without_po? }
 //       Creates the vendor (Companies), their contact (Contacts), turns on
 //       the applicant's portal login as the company's account holder, and
 //       emails them a sign-in link.
@@ -51,11 +51,21 @@ async function approve(body: Row, staff: Row) {
     .eq("id", app.id).eq("status", "pending").select("id");
   if (!claimed?.length) return json({ ok: false, error: "Someone else already reviewed this application." }, 409);
 
-  if (body.merge_company_id) return await approveIntoExisting(admin, app, Number(body.merge_company_id), now);
+  // "Can bill without a PO" (2026-12-06): chosen at approval, for rentals,
+  // supply runs, utilities. Changed later only with vendors.no_po.
+  const noPo = body.can_bill_without_po === true;
+  const noPoFields = noPo ? { CanBillWithoutPO: true, CanBillWithoutPOSetBy: staffName, CanBillWithoutPOSetAt: now } : {};
+
+  if (body.merge_company_id) {
+    const res = await approveIntoExisting(admin, app, Number(body.merge_company_id), now);
+    if (res.status === 200 && noPo) await admin.from("Companies").update(noPoFields).eq("id", Number(body.merge_company_id));
+    return res;
+  }
 
   let createdCompanyId: number | null = null;
   try {
     const { data: company, error: companyError } = await admin.from("Companies").insert({
+      ...noPoFields,
       Name: app.legal_name,
       FriendlyName: app.friendly_name,
       Street: app.street,

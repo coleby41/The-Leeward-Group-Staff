@@ -480,9 +480,131 @@ create trigger po_lines_touch before update on public.po_lines
   for each row execute function public.po_touch_updated_at();
 
 
+-- ----------------------------------------------------------------------------
+-- 9. "Can bill without a PO" -- set at vendor approval (vendor-admin), changed
+--    later only by people with vendors.no_po (Accounting / Super Admin).
+-- ----------------------------------------------------------------------------
+create or replace function public.set_vendor_no_po(p_company_id bigint, p_on boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_name text;
+begin
+  if not public.has_permission('vendors.no_po') then raise exception 'not_allowed'; end if;
+  select coalesce(nullif(trim(full_name), ''), username, 'Staff') into v_name from public.staff_users where auth_user_id = auth.uid();
+  update public."Companies" set "CanBillWithoutPO" = coalesce(p_on, false), "CanBillWithoutPOSetBy" = v_name, "CanBillWithoutPOSetAt" = now()
+   where id = p_company_id;
+end $$;
+revoke all on function public.set_vendor_no_po(bigint, boolean) from public, anon;
+grant execute on function public.set_vendor_no_po(bigint, boolean) to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 10. Invoices with no PO (Accounting › Invoices): PM, then Accounting, like
+--     pay requests. Existing invoices count as approved; new ones start
+--     'submitted'. A budget line is required before Accounting approves.
+-- ----------------------------------------------------------------------------
+alter table public.project_invoices add column if not exists approval_status text not null default 'approved';
+alter table public.project_invoices drop constraint if exists project_invoices_approval_status_check;
+alter table public.project_invoices add constraint project_invoices_approval_status_check
+  check (approval_status in ('submitted', 'pm_approved', 'approved', 'rejected'));
+alter table public.project_invoices add column if not exists pm_decided_by_name text;
+alter table public.project_invoices add column if not exists pm_decided_at timestamptz;
+alter table public.project_invoices add column if not exists acct_decided_by_name text;
+alter table public.project_invoices add column if not exists acct_decided_at timestamptz;
+alter table public.project_invoices add column if not exists reject_note text;
+alter table public.project_invoices add column if not exists source text not null default 'staff';   -- 'staff' | 'vendor_portal'
+alter table public.project_invoices add column if not exists submitted_by_vendor_user uuid;
+alter table public.project_invoices add column if not exists submitted_by_name text;
+
+create or replace function public.invoice_decide(p_id uuid, p_decision text, p_note text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r public.project_invoices;
+  v_name text;
+begin
+  select * into r from public.project_invoices where id = p_id for update;
+  if not found then raise exception 'not_found'; end if;
+  select coalesce(nullif(trim(full_name), ''), username, 'Staff') into v_name from public.staff_users where auth_user_id = auth.uid() and active is not false;
+  if v_name is null then raise exception 'not_allowed'; end if;
+  if p_decision = 'reject' and coalesce(trim(p_note), '') = '' then raise exception 'note_required'; end if;
+
+  if r.approval_status = 'submitted' then
+    if not public.po_can(r.project_id, 'pm_approve') then raise exception 'not_allowed'; end if;
+    if p_decision = 'approve' then
+      update public.project_invoices set approval_status = 'pm_approved', pm_decided_by_name = v_name, pm_decided_at = now(), updated_at = now() where id = p_id;
+    elsif p_decision = 'reject' then
+      update public.project_invoices set approval_status = 'rejected', pm_decided_by_name = v_name, pm_decided_at = now(), reject_note = trim(p_note), updated_at = now() where id = p_id;
+    else raise exception 'bad_decision'; end if;
+  elsif r.approval_status = 'pm_approved' then
+    if not public.po_can(r.project_id, 'acct_approve') then raise exception 'not_allowed'; end if;
+    if p_decision = 'approve' then
+      if r.budget_line_id is null and exists (select 1 from public.budget_lines b where b.project_id = r.project_id) then raise exception 'budget_line_required'; end if;
+      update public.project_invoices set approval_status = 'approved', acct_decided_by_name = v_name, acct_decided_at = now(), updated_at = now() where id = p_id;
+    elsif p_decision = 'reject' then
+      update public.project_invoices set approval_status = 'rejected', acct_decided_by_name = v_name, acct_decided_at = now(), reject_note = trim(p_note), updated_at = now() where id = p_id;
+    else raise exception 'bad_decision'; end if;
+  else
+    raise exception 'wrong_status';
+  end if;
+  select * into r from public.project_invoices where id = p_id;
+  return to_jsonb(r);
+end $$;
+revoke all on function public.invoice_decide(uuid, text, text) from public, anon;
+grant execute on function public.invoice_decide(uuid, text, text) to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 11. Draws: approved / paid pay requests fill "this period" by budget line
+--     (js/draws-core.js). When a draw is submitted, they're stamped with it.
+-- ----------------------------------------------------------------------------
+create or replace function public.pay_requests_stamp_draw(p_draw_id uuid, p_ids uuid[])
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  d public.draws;
+  n integer;
+begin
+  select * into d from public.draws where id = p_draw_id;
+  if not found then raise exception 'not_found'; end if;
+  if not (public.draws_can(d.project_id, 'edit') or public.draws_can(d.project_id, 'submit')) then raise exception 'not_allowed'; end if;
+  update public.pay_requests set draw_id = p_draw_id, updated_at = now()
+   where id = any(p_ids) and project_id = d.project_id and draw_id is null and status in ('approved', 'paid');
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke all on function public.pay_requests_stamp_draw(uuid, uuid[]) from public, anon;
+grant execute on function public.pay_requests_stamp_draw(uuid, uuid[]) to authenticated;
+
+-- People who prepare draws can read approved pay requests (to fill the draw).
+drop policy if exists pay_requests_select_draws on public.pay_requests;
+create policy pay_requests_select_draws on public.pay_requests for select to authenticated
+  using (status in ('approved', 'paid') and public.draws_can(project_id, 'view'));
+drop policy if exists pay_request_lines_select_draws on public.pay_request_lines;
+create policy pay_request_lines_select_draws on public.pay_request_lines for select to authenticated
+  using (exists (select 1 from public.pay_requests r where r.id = pay_request_id and r.status in ('approved', 'paid') and public.draws_can(r.project_id, 'view')));
+drop policy if exists po_lines_select_draws on public.po_lines;
+create policy po_lines_select_draws on public.po_lines for select to authenticated
+  using (exists (select 1 from public.purchase_orders p where p.id = po_id and public.draws_can(p.project_id, 'view')));
+drop policy if exists purchase_orders_select_draws on public.purchase_orders;
+create policy purchase_orders_select_draws on public.purchase_orders for select to authenticated
+  using (public.draws_can(project_id, 'view'));
+
+
 -- ============================================================================
 -- Sanity checks (run after):
 --   select key from public.permissions where key like 'po.%' or key = 'vendors.no_po';   -- 4 rows
+--   select column_name from information_schema.columns
+--    where table_name = 'project_invoices' and column_name = 'approval_status';   -- 1 row
 --   select public.po_access('<a project id>');                -- {"view": true, ...}
 --   select public.next_po_number('<a test project id>');      -- e.g. WBP-PO-0001 (uses a number)
 --   select column_name from information_schema.columns

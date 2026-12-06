@@ -143,6 +143,7 @@
         const waiting = S.prs.filter(r => (r.status === "submitted" && can.pm_approve) || (r.status === "pm_approved" && can.acct_approve)).length;
         const c = $("acctPrCount"); if (c) { c.textContent = waiting; c.hidden = !waiting; }
         const pc = $("acctPoCount"); if (pc) pc.textContent = S.pos.filter(p => !(p.company_id == null && p.title === "Miscellaneous")).length;
+        window.dispatchEvent(new CustomEvent("project-po:loaded", { detail: { data: S, can } }));
     }
 
     /* ===================== PURCHASE ORDERS TAB ===================== */
@@ -200,7 +201,7 @@
             if (editable) actions += `<button type="button" class="auth-button auth-button--secondary" data-po="edit-lines">Edit ${isContract ? "SOV" : "items"}</button>`;
             if (p.status === "draft_sov") actions += `<button type="button" class="auth-button" data-po="send">${isContract ? "Send SOV to vendor" : "Send PO to vendor"}</button>`;
             if (p.status === "sov_sent") actions += `<button type="button" class="auth-button" data-po="send">Resend SOV</button>`;
-            if (p.status === "active") actions += `<button type="button" class="auth-button auth-button--secondary" data-po="adjust">Apply a VPO / change</button><button type="button" class="auth-button auth-button--secondary" data-po="close">Close PO</button>`;
+            if (p.status === "active") actions += `<button type="button" class="auth-button auth-button--secondary" data-po="apply-vpo">Apply a VPO</button><button type="button" class="auth-button auth-button--secondary" data-po="apply-bc">Apply a back charge</button><button type="button" class="dr-linkbtn" data-po="adjust">Other change</button><button type="button" class="dr-linkbtn" data-po="close">Close PO</button>`;
             if (["draft_sov", "sov_sent"].includes(p.status) && !p.prs.length) actions += `<button type="button" class="dr-linkbtn dr-danger" data-po="void">Void</button>`;
         }
         const ret = Number(p.retainage_pct);
@@ -923,6 +924,8 @@
         else if (a === "edit-lines" && p) openLineEditor(p);
         else if (a === "send" && p) sendPo(p);
         else if (a === "adjust" && p) openAdjust(p);
+        else if (a === "apply-vpo" && window.POApply) window.POApply.pick(project.id, "vpo");
+        else if (a === "apply-bc" && window.POApply) window.POApply.pick(project.id, "bc");
         else if (a === "close" && p) { if (confirm(`Close ${p.po_number}? The vendor can't bill it after this.`)) setStatus(p, { status: "closed" }, "PO closed."); }
         else if (a === "void" && p) { if (confirm(`Void ${p.po_number}? It stays on record but can't be used.`)) setStatus(p, { status: "void" }, "PO voided."); }
         else if (a === "open-pr") { openPrId = b.dataset.id; if (window.AccountingTabs) window.AccountingTabs.show("payreq"); renderPRs(); window.scrollTo({ top: 0 }); }

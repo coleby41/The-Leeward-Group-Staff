@@ -1124,6 +1124,12 @@
                 <p class="auth-inline-copy" id="vendorAppMergeNote"></p>
             </div>
 
+            <!-- Purchase orders (2026-12-06): most vendors only bill against a PO. -->
+            <label class="delete-confirm-checkbox-row" id="vendorAppNoPoRow" style="margin-top: 12px;">
+                <input type="checkbox" id="vendorAppNoPo">
+                <span><strong>Can bill without a PO</strong> — for rentals, supply runs and utilities. Their invoices still go to the PM, then Accounting. Only Accounting can change this later.</span>
+            </label>
+
             <div class="vendor-app-reject hidden" id="vendorAppRejectBox">
                 <label class="auth-field">
                     Reason (optional — included in the email to the applicant)
