@@ -55,6 +55,7 @@ async function initManagerPortal(profile) {
   await loadTeamTimesheets();
   renderTeamPeriodLabel();
   renderTeamCards();
+  loadTeamTimeOff();
 }
 
 async function loadStaffDirectory() {
@@ -209,13 +210,14 @@ async function renderReviewTimesheet(emp) {
           <td>${r.clock_out || '—'}</td>
           <td>${Number(r.regular_hours || 0).toFixed(2)}</td>
           <td>${Number(r.overtime_hours || 0).toFixed(2)}</td>
+          <td>${Number(r.pto_hours || 0).toFixed(2)}</td>
           <td>${escapeHtml(r.notes || '')}</td>
         </tr>
       `).join('');
     }
   }
 
-  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0), 0);
+  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0) + Number(r.pto_hours || 0), 0); // PTO counts toward the total (Time Clock, 2026-12-07)
   if (totalEl) totalEl.textContent = `Status: ${ts.status} · Total hours: ${totalHours.toFixed(2)}`;
 
   if (actionsEl) {
@@ -358,3 +360,80 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 });
+
+
+/* ===========================
+   TIME OFF REQUESTS (2026-12-07)
+   Pending + upcoming requests from your direct reports. Approve / Decline
+   calls decide_time_off() (sql/supabase-time-off-setup.sql), which also
+   takes approved PTO off their balance, writes it into their timecard and
+   notifies them.
+=========================== */
+let teamTimeOff = [];
+
+async function loadTeamTimeOff() {
+  const myId = managerProfile?.id;
+  const reportIds = staffDirectory.filter(s => s.manager_id === myId).map(s => s.id);
+  const list = document.getElementById('teamTimeOffList');
+  if (!list) return;
+  if (!reportIds.length) { teamTimeOff = []; renderTeamTimeOff(); return; }
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const { data, error } = await supabaseClient
+    .from('time_off_requests').select('*')
+    .in('staff_id', reportIds)
+    .in('status', ['Pending', 'Approved'])
+    .gte('end_date', todayIso)
+    .order('start_date', { ascending: true });
+  if (error) console.error('Failed to load team time off (run sql/supabase-time-off-setup.sql?):', error);
+  teamTimeOff = data || [];
+  renderTeamTimeOff();
+}
+
+function toRange(a, b) {
+  const f = (iso) => ppParseDate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return a === b ? f(a) : `${f(a)} – ${f(b)}`;
+}
+
+function renderTeamTimeOff() {
+  const list = document.getElementById('teamTimeOffList');
+  const empty = document.getElementById('teamTimeOffEmpty');
+  const chip = document.getElementById('timeOffPendingChip');
+  const pending = teamTimeOff.filter(r => r.status === 'Pending');
+  if (chip) chip.textContent = `${pending.length} waiting`;
+  if (!teamTimeOff.length) { list.innerHTML = ''; empty.style.display = 'block'; return; }
+  empty.style.display = 'none';
+  const canDecide = managerCan('manager.approve_reject_timesheets');
+  list.innerHTML = teamTimeOff.map(r => `
+    <div class="to-row" data-to-row="${r.id}">
+      <div class="to-main">
+        <strong>${escapeHtml(staffName(r.staff_id))}</strong>
+        <span>${escapeHtml(toRange(r.start_date, r.end_date))} · ${escapeHtml(r.kind)} · ${Number(r.hours).toFixed(1)} hrs</span>
+        ${r.note ? `<span class="to-note">“${escapeHtml(r.note)}”</span>` : ''}
+      </div>
+      ${r.status === 'Approved'
+        ? '<span class="status ts-complete">Approved</span>'
+        : (canDecide ? `<div class="to-actions">
+            <button type="button" class="auth-button auth-button--secondary auth-button--sm" onclick="showDeclineBox('${r.id}')">Decline</button>
+            <button type="button" class="auth-button auth-button--sm" onclick="decideTimeOff('${r.id}', true)">Approve</button>
+          </div>` : '<span class="status ts-submitted">Pending</span>')}
+      <div class="to-decline hidden" id="toDecline-${r.id}">
+        <input type="text" maxlength="500" placeholder="Reason (they'll see this)" id="toReason-${r.id}">
+        <button type="button" class="auth-button auth-button--red auth-button--sm" onclick="decideTimeOff('${r.id}', false)">Decline</button>
+      </div>
+    </div>`).join('');
+}
+
+function showDeclineBox(id) {
+  const box = document.getElementById(`toDecline-${id}`);
+  if (box) { box.classList.remove('hidden'); document.getElementById(`toReason-${id}`)?.focus(); }
+}
+
+async function decideTimeOff(id, approve) {
+  const reason = approve ? null : (document.getElementById(`toReason-${id}`)?.value || '').trim();
+  if (!approve && !reason) { window.showToast?.('Add a reason so they know why.'); return; }
+  const { error } = await supabaseClient.rpc('decide_time_off', { p_id: id, p_approve: approve, p_reason: reason });
+  if (error) { console.error('Failed to decide time off:', error); window.showToast?.(error.message || 'Something went wrong.'); return; }
+  window.showToast?.(approve ? 'Approved — it\'s on the calendar.' : 'Declined.');
+  loadTeamTimeOff();
+}

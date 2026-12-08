@@ -404,6 +404,7 @@
         <div class="dash-tabs">
           <button type="button" class="dash-tab active" id="dashTabEmployees" onclick="switchDashboardTab('employees')">Employees</button>
           <button type="button" class="dash-tab" id="dashTabQueue" onclick="switchDashboardTab('queue')">Approved Queue</button>
+          <button type="button" class="dash-tab" id="dashTabYearEnd" onclick="switchDashboardTab('yearend')">Year-end forms</button>
         </div>
 
         <div id="dashPanelEmployees" class="dash-panel">
@@ -421,6 +422,23 @@
             </table>
           </div>
           <div id="approvedQueueEmpty" class="empty-state" style="display:none;">Nothing waiting on Accounting right now.</div>
+        </div>
+
+        <!-- Year-end forms (2026-12-07): upload each person's W-2 / 1099
+             PDF. Sending puts it in their My info, shows a banner on their
+             Time Clock until they open it, and notifies them. -->
+        <div id="dashPanelYearEnd" class="dash-panel" style="display:none;">
+          <div class="ye-bar">
+            <label class="auth-field ye-year">Tax year <select id="yearEndYear"></select></label>
+            <p class="card-subtitle" id="yearEndSummary"></p>
+          </div>
+          <div class="table-wrap">
+            <table class="dash-queue-table">
+              <thead><tr><th>Employee</th><th>Form</th><th>Status</th><th></th></tr></thead>
+              <tbody id="yearEndBody"></tbody>
+            </table>
+          </div>
+          <p class="card-subtitle">W-2 for employees, 1099-NEC for contractors (from their employment type). Choosing a PDF sends it right away.</p>
         </div>
       </div>
     </div>
@@ -487,6 +505,10 @@
                 Hourly rate
                 <input type="number" id="editEmployeeRate" min="0" step="0.01">
               </label>
+              <label class="auth-field">
+                PTO balance (hrs)
+                <input type="number" id="editEmployeePto" step="0.5">
+              </label>
             </div>
             <div class="directory-form__row-inline">
               <label class="auth-field">
@@ -519,7 +541,7 @@
           <div class="table-wrap">
             <table class="dash-queue-table" id="employeeDetailEntriesTable">
               <thead>
-                <tr><th>Date</th><th>Clock In</th><th>Clock Out</th><th>Regular</th><th>Overtime</th><th>Notes</th></tr>
+                <tr><th>Date</th><th>Clock In</th><th>Clock Out</th><th>Regular</th><th>Overtime</th><th>PTO</th><th>Notes</th></tr>
               </thead>
               <tbody id="employeeDetailEntriesBody"></tbody>
             </table>

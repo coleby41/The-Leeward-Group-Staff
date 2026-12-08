@@ -301,86 +301,254 @@
 
 
   <main class="main-content">
-    <section class="hero-section">
-      <div>
-        <p class="eyebrow">Company Wide</p>
-        <h1>Staff Finance</h1>
-        <p>Manage your personal financial records and documents.</p>
-      </div>
-    </section>
-
-    <div id="announcementsWrap" style="display:none;margin-bottom:16px;">
-      <div class="card-announcement" id="announcementsCard">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">Announcements</h2>
-            <p class="card-subtitle">Messages from Accounting</p>
-          </div>
-        </div>
-        <div id="announcementsList"></div>
-      </div>
-    </div>
-
-    <div class="metrics-grid">
-      <div class="metric-card-1"><span class="metric-value" id="metricHours">0.0</span><span class="metric-label">Hours this period</span></div>
-      <div class="metric-card-2"><span class="metric-value" id="metricPending">—</span><span class="metric-label">Hourly rate</span></div>
-      <div class="metric-card-3"><span class="metric-value" id="metricDocs">{Documents}</span><span class="metric-label">Documents on file</span></div>
-    </div>
-
-    <div class="card wide-card">
-      <div class="card-header">
+    <!-- Time Clock redesign (2026-12-07): punch in/out with breaks, hours
+         ring, timecard and documents. js/timesheet.js fills it in; styles
+         are the tc- block at the end of css/styles.css. -->
+    <div class="tc-page" id="tcPage" data-tab="clock">
+      <div class="tc-head">
         <div>
-          <h2 class="card-title" id="timesheetTitle">Timesheet</h2>
-          <p class="card-subtitle" id="timesheetSubtitle">Clock in and out each day, then submit for manager approval</p>
+          <p class="tc-kicker">Personal Finance</p>
+          <h1>Time Clock</h1>
         </div>
-        <span class="status ts-not-started" id="timesheetStatusChip">Not Started</span>
+        <div class="tc-head-actions">
+          <div class="tc-tabs" role="tablist" aria-label="Time Clock sections">
+            <button type="button" role="tab" class="tc-tab is-active" data-tab="clock" aria-selected="true"><span class="tc-only-phone">Clock</span><span class="tc-only-desk">Clock &amp; timecard</span></button>
+            <button type="button" role="tab" class="tc-tab" data-tab="timecard" aria-selected="false">Timecard</button>
+            <button type="button" role="tab" class="tc-tab" data-tab="timeoff" aria-selected="false">Time off</button>
+            <button type="button" role="tab" class="tc-tab" data-tab="info" aria-selected="false">My info</button>
+          </div>
+          <button type="button" class="tc-btn tc-btn--ghost tc-only-desk" data-add-hours>Add hours</button>
+          <button type="button" class="tc-btn tc-btn--ghost tc-only-desk" data-request-timeoff>Request time off</button>
+          <button type="button" class="tc-btn tc-btn--primary tc-only-desk" data-submit-timesheet>Submit timesheet</button>
+        </div>
       </div>
 
-      <div id="timesheetNoPayrollMsg" class="empty-state" style="display:none;">You haven't been added to payroll yet — contact Accounting.</div>
-      <div id="timesheetNoPeriodMsg" class="empty-state" style="display:none;">No pay period has been set up yet — contact Accounting.</div>
+      <!-- Year-end form banner: shows until the person opens the form -->
+      <button type="button" class="tc-banner" id="tcYearEndBanner" style="display:none;"></button>
 
+      <div id="announcementsWrap" style="display:none;margin-bottom:16px;">
+        <div class="card-announcement" id="announcementsCard">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Announcements</h2>
+              <p class="card-subtitle">Messages from Accounting</p>
+            </div>
+          </div>
+          <div id="announcementsList"></div>
+        </div>
+      </div>
+
+      <div id="timesheetNoPayrollMsg" class="tc-note" style="display:none;">You haven't been added to payroll yet — contact Accounting.</div>
+      <div id="timesheetNoPeriodMsg" class="tc-note" style="display:none;">No pay period has been set up yet — contact Accounting.</div>
+      <div id="tcSetupNote" class="tc-note" style="display:none;">The Time Clock isn't set up yet. Ask IT to run <code>sql/supabase-timesheet-punches-setup.sql</code>.</div>
       <div id="timesheetCorrectionsBanner" class="correction-banner" style="display:none;"></div>
 
       <div id="timesheetGridWrap" style="display:none;">
-        <p class="card-subtitle" id="timesheetPeriodLabel"></p>
-        <div class="table-wrap">
-          <table class="dash-queue-table">
-            <thead>
-              <tr><th>Date</th><th>Clock In</th><th>Clock Out</th><th>Regular</th><th>Overtime</th><th>Notes</th></tr>
-            </thead>
-            <tbody id="timesheetGridBody"></tbody>
-          </table>
-        </div>
-        <p class="employee-detail-total" id="timesheetGridTotal"></p>
+        <!-- CLOCK -->
+        <section class="tc-panel tc-panel--clock" aria-label="Clock">
+          <div class="tc-clock-grid">
+            <div class="tc-glass tc-clock">
+              <p class="tc-date" id="tcDate"></p>
+              <div class="tc-readout">
+                <div class="tc-readout-item"><span class="tc-big" id="tcStart">—</span><span class="tc-label">Start time</span></div>
+                <div class="tc-readout-item tc-status" id="tcStatus" data-state="out"><span class="tc-status-dot"></span><span class="tc-status-text" id="tcStatusText">Out</span></div>
+                <div class="tc-readout-item"><span class="tc-big tc-num" id="tcDuration">0:00</span><span class="tc-label">Worked today</span></div>
+              </div>
+              <div class="tc-stale" id="tcStale" style="display:none;"></div>
+              <div class="tc-actions" id="tcActions"></div>
+              <p class="tc-hint" id="tcHint"></p>
+            </div>
 
-        <div class="popup-buttons" style="justify-content:flex-start;">
-          <button type="button" class="auth-button auth-button--secondary auth-button--sm" id="saveDraftBtn" onclick="saveTimesheetDraft()">Save Draft</button>
-          <button type="button" class="auth-button auth-button--sm" id="submitTimesheetBtn" onclick="submitTimesheet()">Submit Timesheet</button>
+            <div class="tc-glass tc-hours">
+              <div class="tc-hours-head">
+                <h2>Hours worked</h2>
+                <span class="tc-muted" id="tcPeriodShort"></span>
+              </div>
+              <div class="tc-subtabs" role="tablist" aria-label="Hours range">
+                <button type="button" class="tc-subtab" data-range="day">Today</button>
+                <button type="button" class="tc-subtab is-active" data-range="period">Pay period</button>
+              </div>
+              <div class="tc-ring-row">
+                <div class="tc-ring">
+                  <svg viewBox="0 0 200 200" aria-hidden="true">
+                    <circle cx="100" cy="100" r="80" class="tc-ring-track"/>
+                    <circle cx="100" cy="100" r="80" class="tc-ring-seg tc-ring-seg--reg" id="tcRingReg"/>
+                    <circle cx="100" cy="100" r="80" class="tc-ring-seg tc-ring-seg--ot" id="tcRingOt"/>
+                    <circle cx="100" cy="100" r="80" class="tc-ring-seg tc-ring-seg--pto" id="tcRingPto"/>
+                  </svg>
+                  <div class="tc-ring-center"><span class="tc-ring-total" id="tcRingTotal">0h</span><span class="tc-muted">Total</span></div>
+                </div>
+                <ul class="tc-legend">
+                  <li><span class="tc-key tc-key--reg"></span>Regular <b id="tcLegReg">0.00</b></li>
+                  <li><span class="tc-key tc-key--ot"></span>Overtime <b id="tcLegOt">0.00</b></li>
+                  <li><span class="tc-key tc-key--pto"></span>PTO <b id="tcLegPto">0.00</b></li>
+                  <li class="tc-muted"><span class="status ts-not-started" id="timesheetStatusChip">Not Started</span></li>
+                </ul>
+              </div>
+              <div class="tc-hours-links tc-only-phone">
+                <button type="button" class="tc-link" data-add-hours>Add hours</button>
+                <button type="button" class="tc-link" data-go-tab="timecard">Timecard ›</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TIMECARD -->
+        <section class="tc-panel tc-panel--timecard" aria-label="Timecard">
+          <div class="tc-glass tc-card">
+            <div class="tc-card-head">
+              <div>
+                <h2>Timecard</h2>
+                <p class="tc-muted" id="timesheetPeriodLabel"></p>
+              </div>
+              <p class="tc-totals" id="timesheetGridTotal"></p>
+            </div>
+            <div class="tc-day tc-day--head tc-only-desk" aria-hidden="true">
+              <span>Day</span><span>In</span><span>Out</span><span>Break</span><span class="tc-r">Regular</span><span class="tc-r">Overtime</span><span class="tc-r">PTO</span><span>Note</span><span></span>
+            </div>
+            <div id="timesheetGridBody"></div>
+          </div>
+          <div class="tc-card-actions tc-only-phone">
+            <button type="button" class="tc-btn tc-btn--ghost" data-add-hours>Add hours</button>
+            <button type="button" class="tc-btn tc-btn--primary" data-submit-timesheet>Submit</button>
+          </div>
+          <p id="timesheetMsg" class="auth-message"></p>
+        </section>
+      </div>
+
+      <!-- TIME OFF -->
+      <section class="tc-panel tc-panel--timeoff" aria-label="Time off">
+        <div class="tc-glass tc-card tc-balance">
+          <div class="tc-card-head"><h2>PTO balance</h2><span class="tc-muted" id="tcBalanceYear"></span></div>
+          <div class="tc-balance-grid">
+            <div><span class="tc-balance-num tc-balance-num--avail" id="tcBalAvail">0.0</span><span class="tc-muted">Available hrs</span></div>
+            <div><span class="tc-balance-num tc-balance-num--pending" id="tcBalPending">0.0</span><span class="tc-muted">Pending hrs</span></div>
+            <div><span class="tc-balance-num" id="tcBalUsed">0.0</span><span class="tc-muted">Used this year</span></div>
+          </div>
+          <p class="tc-muted tc-balance-note">Accounting keeps your balance up to date. Approved PTO comes off it.</p>
         </div>
-        <p id="timesheetMsg" class="auth-message"></p>
+        <div class="tc-center"><button type="button" class="tc-punch" data-request-timeoff>Request time off</button></div>
+        <div class="tc-glass tc-card">
+          <div class="tc-card-head"><h2>My requests</h2></div>
+          <div id="tcRequestList"></div>
+        </div>
+      </section>
+
+      <!-- MY INFO -->
+      <section class="tc-panel tc-panel--info" aria-label="My info">
+        <div class="tc-info-grid">
+          <div class="tc-glass tc-card">
+            <div class="tc-card-head"><div><h2>Year-end forms</h2><p class="tc-muted">W-2s and 1099s sent by Accounting</p></div></div>
+            <div id="tcYearEndList"></div>
+          </div>
+          <form class="tc-glass tc-card tc-info-form" id="tcInfoForm">
+            <div class="tc-card-head"><h2>Personal</h2></div>
+            <label class="tc-field">Mobile phone<input type="tel" id="tcInfoPhone" autocomplete="tel"></label>
+            <label class="tc-field">Home address<input type="text" id="tcInfoAddress" autocomplete="street-address"></label>
+            <div class="tc-day-fields">
+              <label class="tc-field">Emergency contact<input type="text" id="tcInfoEmName" placeholder="Name"></label>
+              <label class="tc-field">Their phone<input type="tel" id="tcInfoEmPhone"></label>
+            </div>
+            <p class="auth-message" id="tcInfoMsg"></p>
+            <div><button type="submit" class="tc-btn tc-btn--primary">Save</button></div>
+          </form>
+          <div class="tc-glass tc-card">
+            <div class="tc-card-head"><div><h2>Payroll</h2><p class="tc-muted">New forms go to Accounting to review before payroll uses them</p></div></div>
+            <div class="tc-info-row"><span><b>Tax withholding (W-4)</b><span class="tc-muted" id="tcW4Status">None on file</span></span><label class="tc-link tc-file-btn">Upload new W-4<input type="file" accept="application/pdf,image/*" data-payroll-form="w4" hidden></label></div>
+            <div class="tc-info-row"><span><b>Direct deposit</b><span class="tc-muted" id="tcDdStatus">None on file</span></span><label class="tc-link tc-file-btn">Upload form<input type="file" accept="application/pdf,image/*" data-payroll-form="direct_deposit" hidden></label></div>
+            <p class="tc-muted tc-info-tip">For direct deposit, upload Accounting's form or a voided check. Don't type account numbers anywhere in the portal.</p>
+          </div>
+          <div class="tc-glass tc-card">
+            <div class="tc-card-head"><div><h2>My documents</h2><p class="tc-muted">Pay stubs, forms, and files</p></div></div>
+            <div id="docList"></div>
+            <div id="docEmpty" class="tc-muted tc-empty" style="display:none;">No documents uploaded yet.</div>
+            <div class="tc-upload">
+              <select id="docCategory" aria-label="Kind of document">
+                  <option value="other">Other form</option>
+                  <option value="w4">W-4 Tax Form</option>
+                  <option value="w2">W-2 Tax Form</option>
+                  <option value="1099">1099 Tax Form</option>
+              </select>
+              <input type="file" id="docFile" accept="application/pdf,image/*" aria-label="Choose a file">
+              <button type="button" class="tc-btn tc-btn--primary" onclick="uploadDoc()">Upload</button>
+            </div>
+            <p id="docMsg" class="msg tc-doc-msg"></p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Day popup: punches for one day + overtime / PTO / note. Bottom
+         sheet on phones (slides down to close, no close button). -->
+    <div class="popup-overlay hidden tc-day-overlay" id="tcDayOverlay">
+      <div class="popup tc-day-popup" role="dialog" aria-modal="true" aria-labelledby="tcDayTitle">
+        <div class="tc-day-popup-head">
+          <h2 id="tcDayTitle">Day</h2>
+          <button type="button" class="menu-btn tc-only-desk" id="tcDayClose" aria-label="Close">✕</button>
+        </div>
+        <label class="tc-field tc-field--date" id="tcDayDateWrap">Day
+          <select id="tcDayDate"></select>
+        </label>
+        <div class="tc-day-section">
+          <div class="tc-day-section-head"><span>Times</span><span class="tc-muted" id="tcDayWorked"></span></div>
+          <div id="tcSegList"></div>
+          <div class="tc-seg-add">
+            <button type="button" class="tc-link" id="tcAddWork">+ Add work time</button>
+            <button type="button" class="tc-link" id="tcAddBreak">+ Add break</button>
+          </div>
+        </div>
+        <div class="tc-day-fields">
+          <label class="tc-field">Overtime (hrs)<input type="number" min="0" step="0.25" inputmode="decimal" id="tcDayOt"></label>
+          <label class="tc-field">PTO (hrs)<input type="number" min="0" step="0.25" inputmode="decimal" id="tcDayPto"></label>
+        </div>
+        <label class="tc-field">Note<input type="text" id="tcDayNote" placeholder="Optional"></label>
+        <p class="auth-message" id="tcDayMsg"></p>
+        <div class="popup-buttons">
+          <button type="button" class="auth-button auth-button--secondary" id="tcDayCancel">Cancel</button>
+          <button type="button" class="auth-button" id="tcDaySave">Save</button>
+        </div>
       </div>
     </div>
 
-    <div class="card wide-card">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">My Documents - Not Working</h2>
-          <p class="card-subtitle">Pay stubs, forms, and files</p>
+    <!-- Request time off -->
+    <div class="popup-overlay hidden tc-day-overlay" id="tcReqOverlay">
+      <form class="popup tc-day-popup" role="dialog" aria-modal="true" aria-labelledby="tcReqTitle" id="tcReqForm">
+        <div class="tc-day-popup-head">
+          <h2 id="tcReqTitle">Request time off</h2>
+          <button type="button" class="menu-btn tc-only-desk" id="tcReqClose" aria-label="Close">✕</button>
+        </div>
+        <div class="tc-tabs tc-kind" role="radiogroup" aria-label="Kind of time off">
+          <button type="button" class="tc-tab is-active" data-kind="PTO" aria-pressed="true">PTO</button>
+          <button type="button" class="tc-tab" data-kind="Unpaid" aria-pressed="false">Unpaid</button>
+        </div>
+        <div class="tc-day-fields">
+          <label class="tc-field">From<input type="date" id="tcReqFrom" required></label>
+          <label class="tc-field">To<input type="date" id="tcReqTo" required></label>
+        </div>
+        <label class="tc-field">Hours each day<input type="number" id="tcReqHours" min="0.5" max="24" step="0.5" value="8" inputmode="decimal"></label>
+        <div class="tc-req-sum" id="tcReqSum"></div>
+        <label class="tc-field">Note to your manager<input type="text" id="tcReqNote" placeholder="Optional" maxlength="300"></label>
+        <p class="auth-message" id="tcReqMsg"></p>
+        <div class="popup-buttons">
+          <button type="button" class="auth-button auth-button--secondary" id="tcReqCancel">Cancel</button>
+          <button type="submit" class="auth-button" id="tcReqSend">Send request</button>
+        </div>
+        <p class="tc-muted tc-req-foot">Goes to your manager. Once approved it shows on the calendar and fills PTO on your timecard.</p>
+      </form>
+    </div>
+
+    <!-- Set the punch-out time for a shift left open on an earlier day -->
+    <div class="popup-overlay hidden tc-day-overlay" id="tcFixOverlay">
+      <div class="popup tc-day-popup" role="dialog" aria-modal="true" aria-labelledby="tcFixTitle">
+        <div class="tc-day-popup-head"><h2 id="tcFixTitle">When did you punch out?</h2><button type="button" class="menu-btn tc-only-desk" id="tcFixClose" aria-label="Close">✕</button></div>
+        <p class="tc-muted" id="tcFixText"></p>
+        <label class="tc-field">Punch-out time<input type="time" id="tcFixTime"></label>
+        <p class="auth-message" id="tcFixMsg"></p>
+        <div class="popup-buttons">
+          <button type="button" class="auth-button auth-button--secondary" id="tcFixCancel">Cancel</button>
+          <button type="button" class="auth-button" id="tcFixSave">Save</button>
         </div>
       </div>
-      <div class="doc-list" id="docList"></div>
-      <div id="docEmpty" class="empty-state" style="display:none;">No documents uploaded yet.</div>
-      <div class="upload-row">
-        <select id="docCategory">
-            <option value="w2">W-2 Tax Form</option>
-            <option value="w4">W-4 Tax Form</option>
-            <option value="1099">1099 Tax Form</option>
-            <option value="other">Other Forms</option>
-        </select>
-        <input type="file" id="docFile">
-      </div>
-      <button class="btn secondary" style="margin-top:10px;width:100%;" onclick="uploadDoc()">Upload</button>
-      <p id="docMsg" class="msg"></p>
     </div>
   </main>
 </div>

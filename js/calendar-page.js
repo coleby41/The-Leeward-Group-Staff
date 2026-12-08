@@ -16,7 +16,7 @@
 (function () {
   "use strict";
 
-  const COLORS = { mine: "#085c98", assigned: "#127a68", linked: "#e0702b", tasks: "#7a4fbf", deadlines: "#8a96a3", coi: "#e11d2a" };
+  const COLORS = { mine: "#085c98", assigned: "#127a68", linked: "#e0702b", tasks: "#7a4fbf", deadlines: "#8a96a3", coi: "#e11d2a", timesheets: "#a5661e", timeoff: "#0e8fb0" };
   const LINKED_EXTRA = ["#e0702b", "#c2562a", "#d98f1f", "#b8742f"];
   const REMINDER_CHOICES = [[0, "At start"], [5, "5 min"], [15, "15 min"], [30, "30 min"], [60, "1 hour"], [1440, "1 day"], [10080, "1 week"]];
   const HOUR_PX = 48;
@@ -100,6 +100,8 @@
     list.push({ key: "tasks", name: "Tasks", color: c("tasks", COLORS.tasks), def: COLORS.tasks });
     list.push({ key: "deadlines", name: "Project deadlines", color: c("deadlines", COLORS.deadlines), def: COLORS.deadlines });
     list.push({ key: "coi", name: "COI expirations", color: c("coi", COLORS.coi), def: COLORS.coi });
+    list.push({ key: "timesheets", name: "Timesheets", color: c("timesheets", COLORS.timesheets), def: COLORS.timesheets });
+    list.push({ key: "timeoff", name: "Time off", color: c("timeoff", COLORS.timeoff), def: COLORS.timeoff });
     return list;
   }
   // Which left-panel calendar one of your own events sits on (2026-11-30).
@@ -170,14 +172,19 @@
     const rolls = { tasks: st.overdue_tasks !== false, todos: st.overdue_todos !== false, deadlines: st.overdue_deadlines !== false };
     const fromFor = (kind) => (rolls[kind] ? doneFrom : f);
     const coiDays = Number(st.coi_warn_days) || 0;
-    const [portal, assignedByMe, linked, tasks, todos, projects, coi] = await Promise.all([
+    const [portal, assignedByMe, linked, tasks, todos, projects, coi, periods, myTs, timeOff, people] = await Promise.all([
       window.MyCalendar.load(true).then(() => window.MyCalendar.occurrences(f, t)).catch(() => []),
       sb().from("my_calendar_events").select("*").eq("staff_id", me).eq("organizer_attends", false),
       sb().from("calendar_events_cache").select("id, title, start_time, end_time, location, all_day, account_id").eq("user_id", me).lt("start_time", endIso).gt("end_time", startIso).order("start_time").limit(1500),
       sb().from("tasks").select("id, task_name, due_date").eq("user_id", me).eq("completed", false).gte("due_date", fromFor("tasks")).lte("due_date", t),
       sb().from("project_todo_subitems").select("id, label, due_date, project_id, projects(name)").eq("assigned_to", me).eq("completed", false).gte("due_date", fromFor("todos")).lte("due_date", t),
       sb().from("projects").select("id, name").eq("status", "active"),
-      sb().from("Companies").select("id, Name, COIExpiresOn, COIExempt").gte("COIExpiresOn", f).lte("COIExpiresOn", iso(addD(to, coiDays)))
+      sb().from("Companies").select("id, Name, COIExpiresOn, COIExempt").gte("COIExpiresOn", f).lte("COIExpiresOn", iso(addD(to, coiDays))),
+      // Timesheets + Time off (2026-12-07)
+      sb().from("pay_periods").select("id, start_date, end_date").gte("end_date", f).lte("end_date", t),
+      sb().from("timesheets").select("id, status, submitted_at, payroll_employees!inner(staff_id)").eq("payroll_employees.staff_id", me),
+      sb().from("time_off_requests").select("id, staff_id, kind, start_date, end_date, hours, status").in("status", ["Pending", "Approved"]).lte("start_date", t).gte("end_date", f),
+      sb().from("staff_users_directory").select("id, full_name, username, manager_id")
     ]);
     if (seq !== state.loadSeq) return;
     const items = [];
@@ -232,6 +239,36 @@
         const warn = iso(addD(parseDay(c.COIExpiresOn), -coiDays));
         const was = parseDay(c.COIExpiresOn).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
         if (warn >= f && warn <= t) items.push(dayItem(warn, { key: `cw:${c.id}`, cal: "coi", title: `COI expires in ${coiDays} days · ${c.Name || "Vendor"}`, sub: `Expires ${was}`, href, faded: true }));
+      }
+    });
+    // Timesheets: each pay period's due date (its last day) for people on
+    // payroll, and a check mark on the day you submitted.
+    const onPayroll = !myTs.error && (myTs.data || []).length > 0;
+    if (onPayroll) {
+      const submittedFor = new Set((myTs.data || []).filter((x) => x.submitted_at).map((x) => x.id));
+      (periods.data || []).forEach((p) => items.push(dayItem(p.end_date, { key: `ts:${p.id}`, cal: "timesheets", title: "Timesheet due", sub: "Submit it on Time Clock", href: "/pages/timesheet.html?tab=timecard", faded: submittedFor.size > 0 && (myTs.data || []).some((x) => x.submitted_at && iso(new Date(x.submitted_at)) <= p.end_date && iso(new Date(x.submitted_at)) >= p.start_date) })));
+    }
+    (myTs.data || []).filter((x) => x.submitted_at).forEach((x) => {
+      const d = iso(new Date(x.submitted_at));
+      if (d < f || d > t) return;
+      const at = new Date(x.submitted_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      items.push(dayItem(d, { key: `tss:${x.id}`, cal: "timesheets", title: `✓ Timesheet submitted ${at}`, sub: x.status, href: "/pages/timesheet.html?tab=timecard" }));
+    });
+    // Time off: yours (pending = dashed) and your team's approved days.
+    const names = new Map((people.data || []).map((p) => [p.id, p.full_name || p.username || "Someone"]));
+    const reports = new Set((people.data || []).filter((p) => p.manager_id === me).map((p) => p.id));
+    (timeOff.data || []).forEach((r) => {
+      const mine = r.staff_id === me;
+      if (!mine && !(reports.has(r.staff_id) && r.status === "Approved")) return;
+      for (let d = parseDay(r.start_date < f ? f : r.start_date); iso(d) <= (r.end_date > t ? t : r.end_date); d = addD(d, 1)) {
+        if (d.getDay() === 0 || d.getDay() === 6) continue;
+        items.push(dayItem(iso(d), {
+          key: `to:${r.id}:${iso(d)}`, cal: "timeoff",
+          title: mine ? `${r.kind === "PTO" ? "PTO" : "Unpaid time off"}${r.status === "Pending" ? " · pending" : ""}` : `${names.get(r.staff_id) || "Team"} · out`,
+          sub: mine ? `${r.status} · ${Number(r.hours).toFixed(1)} hrs` : `${r.kind} · approved`,
+          pending: r.status === "Pending", pendingLabel: "Waiting on your manager",
+          href: mine ? "/pages/timesheet.html?tab=timeoff" : "/pages/manage-employees.html"
+        }));
       }
     });
     state.items = items.sort((a, b) => (a.start - b.start) || ((b.overdue ? 1 : 0) - (a.overdue ? 1 : 0)));
@@ -346,7 +383,7 @@
           <button type="button" class="cal-arow ${i.overdue ? "is-overdue" : ""} ${i.pending ? "is-pending" : ""} ${i.faded ? "is-faded" : ""}" style="--c:${colorFor(i.cal)}" data-item="${esc(i.key)}">
             <i aria-hidden="true"></i>
             <span class="cal-arow-time">${i.allDay ? "All day" : `${esc(timeOf(i.start))} – ${esc(timeOf(i.end))}`}</span>
-            <span class="cal-arow-title">${esc(i.title)}${i.pending ? ' <em>Invite</em>' : ""}${i.sub ? `<small>${esc(i.sub)}</small>` : ""}</span>
+            <span class="cal-arow-title">${esc(i.title)}${i.pending ? ` <em>${esc(i.pendingLabel || "Invite")}</em>` : ""}${i.sub ? `<small>${esc(i.sub)}</small>` : ""}</span>
           </button>`).join("")}</div>
       </section>`).join("")}</div>`;
   }
@@ -1322,6 +1359,7 @@
           <li>Portal events show in Google within a few hours, in Apple within about an hour.</li>
           <li>Dashed events are invites you haven't answered yet.</li>
           <li>COI expirations (red) show every vendor's certificate of insurance end date.</li>
+          <li>Timesheets (brown) show each pay period's due date and a ✓ on the day you submitted. Time off (teal) shows your requests (dashed while your manager decides) and your team's approved days off if you're a manager.</li>
         </ul></div>`, "cal-pop--help");
     box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => steps[Number(b.dataset.step)].go()));
   }

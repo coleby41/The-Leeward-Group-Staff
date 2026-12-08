@@ -401,6 +401,8 @@ async function openEmployeeDetailModal(payrollEmployeeId) {
   document.getElementById('editEmployeeDepartment').value = emp.department || '';
   document.getElementById('editEmployeeRate').value = emp.hourly_rate != null ? emp.hourly_rate : '';
   document.getElementById('editEmployeeType').value = emp.employment_type || 'Full-time';
+  const ptoEl = document.getElementById('editEmployeePto');
+  if (ptoEl) ptoEl.value = emp.pto_balance_hours != null ? Number(emp.pto_balance_hours) : 0;
   document.getElementById('editEmployeeOvertimeExempt').checked = !!emp.overtime_exempt;
   document.getElementById('employeeDetailToggleActiveBtn').textContent = emp.active ? 'Deactivate' : 'Reactivate';
   const detailMsg = document.getElementById('employeeDetailMsg');
@@ -434,7 +436,9 @@ async function saveEmployeeDetails(event) {
     department: document.getElementById('editEmployeeDepartment').value.trim() || null,
     hourly_rate: rateVal ? Number(rateVal) : null,
     employment_type: document.getElementById('editEmployeeType').value,
-    overtime_exempt: document.getElementById('editEmployeeOvertimeExempt').checked
+    overtime_exempt: document.getElementById('editEmployeeOvertimeExempt').checked,
+    // Accounting types the PTO balance; approved PTO requests take hours off it.
+    pto_balance_hours: Number(document.getElementById('editEmployeePto')?.value) || 0
   }).eq('id', activeEmployeeDetailId);
 
   if (error) {
@@ -537,13 +541,14 @@ async function renderEmployeeDetailTimesheet(emp) {
           <td>${r.clock_out || '—'}</td>
           <td>${Number(r.regular_hours || 0).toFixed(2)}</td>
           <td>${Number(r.overtime_hours || 0).toFixed(2)}</td>
+          <td>${Number(r.pto_hours || 0).toFixed(2)}</td>
           <td>${escapeHtml(r.notes || '')}</td>
         </tr>
       `).join('');
     }
   }
 
-  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0), 0);
+  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0) + Number(r.pto_hours || 0), 0); // PTO counts toward the total (Time Clock, 2026-12-07)
   if (totalEl) totalEl.textContent = `Status: ${ts.status} · Total hours: ${totalHours.toFixed(2)}`;
 
   if (actionsEl) {
@@ -691,16 +696,14 @@ async function refreshAccountingDashboardAfterAction() {
 /* ------------------------------- Approved queue ------------------------------- */
 
 function switchDashboardTab(tab) {
-  const employeesTab = document.getElementById('dashTabEmployees');
-  const queueTab = document.getElementById('dashTabQueue');
-  const employeesPanel = document.getElementById('dashPanelEmployees');
-  const queuePanel = document.getElementById('dashPanelQueue');
-  const showEmployees = tab === 'employees';
-
-  if (employeesTab) employeesTab.classList.toggle('active', showEmployees);
-  if (queueTab) queueTab.classList.toggle('active', !showEmployees);
-  if (employeesPanel) employeesPanel.style.display = showEmployees ? 'block' : 'none';
-  if (queuePanel) queuePanel.style.display = showEmployees ? 'none' : 'block';
+  const tabs = { employees: ['dashTabEmployees', 'dashPanelEmployees'], queue: ['dashTabQueue', 'dashPanelQueue'], yearend: ['dashTabYearEnd', 'dashPanelYearEnd'] };
+  Object.entries(tabs).forEach(([key, [tabId, panelId]]) => {
+    const on = key === tab;
+    document.getElementById(tabId)?.classList.toggle('active', on);
+    const panel = document.getElementById(panelId);
+    if (panel) panel.style.display = on ? 'block' : 'none';
+  });
+  if (tab === 'yearend') loadYearEndForms();
 }
 
 async function loadApprovedQueue() {
@@ -717,7 +720,7 @@ async function loadApprovedQueue() {
     const ids = approvedQueueTimesheets.map(t => t.id);
     const { data: entries, error: entriesError } = await supabaseClient
       .from('timesheet_entries')
-      .select('timesheet_id, regular_hours, overtime_hours')
+      .select('*') // includes pto_hours once the Time Clock SQL has run
       .in('timesheet_id', ids);
     if (entriesError) {
       console.error('Failed to load queue entry totals:', entriesError);
@@ -726,7 +729,7 @@ async function loadApprovedQueue() {
         const prior = approvedQueueHoursByTimesheet.get(e.timesheet_id) || 0;
         approvedQueueHoursByTimesheet.set(
           e.timesheet_id,
-          prior + Number(e.regular_hours || 0) + Number(e.overtime_hours || 0)
+          prior + Number(e.regular_hours || 0) + Number(e.overtime_hours || 0) + Number(e.pto_hours || 0)
         );
       });
     }
@@ -771,4 +774,101 @@ function renderApprovedQueue() {
       </tr>
     `;
   }).join('');
+}
+
+
+/* ===========================
+   YEAR-END FORMS (2026-12-07)
+   One W-2 (employees) or 1099-NEC (contractors) per person per tax year,
+   stored as a staff_documents row in their folder with from_accounting =
+   true. Their Time Clock shows a banner until viewed_at is set.
+=========================== */
+let yearEndDocs = [];
+
+function yearEndFormFor(emp) {
+  return emp.employment_type === 'Contractor' ? { category: '1099', label: '1099-NEC' } : { category: 'w2', label: 'W-2' };
+}
+
+async function loadYearEndForms() {
+  const sel = document.getElementById('yearEndYear');
+  if (sel && !sel.options.length) {
+    // In January the forms are for last year.
+    const y = new Date().getFullYear() - (new Date().getMonth() < 6 ? 1 : 0);
+    sel.innerHTML = [y + 1, y, y - 1, y - 2].map(v => `<option value="${v}" ${v === y ? 'selected' : ''}>${v}</option>`).join('');
+    sel.addEventListener('change', loadYearEndForms);
+  }
+  const year = Number(sel?.value);
+  const { data, error } = await supabaseClient.from('staff_documents').select('*')
+    .eq('from_accounting', true).eq('tax_year', year);
+  if (error) console.error('Failed to load year-end forms (run sql/supabase-time-off-setup.sql?):', error);
+  yearEndDocs = data || [];
+  renderYearEndForms();
+}
+
+function renderYearEndForms() {
+  const body = document.getElementById('yearEndBody');
+  const summary = document.getElementById('yearEndSummary');
+  if (!body) return;
+  const year = Number(document.getElementById('yearEndYear')?.value);
+  const emps = payrollEmployees.slice().sort((a, b) => staffName(a.staff_id).localeCompare(staffName(b.staff_id)));
+  let sent = 0, opened = 0;
+  body.innerHTML = emps.map(emp => {
+    const form = yearEndFormFor(emp);
+    const doc = yearEndDocs.filter(d => d.user_id === emp.staff_id).sort((a, b) => (b.uploaded_at || '').localeCompare(a.uploaded_at || ''))[0];
+    if (doc) sent++;
+    if (doc?.viewed_at) opened++;
+    const when = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const status = !doc ? '<span class="status ts-not-started">Not sent</span>'
+      : doc.viewed_at ? `<span class="status ts-complete">Opened ${when(doc.viewed_at)}</span>`
+      : `<span class="status ts-in-progress">Sent ${when(doc.uploaded_at)} · not opened</span>`;
+    return `<tr>
+      <td>${escapeHtml(staffName(emp.staff_id))}${emp.active ? '' : ' (Inactive)'}</td>
+      <td>${form.label}</td>
+      <td>${status}</td>
+      <td style="text-align:right;white-space:nowrap;">
+        <label class="auth-button auth-button--secondary auth-button--sm ye-upload">${doc ? 'Replace PDF' : `Upload &amp; send ${form.label}`}
+          <input type="file" accept="application/pdf" hidden onchange="sendYearEndForm('${emp.id}', this)">
+        </label>
+      </td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="4">No one on payroll yet.</td></tr>';
+  if (summary) summary.textContent = `${year}: ${sent} of ${emps.length} sent · ${opened} opened`;
+}
+
+async function sendYearEndForm(payrollEmployeeId, input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (file.type !== 'application/pdf') { window.showToast?.('Year-end forms must be a PDF.'); return; }
+  if (file.size > 10 * 1024 * 1024) { window.showToast?.('File is too large (10MB max).'); return; }
+  const emp = payrollEmployees.find(e => e.id === payrollEmployeeId);
+  if (!emp) return;
+  const year = Number(document.getElementById('yearEndYear').value);
+  const form = yearEndFormFor(emp);
+  const me = (window.currentSupabaseProfile || JSON.parse(localStorage.getItem('staffProfile') || 'null'))?.id || null;
+  const name = `${year} ${form.label} - ${staffName(emp.staff_id)}.pdf`;
+  const path = `${emp.staff_id}/${crypto.randomUUID()}-${year}-${form.category}.pdf`;
+
+  const { error: upErr } = await supabaseClient.storage.from('staff-documents').upload(path, file, { contentType: 'application/pdf' });
+  if (upErr) { console.error(upErr); window.showToast?.('Upload failed. Please try again.'); return; }
+
+  // Replacing: take down the old copy for that year.
+  const old = yearEndDocs.filter(d => d.user_id === emp.staff_id);
+  const { error } = await supabaseClient.from('staff_documents').insert({
+    user_id: emp.staff_id, file_name: name, file_path: path, category: form.category,
+    tax_year: year, from_accounting: true, sent_by: me
+  });
+  if (error) { console.error(error); await supabaseClient.storage.from('staff-documents').remove([path]); window.showToast?.('Upload failed. Please try again.'); return; }
+  if (old.length) {
+    await supabaseClient.from('staff_documents').delete().in('id', old.map(d => d.id));
+    await supabaseClient.storage.from('staff-documents').remove(old.map(d => d.file_path));
+  }
+  await supabaseClient.from('notifications').insert({
+    user_id: emp.staff_id,
+    title: `Your ${year} ${form.label} is ready`,
+    message: 'Accounting sent your year-end tax form. Open it from Time Clock › My info.',
+    type: 'timesheet'
+  });
+  window.showToast?.(`${form.label} sent to ${staffName(emp.staff_id)}.`);
+  loadYearEndForms();
 }

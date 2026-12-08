@@ -324,6 +324,20 @@
         <div class="employee-card-grid" id="teamCardGrid"></div>
         <div id="teamCardEmpty" class="empty-state" style="display:none;">No one reports to you yet — ask IT to set your direct reports' Manager field on the Staff Users page.</div>
       </div>
+
+      <!-- Time off requests from your team (2026-12-07). Approve / decline
+           runs decide_time_off() — see sql/supabase-time-off-setup.sql. -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Time off requests</h2>
+            <p class="card-subtitle">Approved time off shows on the calendar and fills PTO on their timecard</p>
+          </div>
+          <span class="chip" id="timeOffPendingChip">0 waiting</span>
+        </div>
+        <div id="teamTimeOffList"></div>
+        <div id="teamTimeOffEmpty" class="empty-state" style="display:none;">No time off requests from your team.</div>
+      </div>
     </div>
   </main>
 
@@ -338,7 +352,7 @@
 
       <div class="table-wrap">
         <table class="dash-queue-table">
-          <thead><tr><th>Date</th><th>Clock In</th><th>Clock Out</th><th>Regular</th><th>Overtime</th><th>Notes</th></tr></thead>
+          <thead><tr><th>Date</th><th>Clock In</th><th>Clock Out</th><th>Regular</th><th>Overtime</th><th>PTO</th><th>Notes</th></tr></thead>
           <tbody id="reviewEntriesBody"></tbody>
         </table>
       </div>
