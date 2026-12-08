@@ -764,7 +764,7 @@ function tcSetTab(tab) {
   if (!page) return;
   if (!['clock', 'timecard', 'timeoff', 'info'].includes(tab)) tab = 'clock';
   page.dataset.tab = tab;
-  page.querySelectorAll('.tc-tab').forEach(b => {
+  page.querySelectorAll('.tc-tab[data-tab]').forEach(b => {
     const on = b.dataset.tab === tab;
     b.classList.toggle('is-active', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -775,7 +775,9 @@ document.addEventListener('click', (e) => {
   const t = e.target;
   const punch = t.closest('[data-punch]');
   if (punch) { tcPunch(punch.dataset.punch); return; }
-  const tab = t.closest('.tc-tab');
+  // Page tabs only (the PTO / Unpaid buttons in the request popup share the
+  // .tc-tab look but have data-kind, not data-tab).
+  const tab = t.closest('.tc-tab[data-tab]');
   if (tab) { tcSetTab(tab.dataset.tab); return; }
   const go = t.closest('[data-go-tab]');
   if (go) { tcSetTab(go.dataset.goTab); return; }
