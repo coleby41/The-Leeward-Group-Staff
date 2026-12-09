@@ -280,7 +280,7 @@ async function handleAwardSplit(body: Row, staffName: string) {
     if (result.ok) {
       emailed++;
       const sentAt = new Date().toISOString();
-      await admin.from("bid_invites").update({ result_emailed_at: sentAt, ...(askCoi ? { coi_requested_at: sentAt, coi_received_at: null } : {}) }).eq("id", invite.id);
+      await admin.from("bid_invites").update({ result_emailed_at: sentAt, ...(askCoi ? { coi_requested_at: sentAt, coi_requested_by_name: "Leeward Systems", coi_received_at: null } : {}) }).eq("id", invite.id);
       if (askCoi) coiRequested++;
     } else {
       failed.push({ company_name: invite.company_name, error: result.error || "Unknown error" });
@@ -354,7 +354,7 @@ async function handleAward(body: Row, staffName: string) {
       emailed++;
       const sentAt = new Date().toISOString();
       // The award email doubles as the COI request (counted only once it's sent).
-      const coiAsked = kind === "awarded" && coiNeeded ? { coi_requested_at: sentAt, coi_received_at: null } : {};
+      const coiAsked = kind === "awarded" && coiNeeded ? { coi_requested_at: sentAt, coi_requested_by_name: "Leeward Systems", coi_received_at: null } : {};
       await admin.from("bid_invites").update({ result_emailed_at: sentAt, ...coiAsked }).eq("id", invite.id);
       if (kind === "awarded" && coiNeeded) coiRequested = true;
     } else {
@@ -379,7 +379,8 @@ async function hasCoiTemplate(admin: any, projectId: unknown): Promise<boolean> 
   return Boolean(data);
 }
 
-async function handleRequestCoi(body: Row) {
+// staffName: who pressed Request COI (shown in the staff COI reminder email).
+async function handleRequestCoi(body: Row, staffName: string) {
   const inviteId = String(body.invite_id || "");
   if (!inviteId) return json({ ok: false, error: "invite_id is required" }, 400);
   const admin = serviceClient();
@@ -398,7 +399,7 @@ async function handleRequestCoi(body: Row) {
   const result = await sendEmail({ to: invite.contact_email, subject: email.subject, html: email.html, text: email.text, replyTo: loaded.pkg.contact_email });
   if (!result.ok) return json({ ok: false, error: result.error || "The email didn't send." }, 502);
   const now = new Date().toISOString();
-  await admin.from("bid_invites").update({ coi_requested_at: now, coi_received_at: null }).eq("id", invite.id);
+  await admin.from("bid_invites").update({ coi_requested_at: now, coi_requested_by_name: staffName, coi_received_at: null }).eq("id", invite.id);
   return json({ ok: true, coi_requested_at: now });
 }
 
@@ -612,7 +613,7 @@ Deno.serve(async (req: Request) => {
     if (action === "preview") return await handlePreview(body);
     if (action === "send") return await handleSend(body);
     if (action === "remind") return await handleRemind(body);
-    if (action === "request_coi") return await handleRequestCoi(body);
+    if (action === "request_coi") return await handleRequestCoi(body, auth.staff.full_name || auth.staff.username || "Staff");
     if (action === "paperwork") return await handlePaperwork(body);
     if (action === "paperwork_decide") return await handlePaperworkDecide(body, auth.staff.full_name || auth.staff.username || "Staff");
     if (action === "award_split") return await handleAwardSplit(body, auth.staff.full_name || auth.staff.username || "Staff");

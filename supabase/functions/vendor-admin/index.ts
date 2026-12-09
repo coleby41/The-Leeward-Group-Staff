@@ -257,7 +257,8 @@ async function recipientFor(admin: Row, companyId: number) {
   return created;
 }
 
-async function requestProjectCoi(body: Row) {
+// staff: who pressed Request COI (shown in the staff COI reminder email).
+async function requestProjectCoi(body: Row, staff: Row) {
   const admin = serviceClient();
   const companyId = Number(body.company_id);
   const projectId = String(body.project_id || "");
@@ -274,7 +275,7 @@ async function requestProjectCoi(body: Row) {
   const mail = renderProjectCoiEmail(lang(user.language), user.name || company.Name, company.Name, project.name, link, TEAM_INVITE_LINK_HOURS);
   const sent = await sendEmail({ to: user.email, subject: mail.subject, html: mail.html, text: mail.text });
   if (!sent.ok) return json({ ok: false, error: sent.error || "The email didn't send." }, 502);
-  await admin.from("vendor_project_assignments").update({ coi_requested_at: new Date().toISOString() }).eq("id", asg.id);
+  await admin.from("vendor_project_assignments").update({ coi_requested_at: new Date().toISOString(), coi_requested_by_name: staff.full_name || staff.username || "Staff" }).eq("id", asg.id);
   return json({ ok: true, sent_to: user.email });
 }
 
@@ -317,7 +318,7 @@ Deno.serve(async (req: Request) => {
   if (auth.error) return auth.error;
 
   try {
-    if (action === "request_project_coi") return await requestProjectCoi(body);
+    if (action === "request_project_coi") return await requestProjectCoi(body, auth.staff);
     if (action === "view_as") return await viewAs(body, auth.staff);
     if (action === "approve") return await approve(body, auth.staff);
     if (action === "reject") return await reject(body, auth.staff);
