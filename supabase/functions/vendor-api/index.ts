@@ -561,7 +561,7 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
   // Round 2: the projects, their COI templates and this vendor's contracts.
   const [projects, templates, contractRows, reviewRows] = projectIds.length
     ? await Promise.all([
-      ctx.admin.from("projects").select("id, name, site_address, site_city, site_state, site_zip").in("id", projectIds),
+      ctx.admin.from("projects").select("id, name, site_address, site_city, site_state, site_zip, cover_photo_url").in("id", projectIds),
       // Leeward's COI template for each project (sample COI with the coverage it needs).
       ctx.admin.from("project_coi_templates").select("project_id, project_file_id, updated_at").in("project_id", projectIds),
       // This vendor's contract on each project (staff upload it on the project's Accounts page).
@@ -637,6 +637,8 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
       id: p.id,
       name: p.name,
       location: [p.site_address, [p.site_city, p.site_state].filter(Boolean).join(", "), p.site_zip].filter(Boolean).join(" "),
+      // Cover photo from the staff Projects page (public project-covers bucket), 2026-12-08.
+      cover_url: /^https:\/\//.test(String(p.cover_photo_url || "")) ? p.cover_photo_url : null,
       scopes: [
         ...mineInv.map((r: Row) => {
           const pkg: Row = pkgById.get(r.package_id) || {};

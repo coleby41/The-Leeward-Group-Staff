@@ -121,6 +121,29 @@ function prOut(r: Row) {
   };
 }
 
+// Money summary for one PO, for the vendor Home page (2026-12-08).
+// paid / paid_this_year: net of paid pay requests. waiting: net of requests
+// Leeward hasn't paid yet. retainage_held: held on billed work, less released.
+// last_paid: the newest paid request. sent_back: the newest request, if Leeward returned it.
+function paySummary(lines: Row[], prs: Row[]) {
+  const year = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
+  const yearOf = (iso: string) => new Date(iso).toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
+  const paid = prs.filter((r) => r.status === "paid");
+  const sum = (list: Row[]) => r2(list.reduce((s, r) => s + Number(r.net_amount || 0), 0));
+  const last = paid.filter((r) => r.paid_at).sort((a, b) => String(b.paid_at).localeCompare(String(a.paid_at)))[0];
+  const newest = prs.length ? prs.reduce((a, b) => (b.request_number > a.request_number ? b : a)) : null;
+  const held = lines.filter((l) => l.is_retention)
+    .reduce((s, l) => s + Object.values(l.release as Row).reduce((t: number, x: Row) => t + Number(x.held || 0), 0), 0);
+  return {
+    paid: sum(paid),
+    paid_this_year: sum(paid.filter((r) => r.paid_at && yearOf(r.paid_at) === year)),
+    waiting: sum(prs.filter((r) => ["submitted", "pm_approved", "approved"].includes(r.status))),
+    retainage_held: r2(held),
+    last_paid: last ? { number: last.request_number, amount: Number(last.net_amount || 0), at: last.paid_at, check_number: last.check_number || null } : null,
+    sent_back: newest && newest.status === "rejected" ? { number: newest.request_number, note: newest.reject_note || "", at: newest.rejected_at || newest.updated_at || null } : null,
+  };
+}
+
 export async function pos(ctx: VendorContext): Promise<Response> {
   if (!ctx.company) return fail("pending_approval", 403);
   const list = await rows(ctx.admin.from("purchase_orders").select("id, project_id, po_number, kind, title, status, retainage_pct, tax_pct, sov_sent_at, sov_accepted_at")
@@ -137,6 +160,8 @@ export async function pos(ctx: VendorContext): Promise<Response> {
       id: p.id, po_number: p.po_number, kind: p.kind, title: p.title, status: p.status, project_id: p.project_id, project_name: names.get(p.project_id) || "",
       current, billed, open_requests: prs.filter((r) => ["submitted", "pm_approved"].includes(r.status)).length,
       needs_you: p.status === "sov_sent" || prs.some((r) => r.status === "rejected" && r.request_number === Math.max(...prs.map((x) => x.request_number))),
+      // Vendor Home (2026-12-08): what's been paid, what's waiting, retainage held.
+      ...paySummary(lines, prs),
     });
   }
   return json({ ok: true, pos: out });
