@@ -22595,3 +22595,23 @@ button.ah-item:hover strong { color: var(--accent-strong); }
 .ye-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 6px 0 12px; }
 .ye-year { flex-direction: row; align-items: center; gap: 8px; }
 .ye-upload { cursor: pointer; display: inline-flex; }
+
+/* ===== Vendor access on project files (2026-12-08, js/vendor-file-access.js) ===== */
+.pf-vendor-access { white-space: nowrap; }
+.pf-vendor-access.is-shared { color: #085c98; border-color: rgba(8,92,152,0.35); background: rgba(8,92,152,0.08); }
+span.pf-vendor-access { cursor: default; }
+.pf-vendor-chip { margin-left: 4px; }
+.popup-overlay > .popup.vfa-popup { width: min(94vw, 520px); max-width: none; max-height: 90vh; overflow-y: auto; }
+.vfa-sub { margin: -4px 0 14px; color: var(--text-soft); font-size: 0.9rem; overflow-wrap: anywhere; }
+.vfa-opts { display: flex; flex-direction: column; gap: 8px; }
+.vfa-opt { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid #e3e8ee; border-radius: 12px; cursor: pointer; background: rgba(255,255,255,0.7); }
+.vfa-opt:has(input:checked) { border-color: #085c98; background: rgba(8,92,152,0.06); }
+.vfa-opt input { margin-top: 3px; accent-color: #085c98; }
+.vfa-opt span { display: flex; flex-direction: column; gap: 2px; }
+.vfa-opt small { color: var(--text-soft); font-size: 0.8rem; }
+.vfa-vendors { margin: 10px 0 0 28px; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.vfa-vendors.hidden { display: none; }
+.vfa-vendor { display: flex; gap: 10px; align-items: center; font-size: 0.9rem; cursor: pointer; }
+.vfa-vendor input { accent-color: #085c98; }
+.vfa-empty, .vfa-note { margin: 0; font-size: 0.8rem; color: var(--text-soft); }
+.vfa-note { margin-top: 14px; }

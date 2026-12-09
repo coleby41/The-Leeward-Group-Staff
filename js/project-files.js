@@ -252,6 +252,36 @@
         return canManageFiles() || String(file.uploaded_by) === String(getFilesStaffId());
     }
 
+    /* ---------- Vendor access (2026-12-08, js/vendor-file-access.js) ----------
+       Which vendors see a folder or file in the Vendor Portal. Project
+       leadership and staff who manage bid invites can change it. */
+    const VFA = () => (window.VendorFileAccess && window.VendorFileAccess.ready ? window.VendorFileAccess : null);
+    function canShareWithVendors() { return Boolean(VFA()) && (canManageFiles() || coiTplManage); }
+    function folderLabelFor(categoryKey, subfolderKey, subSubfolderKey) {
+        const c = window.ProjectFields.findFileCategory(categoryKey);
+        const sf = subfolderKey ? window.ProjectFields.findFileSubfolder(categoryKey, subfolderKey) : null;
+        const ss = subSubfolderKey ? window.ProjectFields.findFileSubSubfolder(categoryKey, subfolderKey, subSubfolderKey) : null;
+        return [c?.label, sf?.label, ss?.label].filter(Boolean).join(" / ");
+    }
+    // "Vendors: All vendors" button next to Upload, for the folder you're in.
+    function mountFolderVendorAccess(actionsEl) {
+        const vfa = VFA();
+        if (!vfa || !selectedCategory || !selectedSubfolder) return;
+        const r = vfa.folderRule(selectedCategory, selectedSubfolder, selectedSubSubfolder);
+        const shared = r.access !== "staff";
+        const text = `Vendor access: ${vfa.summary(r)}`;
+        const el = document.createElement(canShareWithVendors() ? "button" : "span");
+        el.className = `workbook-btn pf-vendor-access ${shared ? "is-shared" : ""}`;
+        if (el.tagName === "BUTTON") el.type = "button";
+        el.textContent = text;
+        el.title = "Which vendors can see this folder in the Vendor Portal";
+        if (el.tagName === "BUTTON") el.addEventListener("click", async () => {
+            const saved = await vfa.openFolder({ category: selectedCategory, subfolder: selectedSubfolder, subSubfolder: selectedSubSubfolder, label: folderLabelFor(selectedCategory, selectedSubfolder, selectedSubSubfolder) });
+            if (saved) { renderMainPanel(); showToastSafe("Vendor access saved", "success"); }
+        });
+        actionsEl.appendChild(el);
+    }
+
     // getFileTypeMeta() moved to project-fields.js (window.ProjectFields)
     // so project-shell.js's sidebar search can show the same Kind label
     // for a file result as the All Files page itself, without a second
@@ -589,6 +619,7 @@
         // uploadFiles()/drag-and-drop so this can't be bypassed either.
         if (children.length) {
             actionsEl.innerHTML = "";
+            mountFolderVendorAccess(actionsEl);
             listEl.innerHTML = "";
             if (emptyEl) {
                 emptyEl.style.display = "block";
@@ -617,6 +648,7 @@
         document.getElementById("filesUploadBtn")?.addEventListener("click", () => {
             document.getElementById("filesUploadInput")?.click();
         });
+        mountFolderVendorAccess(actionsEl);
 
         const files = filesInFolder(selectedCategory, selectedSubfolder, selectedSubSubfolder);
 
@@ -653,13 +685,20 @@
         // can be assembled in whatever order columnLayout.order currently
         // says (see the column-layout block above) instead of a fixed
         // Name/Kind/Added By/Uploaded sequence.
+        // Small "Vendors" chip on files vendors can see.
+        function vendorChip(file) {
+            const vfa = VFA();
+            if (!vfa) return "";
+            const r = vfa.rule(file);
+            return r.access === "staff" ? "" : ` <span class="chip chip--info pf-vendor-chip" title="Visible in the Vendor Portal${r.from === "folder" ? " (from the folder)" : ""}">Vendors: ${escapeHtmlFiles(vfa.summary(r))}</span>`;
+        }
         function fileCellHtml(key, file, meta, isFormFiled) {
             if (key === "name") {
                 return `
                     <div class="all-files-file-name-cell">
                         <span class="file-type-icon file-type-icon--${meta.type}"></span>
                         <div class="all-files-file-name-text">
-                            <div class="all-files-file-name-main">${escapeHtmlFiles(file.file_name)}${coiTpl && String(coiTpl.file.id) === String(file.id) ? ` <span class="chip chip--success">COI template</span>` : ""}</div>
+                            <div class="all-files-file-name-main">${escapeHtmlFiles(file.file_name)}${coiTpl && String(coiTpl.file.id) === String(file.id) ? ` <span class="chip chip--success">COI template</span>` : ""}${vendorChip(file)}</div>
                             ${isFormFiled ? `
                                 <div class="all-files-file-name-sub">
                                     <span class="chip chip--info">Form: ${escapeHtmlFiles(file.form_submissions?.form_title || "submission")}</span>
@@ -696,6 +735,7 @@
                             <button type="button" class="all-files-file-menu-item" data-action="download">Download</button>
                             ${canManage ? `<button type="button" class="all-files-file-menu-item" data-action="rename">Rename</button>` : ""}
                             <button type="button" class="all-files-file-menu-item" data-action="copy-link">Copy link</button>
+                            ${canShareWithVendors() ? `<button type="button" class="all-files-file-menu-item" data-action="vendor-access">Vendor access…</button>` : ""}
                             ${coiTplManage && /\.pdf$/i.test(file.file_name || "") ? (coiTpl && String(coiTpl.file.id) === String(file.id)
                                 ? `<button type="button" class="all-files-file-menu-item" data-action="coi-tpl-unset">Remove as COI template</button>`
                                 : `<button type="button" class="all-files-file-menu-item" data-action="coi-tpl-set">${coiTpl ? "Use as COI template (replaces current)" : "Set as COI template"}</button>`) : ""}
@@ -755,6 +795,11 @@
             row.querySelector('[data-action="download"]')?.addEventListener("click", () => { closeAllFileMenus(); downloadFile(file); });
             row.querySelector('[data-action="rename"]')?.addEventListener("click", () => { closeAllFileMenus(); openRenameFileModal(file); });
             row.querySelector('[data-action="copy-link"]')?.addEventListener("click", () => { closeAllFileMenus(); copyFileLink(file); });
+            row.querySelector('[data-action="vendor-access"]')?.addEventListener("click", async () => {
+                closeAllFileMenus();
+                const saved = await window.VendorFileAccess.openFile(file, folderLabelFor(file.category, file.subfolder, file.sub_subfolder));
+                if (saved) { renderMainPanel(); showToastSafe("Vendor access saved", "success"); }
+            });
             row.querySelector('[data-action="delete"]')?.addEventListener("click", () => { closeAllFileMenus(); openDeleteFileConfirm(file); });
             row.querySelector('[data-action="coi-tpl-set"]')?.addEventListener("click", () => { closeAllFileMenus(); setCoiTemplate(file); });
             row.querySelector('[data-action="coi-tpl-unset"]')?.addEventListener("click", () => { closeAllFileMenus(); unsetCoiTemplate(); });
@@ -1742,7 +1787,8 @@
             loadMyProjectRole(project.id),
             loadFiles(project.id),
             loadProjectForms(),
-            loadCoiTemplate(project.id)
+            loadCoiTemplate(project.id),
+            window.VendorFileAccess ? window.VendorFileAccess.load(project.id) : null
         ]);
 
         document.getElementById("filesLoadingState").style.display = "none";

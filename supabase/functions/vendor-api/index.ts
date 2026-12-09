@@ -20,6 +20,8 @@
 //       current date is what counts for approval (no PDF)
 //   projects                   "My Projects": one folder per awarded project
 //   project { id }             one project folder (awarded scopes, COI status)
+//   shared_files { project_id }            files staff shared with this vendor (folders, New tags)
+//   shared_file_url { project_id, file_id, download? }   short link to one of them
 //   project_coi_upload_url { project_id, file_name }
 //   save_project_coi { project_id, path, file_name, gl_effective_on, gl_expires_on }
 //                 the General Liability policy dates printed on this certificate
@@ -1206,6 +1208,84 @@ async function submitNoPoInvoice(ctx: VendorContext, body: Row) {
   return json({ ok: true });
 }
 
+// ---- Shared project files (2026-12-08) -------------------------------------
+// Staff choose "Vendor access" per folder or file on the project's Files page
+// (supabase-vendor-file-sharing-setup.sql). A vendor sees a file when it's
+// shared with all vendors on the project, or with their company. View and
+// download only; only on unlocked projects.
+
+type Access = { access: string; ids: number[]; label: string | null; at: string | null };
+
+async function sharedFilesFor(ctx: VendorContext, projectId: string): Promise<Row[]> {
+  const [files, folders] = await Promise.all([
+    ctx.admin.from("project_files")
+      .select("id, category, subfolder, sub_subfolder, file_name, created_at, vendor_access, vendor_company_ids, vendor_folder_label, vendor_shared_at")
+      .eq("project_id", projectId),
+    ctx.admin.from("project_folder_vendor_access")
+      .select("category, subfolder, sub_subfolder, access, company_ids, label, updated_at")
+      .eq("project_id", projectId),
+  ]).then((rs) => rs.map(must));
+  const byKey = new Map<string, Access>(folders.map((f: Row) => [
+    `${f.category}|${f.subfolder || ""}|${f.sub_subfolder || ""}`,
+    { access: f.access, ids: (f.company_ids || []).map(Number), label: f.label, at: f.updated_at },
+  ]));
+  const me = Number(ctx.company!.id);
+  const out: Row[] = [];
+  for (const f of files) {
+    let rule: Access | undefined;
+    if (f.vendor_access && f.vendor_access !== "inherit") {
+      const folder = byKey.get(`${f.category}|${f.subfolder || ""}|${f.sub_subfolder || ""}`);
+      rule = { access: f.vendor_access, ids: (f.vendor_company_ids || []).map(Number), label: f.vendor_folder_label || folder?.label || null, at: f.vendor_shared_at };
+    } else {
+      rule = byKey.get(`${f.category}|${f.subfolder || ""}|${f.sub_subfolder || ""}`)
+        || (f.sub_subfolder ? byKey.get(`${f.category}|${f.subfolder || ""}|`) : undefined);
+    }
+    if (!rule) continue;
+    if (!(rule.access === "all" || (rule.access === "some" && rule.ids.includes(me)))) continue;
+    const created = String(f.created_at || "");
+    const shared = rule.at && rule.at > created ? rule.at : created;
+    out.push({ id: f.id, name: f.file_name, folder: rule.label || f.vendor_folder_label || "Files", added_at: created, shared_at: shared });
+  }
+  return out;
+}
+
+async function sharedFiles(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const id = validProjectId(body.project_id);
+  const [project] = id ? await awardedProjects(ctx, id) : [];
+  if (!project) return fail("not_found", 404);
+  if (project.locked) return json({ ok: true, locked: true, folders: [], seen_at: null });
+  const files = await sharedFilesFor(ctx, project.id);
+  const { data: view } = await ctx.admin.from("vendor_file_views").select("seen_at")
+    .eq("company_id", ctx.company!.id).eq("project_id", project.id).maybeSingle();
+  // Opening the list counts as seeing it (not on a staff preview).
+  if (!ctx.readOnly) {
+    await ctx.admin.from("vendor_file_views").upsert({ company_id: ctx.company!.id, project_id: project.id, seen_at: new Date().toISOString() });
+  }
+  const seen = view?.seen_at || null;
+  const groups = new Map<string, Row[]>();
+  files.sort((a, b) => String(b.shared_at).localeCompare(String(a.shared_at))).forEach((f) => {
+    if (!groups.has(f.folder)) groups.set(f.folder, []);
+    groups.get(f.folder)!.push({ ...f, is_new: Boolean(seen) && f.shared_at > seen });
+  });
+  const folders = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([label, list]) => ({ label, files: list }));
+  return json({ ok: true, locked: false, folders, seen_at: seen });
+}
+
+async function sharedFileUrl(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const id = validProjectId(body.project_id);
+  const [project] = id ? await awardedProjects(ctx, id) : [];
+  if (!project || project.locked) return fail("not_found", 404);
+  const fileId = String(body.file_id || "");
+  if (!(await sharedFilesFor(ctx, project.id)).some((f) => f.id === fileId)) return fail("not_found", 404);
+  const { data: file } = await ctx.admin.from("project_files").select("bucket, storage_path, file_name").eq("id", fileId).eq("project_id", project.id).maybeSingle();
+  if (!file) return fail("not_found", 404);
+  const { data, error } = await ctx.admin.storage.from(file.bucket || DOCS_BUCKET).createSignedUrl(file.storage_path, LINK_SECONDS, { download: body.download ? file.file_name : undefined });
+  if (error || !data) throw error || new Error("no url");
+  return json({ ok: true, url: data.signedUrl, name: file.file_name });
+}
+
 const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Response>> = {
   me, set_language: setLanguage, update_me: updateMe, invites, invite, file_url: fileUrl, respond,
   bid_upload_url: bidUploadUrl, submit_bid: submitBid, profile, update_company: updateCompany,
@@ -1214,6 +1294,7 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   save_project_coi: saveProjectCoi, project_file_url: projectFileUrl, sign_contract: signContract, doc_url: docUrl, team_add: teamAdd, team_remove: teamRemove,
   ...PO_ACTIONS,   // purchase orders, SOV review, pay requests (./po.ts, 2026-12-05)
   no_po_invoices: noPoInvoices, no_po_upload_url: noPoUploadUrl, submit_no_po_invoice: submitNoPoInvoice,
+  shared_files: sharedFiles, shared_file_url: sharedFileUrl,   // files staff shared with vendors (2026-12-08)
 };
 
 // Everything that changes data. Refused on a staff preview session.
