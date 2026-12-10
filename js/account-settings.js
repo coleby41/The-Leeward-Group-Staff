@@ -134,6 +134,37 @@
         }).join("");
     }
 
+    // "Your business card, in Apple Wallet" banner (2026-12-09). Shows the
+    // person's own card on a phone. Dismiss hides it on this device.
+    const PROMO_KEY = "bcardPromoHidden";
+    function promoHtml() {
+        let hidden = false;
+        try { hidden = localStorage.getItem(PROMO_KEY) === "1"; } catch (_) { /* fine */ }
+        if (hidden || !window.LeewardCard) return "";
+        const card = window.LeewardCard.cardHtml({
+            name: state.me.full_name || state.me.username, title: state.extra.job_title,
+            photo: photoUrl(), color: "navy",
+        }, { qr: false });
+        return `<section class="bcard-promo" id="bcardPromo" aria-labelledby="bcardPromoTitle">
+            <div class="bcard-promo-text">
+                <span class="bcard-promo-kicker">New in the portal</span>
+                <h2 id="bcardPromoTitle">Your business card, in Apple Wallet</h2>
+                <p>Pick a Leeward color and get a QR code. Anyone who scans it can save your contact in one tap.</p>
+                <div class="bcard-promo-btns">
+                    <a href="/pages/business-card.html" class="auth-button bcard-promo-go">Create my card</a>
+                    <button type="button" class="auth-button auth-button--secondary bcard-promo-hide" id="bcardPromoHide">Dismiss</button>
+                </div>
+            </div>
+            <div class="bcard-promo-phone" aria-hidden="true">
+                <div class="bcard-phone"><div class="bcard-phone-screen">
+                    <div class="bcard-phone-island"></div>
+                    <div class="bcard-phone-head"><span>Wallet</span><i>+</i></div>
+                    <div class="bcard-phone-stack"><div class="bcard-phone-under"></div>${card}</div>
+                </div></div>
+            </div>
+        </section>`;
+    }
+
     function render() {
         const me = state.me, s = state.settings, x = state.extra;
         const groups = window.getSupabaseUserGroups ? window.getSupabaseUserGroups(me) : [];
@@ -146,6 +177,7 @@
             <p class="cal-soft cal-small" id="acctSaved" aria-live="polite">Changes save on their own.</p>
         </div>
         ${state.setupMissing ? `<div class="acct-setup-note">Some settings can't be saved yet. Ask IT to run <code>sql/supabase-account-settings.sql</code>.</div>` : ""}
+        ${promoHtml()}
         <div class="cal-set-layout">
             <nav class="cal-set-nav" aria-label="Settings sections">
                 <a href="#acctProfile">Profile</a>
@@ -153,6 +185,7 @@
                 <a href="#acctCalendar">Calendar</a>
                 <a href="#acctSecurity">Security</a>
                 <a href="#acctPrefs">Preferences</a>
+                <a href="/pages/business-card.html" class="acct-nav-new">Business card <em class="acct-badge">New</em></a>
             </nav>
             <div class="cal-set-body">
 
@@ -303,6 +336,10 @@
         $("#acctSignOutOthers")?.addEventListener("click", signOutOthers);
         $("#acctSigninAlert").addEventListener("change", (e) => saveSettings({ new_signin_alert: e.target.checked }));
         $("#acctStart").addEventListener("change", (e) => saveSettings({ start_page: e.target.value }));
+        $("#bcardPromoHide")?.addEventListener("click", () => {
+            try { localStorage.setItem(PROMO_KEY, "1"); } catch (_) { /* fine */ }
+            $("#bcardPromo")?.remove();
+        });
     }
 
     async function refreshSessions(note) {
