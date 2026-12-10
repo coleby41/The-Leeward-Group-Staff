@@ -20,7 +20,6 @@
     { "source": "/time sheet.html", "destination": "/pages/timesheet" },
     { "source": "/time%20sheet.html", "destination": "/pages/timesheet" },
     { "source": "/venders.html", "destination": "/pages/vendors" },
-    { "source": "/workgroups.html", "destination": "/pages/workgroups" },
-    { "source": "/card/:slug", "destination": "/pages/card" }
+    { "source": "/workgroups.html", "destination": "/pages/workgroups" }
   ]
 }
