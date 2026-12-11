@@ -145,6 +145,8 @@
         updateCount();
     }
 
+    const BUSINESS_TYPES = { llc: "LLC", corporation: "Corporation", s_corporation: "S corporation", partnership: "Partnership", sole_proprietor: "Sole proprietor" };
+
     function renderDetail() {
         const app = applications.find(a => a.id === selectedId);
         $("vendorAppDetail").classList.toggle("hidden", !app);
@@ -152,11 +154,20 @@
         $("vendorAppDetailName").textContent = app.legal_name;
         const rows = [
             ["Friendly name", esc(app.friendly_name || "—")],
-            ["Address", esc([app.street, [app.city, app.state].filter(Boolean).join(", "), app.zip].filter(Boolean).join(" ") || "—")],
-            ["Contact", esc([app.contact_name, app.contact_title, app.contact_email, app.contact_phone].filter(Boolean).join(" · "))],
+            // Two-section request (2026-12-11): company details, where checks go, account holder.
+            ...(app.business_type ? [["Business type", esc(BUSINESS_TYPES[app.business_type] || app.business_type)]] : []),
+            ...(app.company_phone || app.company_email ? [["Company", esc([app.company_phone, app.company_email].filter(Boolean).join(" · "))]] : []),
+            ...(app.website ? [["Website", esc(app.website)]] : []),
+            ["Address", esc([[app.street, app.suite].filter(Boolean).join(", "), [app.city, app.state].filter(Boolean).join(", "), app.zip].filter(Boolean).join(" ") || "—")],
+            ...(app.contact_first_name ? [["Mail checks to", esc(app.mail_to_business !== false ? "The business address"
+                : [app.mail_street, [app.mail_city, app.mail_state].filter(Boolean).join(", "), app.mail_zip].filter(Boolean).join(" "))]] : []),
+            [app.contact_first_name ? "Account holder" : "Contact", esc([app.contact_name, app.contact_title, app.contact_email,
+                app.contact_first_name ? (app.contact_phone ? `Mobile ${app.contact_phone}` : "") : app.contact_phone,
+                app.contact_office_phone ? `Office ${app.contact_office_phone}` : ""].filter(Boolean).join(" · "))],
+            ...(app.contact_first_name ? [["Confirmed", esc([app.attest_authorized ? "Authorized to act for the company" : "", app.attest_accurate ? "Information is accurate" : ""].filter(Boolean).join(" · ") || "—")]] : []),
             ["SSN / FID", `${esc(revealed ? app.ssn_fid : maskTaxId(app.ssn_fid))} <button type="button" class="bid-link-btn" id="vendorAppRevealBtn">${revealed ? "Hide" : "Reveal"}</button>`],
             ["W-9", app.w9_path ? `<button type="button" class="bid-link-btn" id="vendorAppW9Btn">View W-9</button>` : "Missing"],
-            ["COI expires", esc(app.coi_expires_on ? new Date(`${app.coi_expires_on}T00:00:00`).toLocaleDateString("en-US") : "Not given (COIs are collected per vendor later)")],
+            ...(app.coi_expires_on ? [["COI expires", esc(new Date(`${app.coi_expires_on}T00:00:00`).toLocaleDateString("en-US"))]] : []),
             ["Language", app.language === "es" ? "Spanish" : "English"],
             ["Applied", esc(new Date(app.created_at).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }))],
             // Terms of Use accepted on submit (2026-11-11); older applications have none.

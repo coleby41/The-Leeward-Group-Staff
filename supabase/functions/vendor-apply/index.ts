@@ -5,6 +5,10 @@
 //       A one-time upload slot for the applicant's W-9 (company-w9s bucket,
 //       applications/ folder). The portal uploads the PDF straight there.
 //   { action: "submit", ...fields, w9_path, lang }
+//       Two sections (2026-12-11): the vendor application (company, business
+//       address + where checks go, W-9) and the account holder application
+//       (first/last name, title, language, work email, mobile, office phone,
+//       two attestations). Needs sql/supabase-vendor-application-v2.sql.
 //       Saves the application, creates the applicant's (pending) portal
 //       login, emails them a confirmation with a sign-in link, and tells
 //       the staff who approve applications.
@@ -20,6 +24,8 @@ import {
 
 const W9_BUCKET = "company-w9s";
 const MAX_APPLICATIONS_PER_DAY_PER_EMAIL = 3;
+const BUSINESS_TYPES = ["llc", "corporation", "s_corporation", "partnership", "sole_proprietor"];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function w9UploadUrl(body: Row) {
   const name = safeFileName(body.file_name);
@@ -31,6 +37,9 @@ async function w9UploadUrl(body: Row) {
 }
 
 async function submit(body: Row) {
+  const first = clean(body.contact_first_name, 60);
+  const last = clean(body.contact_last_name, 60);
+  const mailHere = body.mail_to_business !== false;
   const f = {
     legal_name: clean(body.legal_name, 200),
     friendly_name: clean(body.friendly_name, 200),
@@ -38,13 +47,27 @@ async function submit(body: Row) {
     city: clean(body.city, 100),
     state: clean(body.state, 2)?.toUpperCase() || null,
     zip: clean(body.zip, 10),
-    contact_name: clean(body.contact_name, 120),
+    business_type: BUSINESS_TYPES.includes(String(body.business_type)) ? String(body.business_type) : null,
+    company_phone: clean(body.company_phone, 40),
+    company_email: normalizeEmail(body.company_email) || null,
+    website: clean(body.website, 200),
+    suite: clean(body.suite, 60),
+    mail_to_business: mailHere,
+    mail_street: mailHere ? null : clean(body.mail_street, 200),
+    mail_city: mailHere ? null : clean(body.mail_city, 100),
+    mail_state: mailHere ? null : clean(body.mail_state, 2)?.toUpperCase() || null,
+    mail_zip: mailHere ? null : clean(body.mail_zip, 10),
+    contact_first_name: first,
+    contact_last_name: last,
+    contact_name: [first, last].filter(Boolean).join(" ") || null,
+    contact_office_phone: clean(body.contact_office_phone, 40),
+    attest_authorized: body.attest_authorized === true,
+    attest_accurate: body.attest_accurate === true,
     contact_title: clean(body.contact_title, 120),
     contact_email: normalizeEmail(body.contact_email),
-    contact_phone: clean(body.contact_phone, 40),
+    contact_phone: clean(body.contact_phone, 40),   // mobile
     ssn_fid: clean(body.ssn_fid, 20),
     w9_path: clean(body.w9_path, 400),
-    coi_expires_on: /^\d{4}-\d{2}-\d{2}$/.test(String(body.coi_expires_on || "")) ? String(body.coi_expires_on) : null,
     language: lang(body.lang),
     // Terms of Use accepted in the popup on Submit (2026-11-11). Version = js/terms.js VERSION.
     terms_version: clean(body.terms_version, 40),
@@ -53,13 +76,18 @@ async function submit(body: Row) {
   };
 
   const missing = Object.entries({
-    legal_name: f.legal_name, friendly_name: f.friendly_name, street: f.street, city: f.city, state: f.state,
-    zip: f.zip, contact_name: f.contact_name, contact_email: f.contact_email, contact_phone: f.contact_phone,
+    legal_name: f.legal_name, friendly_name: f.friendly_name, business_type: f.business_type,
+    company_phone: f.company_phone, company_email: f.company_email,
+    street: f.street, city: f.city, state: f.state, zip: f.zip,
+    ...(mailHere ? {} : { mail_street: f.mail_street, mail_city: f.mail_city, mail_state: f.mail_state, mail_zip: f.mail_zip }),
     ssn_fid: f.ssn_fid, w9_path: f.w9_path,
+    contact_first_name: first, contact_last_name: last, contact_email: f.contact_email, contact_phone: f.contact_phone,
+    attest_authorized: f.attest_authorized, attest_accurate: f.attest_accurate,
   }).filter(([, v]) => !v).map(([k]) => k);
   if (missing.length) return json({ ok: false, error: "missing_fields", fields: missing }, 400);
   if (body.terms_accepted !== true || !f.terms_version) return json({ ok: false, error: "terms_required" }, 400);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.contact_email)) return json({ ok: false, error: "bad_email", fields: ["contact_email"] }, 400);
+  if (!EMAIL_RE.test(f.contact_email)) return json({ ok: false, error: "bad_email", fields: ["contact_email"] }, 400);
+  if (!EMAIL_RE.test(f.company_email!)) return json({ ok: false, error: "bad_email", fields: ["company_email"] }, 400);
   if (!/^[0-9]{9}$/.test(f.ssn_fid!.replace(/[^0-9]/g, ""))) return json({ ok: false, error: "bad_tax_id", fields: ["ssn_fid"] }, 400);
   if (!f.w9_path!.startsWith("applications/") || f.w9_path!.includes("..")) return json({ ok: false, error: "missing_fields", fields: ["w9_path"] }, 400);
 

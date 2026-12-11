@@ -76,6 +76,8 @@ async function approve(body: Row, staff: Row) {
       W9FilePath: app.w9_path,
       W9UpdatedAt: app.w9_path ? app.created_at : null,
       COIExpiresOn: app.coi_expires_on,
+      // Two-section request (2026-12-11; sql/supabase-vendor-application-v2.sql).
+      ...companyExtras(app),
     }).select().single();
     if (companyError) throw companyError;
     createdCompanyId = company.id;
@@ -85,7 +87,7 @@ async function approve(body: Row, staff: Row) {
       Name: app.contact_name,
       Title: app.contact_title,
       Email: app.contact_email,
-      WorkPhone: app.contact_phone,
+      ...contactPhones(app),
     }).select("id").single();
     if (contactError) throw contactError;
 
@@ -127,6 +129,24 @@ async function approve(body: Row, staff: Row) {
 const normName = (v: unknown) => String(v || "").toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
 const blank = (v: unknown) => v === null || v === undefined || String(v).trim() === "";
 
+// Company fields from the two-section request (2026-12-11). Older
+// applications don't have them: everything comes back null.
+function companyExtras(app: Row): Row {
+  return {
+    BusinessType: app.business_type ?? null, Phone: app.company_phone ?? null, Email: app.company_email ?? null,
+    Website: app.website ?? null, Suite: app.suite ?? null,
+    MailStreet: app.mail_street ?? null, MailCity: app.mail_city ?? null, MailState: app.mail_state ?? null, MailZip: app.mail_zip ?? null,
+  };
+}
+
+// The account holder's phones: newer applications have a mobile (contact_phone)
+// plus an optional office phone; older ones only one phone (the work phone).
+function contactPhones(app: Row): Row {
+  return app.contact_first_name
+    ? { MobilePhone: app.contact_phone || null, WorkPhone: app.contact_office_phone || null }
+    : { WorkPhone: app.contact_phone || null };
+}
+
 // Approve onto a vendor already on file. Keeps the vendor's ID and everything
 // on it; the application only fills in blanks.
 async function approveIntoExisting(admin: Row, app: Row, companyId: number, now: string) {
@@ -142,6 +162,8 @@ async function approveIntoExisting(admin: Row, app: Row, companyId: number, now:
   if (blank(company["SSN/FID"]) && app.ssn_fid) patch["SSN/FID"] = app.ssn_fid;
   if (blank(company.W9FilePath) && app.w9_path) Object.assign(patch, { W9FilePath: app.w9_path, W9UpdatedAt: app.created_at });
   if (app.coi_expires_on && (!company.COIExpiresOn || app.coi_expires_on > company.COIExpiresOn)) patch.COIExpiresOn = app.coi_expires_on;
+  // New request fields (2026-12-11) fill only what's blank on file.
+  for (const [k, v] of Object.entries(companyExtras(app))) if (v != null && blank(company[k])) patch[k] = v;
   const before: Row = {};
   Object.keys(patch).forEach((k) => { before[k] = company[k]; });
 
@@ -153,17 +175,17 @@ async function approveIntoExisting(admin: Row, app: Row, companyId: number, now:
     }
 
     // Same person already a contact? (Matched by name only.)
-    const { data: contacts } = await admin.from("Contacts").select("id, Name, Title, Email, WorkPhone").eq("company_id", companyId);
+    const { data: contacts } = await admin.from("Contacts").select("id, Name, Title, Email, WorkPhone, MobilePhone").eq("company_id", companyId);
     let contact = (contacts || []).find((c: Row) => normName(c.Name) && normName(c.Name) === normName(app.contact_name));
     if (contact) {
       const fill: Row = {};
       if (blank(contact.Title) && app.contact_title) fill.Title = app.contact_title;
       if (blank(contact.Email) && app.contact_email) fill.Email = app.contact_email;
-      if (blank(contact.WorkPhone) && app.contact_phone) fill.WorkPhone = app.contact_phone;
+      for (const [k, v] of Object.entries(contactPhones(app))) if (v && blank(contact[k])) fill[k] = v;
       if (Object.keys(fill).length) await admin.from("Contacts").update(fill).eq("id", contact.id);
     } else {
       const { data: created, error } = await admin.from("Contacts").insert({
-        company_id: companyId, Name: app.contact_name, Title: app.contact_title, Email: app.contact_email, WorkPhone: app.contact_phone,
+        company_id: companyId, Name: app.contact_name, Title: app.contact_title, Email: app.contact_email, ...contactPhones(app),
       }).select("id").single();
       if (error) throw error;
       contact = created;
