@@ -22615,3 +22615,11 @@ span.pf-vendor-access { cursor: default; }
 .vfa-vendor input { accent-color: #085c98; }
 .vfa-empty, .vfa-note { margin: 0; font-size: 0.8rem; color: var(--text-soft); }
 .vfa-note { margin-top: 14px; }
+
+/* Project › Accounts — Release to vendor (2026-12-10) */
+.pav-release { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-alt); }
+.pav-release strong { font-size: 0.95rem; color: var(--text); }
+.pav-release .pav-btn-row { margin-top: 4px; }
+.pav-release--ready { border-color: var(--accent); background: var(--accent-soft); }
+.pav-release--done { background: var(--success-soft); }
+.pav-release-ask { margin: 0 0 4px; font-size: 0.84rem; font-weight: 700; color: var(--warning); }

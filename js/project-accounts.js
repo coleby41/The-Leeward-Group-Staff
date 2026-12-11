@@ -19,6 +19,12 @@
    Utility Accounts — water, sewer, electric … (project_utility_accounts)
      with account #, phone, service address, meter #, status and dates.
 
+   Release to vendor (2026-12-10): once Contract, W-9 and COI are done
+     ("Cleared for site"), staff open the project for the vendor in the
+     Vendor Portal (bid-invites "paperwork_release"). Vendors waiting on
+     Leeward can "Request an update" from the portal; that shows here.
+     Needs sql/supabase-vendor-update-requests.sql.
+
    Contract Builder (2026-11-19, js/contract-builder.js): "Generate contract"
      builds Leeward's subcontract from the project + vendor, sends it to the
      Vendor Portal (vendor initials every page + signs), then the project's
@@ -61,6 +67,7 @@
     let vendors = [];          // project_vendors() rows
     let contracts = [];        // project_vendor_contracts rows for this project
     let contractFiles = {};    // project_files rows by id (contract + signed copies)
+    let reviews = new Map();   // project_vendor_reviews by company_id (release + update requests)
     let utilityAccounts = [];
     let openVendorId = null;   // company_id shown in the vendor popup
     let iAmProjectManager = false; // can sign generated contracts for Leeward
@@ -241,6 +248,11 @@
             vendors.forEach(v => { v.contract_exempt = exempt.has(String(v.company_id)); v.coi_exempt_by = exemptBy.get(String(v.company_id)) || null; });
         }
         contracts = cRes.data || [];
+        // Vendor Portal release + "Request an update" (2026-12-10). Staff
+        // without Bid Invites access can't read this; the page still works.
+        const rv = await db().from("project_vendor_reviews").select("*").eq("project_id", currentProject.id);
+        if (rv.error) console.warn("Couldn't load vendor releases:", rv.error.message);
+        reviews = new Map((rv.data || []).map(r => [String(r.company_id), r]));
         // Certificates + work dates (sql/supabase-coi-coverage-setup.sql, 2026-11-30).
         coi = window.CoiCoverage ? await window.CoiCoverage.loadProject(currentProject.id) : { ready: false, certs: new Map(), work: new Map() };
 
@@ -327,6 +339,72 @@
         return `<span class="pav-onsite ${s.yes ? "pav-onsite--yes" : ""}" title="${esc(tip)}">${s.yes ? "Yes" : "No"}</span>`;
     }
 
+    /* ---------- Vendor Portal release (2026-12-10) ---------- */
+
+    const reviewFor = v => reviews.get(String(v.company_id)) || null;
+    const isReleased = v => Boolean(reviewFor(v)?.approved_at);
+    // The vendor asked for an update since Leeward last decided anything.
+    function updateRequested(v) {
+        const r = reviewFor(v);
+        if (!r?.update_requested_at || r.approved_at) return null;
+        if (r.decided_at && r.decided_at > r.update_requested_at) return null;
+        return r.update_requested_at;
+    }
+    const canRelease = () => can("projects.manage_bid_invites");
+    function releaseReady(v) {
+        return !isPending(v) && needsPaperwork(v) && !isReleased(v) && siteClearance(v).yes;
+    }
+
+    function releaseSection(v) {
+        if (isPending(v) || !needsPaperwork(v)) return "";
+        const r = reviewFor(v);
+        const asked = updateRequested(v);
+        const askedNote = asked ? `<p class="pav-release-ask">${esc(r.update_requested_by_name || "The vendor")} asked for an update on ${esc(fmtDay(asked))}.</p>` : "";
+        if (r?.approved_at) {
+            return `<div class="pav-release pav-release--done">
+                <strong>Released to vendor</strong>
+                <p class="pav-note">Opened in their Vendor Portal ${esc(fmtDay(r.approved_at))}${r.decided_by_name ? ` by ${esc(r.decided_by_name)}` : ""}.</p>
+            </div>`;
+        }
+        const site = siteClearance(v);
+        if (!site.yes) {
+            return `<div class="pav-release">${askedNote}
+                <strong>Release to vendor</strong>
+                <p class="pav-note">${site.done ? "Work is marked complete on this project." : `You can release this vendor once the contract, W-9 and COI are done. Still needed: ${esc(site.missing.join(", "))}.`}</p>
+            </div>`;
+        }
+        return `<div class="pav-release pav-release--ready">${askedNote}
+            <strong>Release to vendor</strong>
+            <p class="pav-note">The contract, W-9 and COI are all done. Releasing opens this project in their Vendor Portal and emails them.</p>
+            ${canRelease()
+                ? `<div class="pav-btn-row"><button type="button" class="auth-button" data-release-vendor="${esc(v.company_id)}">Release to vendor</button></div>`
+                : `<p class="pav-note">Ask someone who can manage bid invites to release them.</p>`}
+        </div>`;
+    }
+
+    async function releaseVendor(btn) {
+        if (busy) return;
+        if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Tap again to release"; return; }
+        const v = vendors.find(x => String(x.company_id) === String(btn.dataset.releaseVendor));
+        if (!v) return;
+        busy = true;
+        btn.disabled = true; btn.textContent = "Releasing…";
+        setPopupMessage("");
+        try {
+            const { data, error } = await db().functions.invoke("bid-invites", { body: { action: "paperwork_release", project_id: currentProject.id, company_id: v.company_id } });
+            let message = error?.message;
+            if (error) {
+                try { const payload = await error.context?.json?.(); if (payload?.error) message = payload.error; } catch { /* keep */ }
+            } else if (data && data.ok === false) message = data.error;
+            if (message) { setPopupMessage(`Couldn't release: ${message}`, "error"); renderVendorPopup(); return; }
+            const old = reviewFor(v) || {};
+            reviews.set(String(v.company_id), { ...old, approved_at: data.approved_at, decided_at: data.approved_at, decided_by_name: data.decided_by_name });
+            renderVendors();
+            renderVendorPopup();
+            setPopupMessage(data.emailed ? `Released. ${v.company_name} was emailed that the project is open.` : "Released. The project is open in their Vendor Portal (no portal user to email).", "success");
+        } finally { busy = false; }
+    }
+
     function renderVendors() {
         renderStats();
         $("coiReportBtn")?.classList.toggle("hidden", !(coi.ready && window.CoiReport));
@@ -344,6 +422,8 @@
                     <button type="button" class="pav-name-btn" data-open-vendor="${esc(v.company_id)}">${esc(v.company_name)}</button>
                     <span class="pav-sub">${esc((v.scope || "No scope listed") + due)}</span>
                     ${pending ? `<span class="pav-status pav-status--closed">Pending award</span>` : ""}
+                    ${!pending && updateRequested(v) ? `<span class="pav-status pav-status--moved">Asked for an update</span>` : ""}
+                    ${!pending && releaseReady(v) ? `<span class="pav-status pav-status--active">Ready to release</span>` : ""}
                 </div>
                 ${cell(contractStatus(v))}
                 ${cell(w9Status(v))}
@@ -603,7 +683,7 @@
             pill.textContent = isPending(v) ? "Pending award" : site.done ? "Work complete" : site.yes ? "Cleared for site" : "Not cleared for site";
             pill.className = `pav-site-pill ${isPending(v) || site.done ? "" : site.yes ? "pav-site-pill--yes" : "pav-site-pill--no"}`;
         }
-        $("vendorDocsBody").innerHTML = `<div class="pav-acc-list">${contractSection(v)}${w9Section(v)}${coiSection(v)}</div>`;
+        $("vendorDocsBody").innerHTML = `${releaseSection(v)}<div class="pav-acc-list">${contractSection(v)}${w9Section(v)}${coiSection(v)}</div>`;
         $("contractUploadForm")?.addEventListener("submit", uploadContract);
     }
 
@@ -619,6 +699,7 @@
     function rowMenuItems(v) {
         const items = [{ act: "open", label: "Open details", strong: true }];
         if (isPending(v)) return items.concat([{ divider: true }, { act: "vendor", label: "Open vendor page" }]);
+        if (releaseReady(v) && canRelease()) items.push({ act: "release", label: "Release to vendor" });
         const certs = coi.ready ? certsFor(v) : [];
         const canVerify = can("projects.manage_bid_invites") || can("vendors.add_edit_vendor");
         if (canVerify && certs.some(c => c.status === "pending")) items.push({ act: "review", label: "Review COI" });
@@ -661,6 +742,7 @@
         if (act === "vendor") { window.location.href = `/pages/vendor.html?id=${encodeURIComponent(v.company_id)}`; return; }
         if (act === "open") { openVendorPopup(v.company_id); return; }
         if (act === "contract") { openVendorPopup(v.company_id, "contract"); return; }
+        if (act === "release") { openVendorPopup(v.company_id, null); return; }
         openVendorPopup(v.company_id, "coi");
         if (act === "request") requestCoi(v.awarded_invite_id);
         if (act === "work") coiAction("work");
@@ -1194,6 +1276,8 @@
             if (ca) { setContractNeeded(ca.dataset.contractAction === "needed"); return; }
             const rc = e.target.closest("[data-request-coi]");
             if (rc) { requestCoi(rc.dataset.requestCoi); return; }
+            const rel = e.target.closest("[data-release-vendor]");
+            if (rel) { releaseVendor(rel); return; }
             if (e.target.closest("[data-coi-add]")) { coiAction("add"); return; }
             const cw = e.target.closest("[data-coi-work]");
             if (cw) { coiAction("work"); return; }

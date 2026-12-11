@@ -13,6 +13,9 @@
 //   { action: "paperwork", project_id }          → every vendor on the project and where
 //       their paperwork (contract, W-9, COI) stands, with review decisions
 //   { action: "paperwork_decide", project_id, company_id, items, note? }
+//   { action: "paperwork_release", project_id, company_id }  → Accounts page "Release to vendor"
+//       (2026-12-10): approves everything at once when the contract, W-9 and COI
+//       are all done, even if staff handled the COI on the Accounts page
 //       items: { contract|w9|coi: { decision: "approved"|"returned", note } }.
 //       Only once everything is in. Sends all decisions to the vendor in one
 //       email; the project unlocks for them when every item is approved.
@@ -564,8 +567,19 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
     if (certError && certError.code !== "42P01") throw certError;
   }
 
-  // Email the vendor: the awarded invite contacts who have a portal login,
-  // else the account holder. Each gets a sign-in link to the project.
+  const sent = await emailPaperworkDecision(admin, v, projectId, companyId, decisions, allApproved, generalNote);
+  return json({ ok: true, approved: allApproved, ...sent });
+}
+
+
+// Email the vendor about Leeward's decision: the awarded invite contacts who
+// have a portal login, else the account holder. Each gets a sign-in link.
+async function emailPaperworkDecision(
+  // deno-lint-ignore no-explicit-any
+  admin: any, v: Row, projectId: string, companyId: number,
+  decisions: Record<ItemKey, { decision: "approved" | "returned"; note: string | null }>,
+  allApproved: boolean, generalNote: string | null,
+) {
   const { data: project } = await admin.from("projects").select("id, name").eq("id", projectId).maybeSingle();
   const { data: users } = await admin.from("vendor_users").select("id, email, name, language, role, status").eq("company_id", companyId).eq("status", "active");
   const active = users || [];
@@ -584,7 +598,58 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
     const result = await sendEmail({ to: u.email, subject: mail.subject, html: mail.html, text: mail.text });
     if (result.ok) emailed++; else failed.push(u.email);
   }
-  return json({ ok: true, approved: allApproved, emailed, failed, no_recipient: recipients.length === 0 });
+  return { emailed, failed, no_recipient: recipients.length === 0 };
+}
+
+// Accounts page "Release to vendor" (2026-12-10). Vendors were getting stuck:
+// the portal only unlocks after a Bid Invites review, and a COI that staff
+// uploaded or verified on the Accounts page never counted there. This approves
+// every item at once when the Accounts page shows the vendor cleared:
+//   Contract  signed, not needed, or contract exempt
+//   W-9       on the vendor record, or W-9 exempt
+//   COI       on file through the portal, COI exempt, or a verified COI
+//             (vendor_cois) whose General Liability dates cover today
+async function handlePaperworkRelease(body: Row, staffName: string) {
+  const projectId = String(body.project_id || "");
+  const companyId = Number(body.company_id);
+  if (!projectId || !Number.isFinite(companyId)) return json({ ok: false, error: "project_id and company_id are required" }, 400);
+  const admin = serviceClient();
+  const [v] = await loadPaperwork(admin, projectId, companyId);
+  if (!v) return json({ ok: false, error: "That vendor isn't awarded on this project." }, 404);
+  if (v.state.status === "approved") return json({ ok: false, error: "This vendor is already released." }, 409);
+
+  const done = (key: ItemKey) => v.state.items[key].state === "submitted" || v.state.items[key].state === "exempt";
+  let coiOk = done("coi");
+  if (!coiOk) {
+    const today = new Date().toISOString().slice(0, 10);
+    const { data: certs, error: certError } = await admin.from("vendor_cois")
+      .select("id, project_id, gl_effective_on, gl_expires_on")
+      .eq("company_id", companyId).eq("status", "verified")
+      .lte("gl_effective_on", today).gte("gl_expires_on", today);
+    if (certError && certError.code !== "42P01") throw certError;
+    coiOk = (certs || []).some((c: Row) => !c.project_id || String(c.project_id) === projectId);
+  }
+  const missing = [
+    done("contract") ? null : "the signed contract",
+    done("w9") ? null : "the W-9",
+    coiOk ? null : "a verified COI that covers today",
+  ].filter(Boolean);
+  if (missing.length) return json({ ok: false, error: `Can't release yet. Still needed: ${missing.join(", ")}.` }, 409);
+
+  const now = new Date().toISOString();
+  const { error } = await admin.from("project_vendor_reviews").upsert({
+    project_id: projectId, company_id: companyId,
+    contract_status: "approved", w9_status: "approved", coi_status: "approved",
+    contract_note: null, w9_note: null, coi_note: null, note: null,
+    contract_returned_file_id: null, w9_returned_path: null, coi_returned_file_id: null,
+    last_decision: "approved", decided_at: now, decided_by_name: staffName, approved_at: now,
+    updated_at: now,
+  }, { onConflict: "project_id,company_id" });
+  if (error) throw error;
+
+  const decisions = Object.fromEntries(ITEMS.map((key) => [key, { decision: "approved", note: null }])) as Record<ItemKey, { decision: "approved" | "returned"; note: string | null }>;
+  const sent = await emailPaperworkDecision(admin, v, projectId, companyId, decisions, true, null);
+  return json({ ok: true, approved: true, approved_at: now, decided_by_name: staffName, ...sent });
 }
 
 Deno.serve(async (req: Request) => {
@@ -601,7 +666,7 @@ Deno.serve(async (req: Request) => {
   const action = String(body?.action || "");
   const needed = action === "preview" ? SEND
     : action === "send" ? [SEND, MANAGE]
-    : action === "remind" || action === "award" || action === "award_split" || action === "request_coi" || action === "paperwork_decide" ? MANAGE
+    : action === "remind" || action === "award" || action === "award_split" || action === "request_coi" || action === "paperwork_decide" || action === "paperwork_release" ? MANAGE
     : action === "paperwork" ? [SEND, MANAGE]
     : null;
   if (!needed) return json({ ok: false, error: `Unknown action "${action}"` }, 400);
@@ -616,6 +681,7 @@ Deno.serve(async (req: Request) => {
     if (action === "request_coi") return await handleRequestCoi(body, auth.staff.full_name || auth.staff.username || "Staff");
     if (action === "paperwork") return await handlePaperwork(body);
     if (action === "paperwork_decide") return await handlePaperworkDecide(body, auth.staff.full_name || auth.staff.username || "Staff");
+    if (action === "paperwork_release") return await handlePaperworkRelease(body, auth.staff.full_name || auth.staff.username || "Staff");
     if (action === "award_split") return await handleAwardSplit(body, auth.staff.full_name || auth.staff.username || "Staff");
     return await handleAward(body, auth.staff.full_name || auth.staff.username || "Staff");
   } catch (error) {

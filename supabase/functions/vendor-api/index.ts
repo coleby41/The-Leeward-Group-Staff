@@ -635,6 +635,8 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
         },
         note: pw.note,
         decided_at: pw.decided_at,
+        // "Request an update" (2026-12-10): when the vendor last asked.
+        update_requested_at: (reviewByProject.get(p.id) as Row)?.update_requested_at || null,
       },
       id: p.id,
       name: p.name,
@@ -1286,6 +1288,42 @@ async function sharedFileUrl(ctx: VendorContext, body: Row) {
   return json({ ok: true, url: data.signedUrl, name: file.file_name });
 }
 
+
+// "Request an update" on a locked project (2026-12-10). For a vendor who's
+// waiting on Leeward: rings the bell for the staff who set them up on the
+// project (same people as "ready for review"), linked to the project's
+// Accounts page where staff can Release them. Once a day per project.
+const UPDATE_REQUEST_HOURS = 24;
+async function requestUpdate(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const id = validProjectId(body.project_id);
+  const [project] = id ? await awardedProjects(ctx, id) : [];
+  if (!project) return fail("not_found", 404);
+  if (!project.locked) return fail("already_open", 409);
+  const last = project.review.update_requested_at;
+  if (last && Date.now() - new Date(last).getTime() < UPDATE_REQUEST_HOURS * 3600 * 1000) {
+    return json({ ok: true, already: true, update_requested_at: last });
+  }
+  const now = new Date().toISOString();
+  const who = ctx.user.name || ctx.user.email || companyName(ctx);
+  const { error } = await ctx.admin.from("project_vendor_reviews").upsert({
+    project_id: project.id, company_id: ctx.company!.id,
+    update_requested_at: now, update_requested_by_name: who, updated_at: now,
+  }, { onConflict: "project_id,company_id" });
+  if (error) throw error;
+  const staff = await projectStaff(ctx, project);
+  if (staff.length) {
+    await notifyStaff(ctx.admin, staff, {
+      title: "Vendor asked for an update",
+      message: `${companyName(ctx)} (${who}) asked for an update on their paperwork for ${project.name}. If everything is done, release them on the project's Accounts page.`,
+      type: "vendor_document",
+      link_url: `${STAFF_PORTAL_URL}/pages/project-accounts.html?id=${project.id}`,
+      link_label: "Open Accounts",
+    });
+  }
+  return json({ ok: true, update_requested_at: now, notified: staff.length });
+}
+
 const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Response>> = {
   me, set_language: setLanguage, update_me: updateMe, invites, invite, file_url: fileUrl, respond,
   bid_upload_url: bidUploadUrl, submit_bid: submitBid, profile, update_company: updateCompany,
@@ -1295,13 +1333,14 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   ...PO_ACTIONS,   // purchase orders, SOV review, pay requests (./po.ts, 2026-12-05)
   no_po_invoices: noPoInvoices, no_po_upload_url: noPoUploadUrl, submit_no_po_invoice: submitNoPoInvoice,
   shared_files: sharedFiles, shared_file_url: sharedFileUrl,   // files staff shared with vendors (2026-12-08)
+  request_update: requestUpdate,   // "Request an update" on a locked project (2026-12-10)
 };
 
 // Everything that changes data. Refused on a staff preview session.
 const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
   "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
-  "sign_contract", "team_add", "team_remove",
+  "sign_contract", "team_add", "team_remove", "request_update",
   ...PO_WRITE_ACTIONS, "no_po_upload_url", "submit_no_po_invoice",
 ]);
 
