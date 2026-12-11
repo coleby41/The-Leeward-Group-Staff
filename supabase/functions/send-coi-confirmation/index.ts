@@ -7,6 +7,10 @@
 // are project-wide, not per-function, so nothing extra needs to be
 // configured for this one.
 
+// Email design: "Email Redesign – All Emails" › COI reminders – added /
+// removed (renderStaffEmail, 2026-12-11).
+import { renderStaffEmail } from "../_shared/bid-email.ts";
+
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
 const FROM_EMAIL = Deno.env.get("RESEND_FROM_EMAIL") || "COI Alerts <onboarding@resend.dev>";
 
@@ -46,29 +50,20 @@ Deno.serve(async (req: Request) => {
     ? `You've been removed from COI reminders: ${phaseLabel}`
     : `You're now subscribed to COI reminders: ${phaseLabel}`;
 
-  const text = action === "removed"
-    ? [
-        `You've been removed from automatic vendor Certificate of Insurance (COI) email reminders.`,
-        ``,
-        `Phase: ${phaseLabel}`,
-        ``,
-        `You will no longer get emails for this window. No action needed -- this is just confirming the change.`,
-        ``,
-        `If this wasn't intentional, ask IT or a Super Admin to add you back on the Vendors page -> More Actions -> COI Notifications.`,
-        ``,
-        `This is an automated message from the LeeWard Group staff portal.`,
-      ].join("\n")
-    : [
-        `You've been added to receive automatic vendor Certificate of Insurance (COI) email reminders.`,
-        ``,
-        `Phase: ${phaseLabel}`,
-        ``,
-        `You'll get an email whenever a vendor's COI falls into this window -- no action needed right now, this is just confirming you're on the list.`,
-        ``,
-        `If this doesn't sound right, ask IT or a Super Admin to remove you from the Vendors page -> More Actions -> COI Notifications.`,
-        ``,
-        `This is an automated message from the LeeWard Group staff portal.`,
-      ].join("\n");
+  const removed = action === "removed";
+  const mail = renderStaffEmail({
+    subject,
+    title: removed ? "You are off the COI reminder list" : "You are on the COI reminder list",
+    sub: phaseLabel,
+    paragraphs: [removed
+      ? "You have been removed from the automatic vendor Certificate of Insurance (COI) reminders. You will no longer get emails for this window."
+      : "You have been added to the automatic vendor Certificate of Insurance (COI) reminders. You will get an email whenever a vendor COI falls into this window."],
+    rows: [{ label: "Reminder window", value: phaseLabel }],
+    note: removed
+      ? "If this was not intended, ask IT or a Super Admin to add you back in Vendors › More Actions › COI Notifications."
+      : "If this is not right, ask IT or a Super Admin to update Vendors › More Actions › COI Notifications.",
+    footer: "Sent from the Leeward Group Staff Portal to staff on the COI Notifications list. To change your notifications, ask IT or a Super Admin.",
+  });
 
   try {
     const res = await fetch("https://api.resend.com/emails", {
@@ -80,8 +75,9 @@ Deno.serve(async (req: Request) => {
       body: JSON.stringify({
         from: FROM_EMAIL,
         to: [email],
-        subject,
-        text,
+        subject: mail.subject,
+        html: mail.html,
+        text: mail.text,
       }),
     });
     if (!res.ok) {

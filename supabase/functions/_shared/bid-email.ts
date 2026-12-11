@@ -1,7 +1,10 @@
 // Every email the Vendor Portal / Bid Invites send, in English and Spanish.
-// The design is Coleby's "Bid Letter.html" (blue banner, logo, numbered
-// details block, dark call-to-action box, footer), with every style inlined
-// because most email clients drop <style> blocks.
+// Design: the "Email Redesign – All Emails" canvas (2026-12-11 rollout): a
+// plain white card on light gray, a small label over the title, the message,
+// a details table, one navy button with a note under it, "Thank you, The
+// Leeward Group", and a gray footer. Calm and plain on purpose. Every style
+// is inlined because most email clients drop <style> blocks.
+// renderStaffEmail() is the same design for emails to Leeward staff.
 //
 // Bid emails have one button -- "View Invite & Bid" -- which signs the
 // vendor straight into the Vendor Portal (see vendor-auth: invite_login).
@@ -9,15 +12,13 @@
 import { COMPANY_NAME, escapeHtml, formatMoney } from "./bid-common.ts";
 import { type Lang, PORTAL_URL } from "./vendor-common.ts";
 
-const LOGO_URL = Deno.env.get("BID_EMAIL_LOGO_URL")
-  || "https://mcusercontent.com/4aafb810487cfbd8b27c5065f/images/c495ee80-60b2-0cc2-671e-629ebcb808de.png";
-
-const BLUE = "#2a7fc1";
-const BLUE_DARK = "#1a5f96";
-const INK = "#111314";
-const BODY = "#3a3a3a";
-const FONT = "'Inter', Arial, Helvetica, sans-serif";
-const SERIF = "'Playfair Display', Georgia, serif";
+// "Email Redesign – All Emails" colours.
+const C = {
+  page: "#eceef1", card: "#ffffff", cardLine: "#d9dee4", text: "#1f2a37", ink: "#111a24",
+  muted: "#5b6774", line: "#e3e7ec", navy: "#0b2a43", footBg: "#f6f7f9", foot: "#6b7682", link: "#0b4f82",
+};
+const F = "font-family:Arial,Helvetica,sans-serif";
+const OFFICE_ADDRESS = "PO Box 3579, Wilmington, NC 28406";
 const TZ = "America/New_York";
 
 export interface BidPackageForEmail {
@@ -142,6 +143,14 @@ const S = {
     subjTeam: (c: string) => `You've been added to ${c} on the Leeward Vendor Portal`,
     teamBody: (who: string, c: string) => `${who} added you to <b>${c}</b>'s account on the Leeward Vendor Portal, where you can see bid invites from The Leeward Group and submit bids.`,
     hello: (n: string) => `${n},`,
+    thanks: "Thank you,",
+    portalKicker: "Vendor Portal",
+    dueBy: (when: string) => `Bids due ${when}`,
+    rowProject: "Project", rowPackage: "Bid package", rowScope: "Scope of work", rowSite: "Site address",
+    rowWalk: "Site walkthrough", rowQuestions: "Questions due", rowDue: "Bids due", rowPlans: "Plans & specs", rowContact: "Leeward contact",
+    plansRow: (n: number) => (n === 1 ? "1 file in the Vendor Portal" : `${n} files in the Vendor Portal`),
+    newToPortal: (url: string) => `New to the Vendor Portal? Read the <a href="${url}" style="color:#0b4f82;">Vendor FAQ</a> before you sign in.`,
+    replyNote: "Reply to this email with any questions.",
   },
   es: {
     footerBid: "Recibe este correo porque The Leeward Group invitó a su empresa a presentar una oferta.",
@@ -219,6 +228,14 @@ const S = {
     subjTeam: (c: string) => `Fue agregado a ${c} en el Portal de Proveedores de Leeward`,
     teamBody: (who: string, c: string) => `${who} lo agregó a la cuenta de <b>${c}</b> en el Portal de Proveedores de Leeward, donde puede ver las invitaciones a ofertar de The Leeward Group y presentar ofertas.`,
     hello: (n: string) => `${n}:`,
+    thanks: "Gracias,",
+    portalKicker: "Portal de Proveedores",
+    dueBy: (when: string) => `Ofertas hasta el ${when}`,
+    rowProject: "Proyecto", rowPackage: "Paquete de oferta", rowScope: "Alcance del trabajo", rowSite: "Dirección del sitio",
+    rowWalk: "Visita al sitio", rowQuestions: "Preguntas hasta", rowDue: "Ofertas hasta", rowPlans: "Planos y especificaciones", rowContact: "Contacto de Leeward",
+    plansRow: (n: number) => (n === 1 ? "1 archivo en el Portal de Proveedores" : `${n} archivos en el Portal de Proveedores`),
+    newToPortal: (url: string) => `¿Nuevo en el Portal de Proveedores? Lea las <a href="${url}" style="color:#0b4f82;">Preguntas frecuentes</a> antes de iniciar sesión.`,
+    replyNote: "Responda a este correo si tiene preguntas.",
   },
 };
 
@@ -231,77 +248,71 @@ export function strings(lng: Lang) {
 // ---------------------------------------------------------------------------
 
 function p(html: string, extra = ""): string {
-  return `<p style="margin:0 0 18px;font-family:${FONT};font-size:15px;line-height:1.8;color:${BODY};${extra}">${html.replace(/<b>/g, `<strong style="color:${INK};">`).replace(/<\/b>/g, "</strong>")}</p>`;
+  return `<p style="margin:0 0 16px;${F};font-size:15px;line-height:1.6;color:${C.ink};${extra}">${html.replace(/<b>/g, "<strong>").replace(/<\/b>/g, "</strong>")}</p>`;
 }
 
-function numberedRow(n: number, title: string, bodyHtml: string, last: boolean): string {
-  return `
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-bottom:${last ? 0 : 20}px;">
-    <tr>
-      <td width="30" valign="top" style="padding-right:16px;">
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="30" bgcolor="${BLUE_DARK}" style="background-color:${BLUE_DARK};border-radius:2px;">
-          <tr><td align="center" valign="middle" height="30" style="color:#ffffff;font-family:${FONT};font-size:11px;font-weight:700;">${String(n).padStart(2, "0")}</td></tr>
-        </table>
-      </td>
-      <td valign="top">
-        <p style="margin:0 0 3px;font-family:${FONT};font-size:14px;font-weight:600;color:${INK};">${title}</p>
-        <p style="margin:0;font-family:${FONT};font-size:12.5px;line-height:1.55;color:#555555;">${bodyHtml}</p>
-      </td>
-    </tr>
-  </table>`;
+function greeting(name: string, lng: Lang): string {
+  return `<p style="margin:0 0 16px;${F};font-size:15px;line-height:1.6;color:${C.text};">${escapeHtml(strings(lng).hello(name))}</p>`;
+}
+
+// The label / value table (template: Project, Bid package, ... Bids due).
+function detailsTable(rows: { label: string; value: string; bold?: boolean }[]): string {
+  if (!rows.length) return "";
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;${F};font-size:14px;line-height:1.5;margin:8px 0 8px;">`
+    + rows.map((r, i) => {
+      const bottom = i === rows.length - 1 ? `border-bottom:1px solid ${C.line};` : "";
+      return `<tr><td width="170" valign="top" style="width:170px;padding:11px 12px 11px 0;border-top:1px solid ${C.line};${bottom}color:${C.muted};">${escapeHtml(r.label)}</td>`
+        + `<td valign="top" style="padding:11px 0;border-top:1px solid ${C.line};${bottom}color:${C.text};${r.bold ? "font-weight:700;" : ""}">${r.value}</td></tr>`;
+    }).join("")
+    + `</table>`;
 }
 
 function button(href: string, label: string): string {
-  return `<a href="${escapeHtml(href)}" target="_blank" style="display:inline-block;background-color:${BLUE};border:2px solid ${BLUE};color:#ffffff;font-family:${FONT};font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;text-decoration:none;padding:13px 30px;border-radius:20px;margin:4px 6px;">${label}</a>`;
+  return `<a href="${escapeHtml(href)}" target="_blank" style="display:inline-block;background:${C.navy};color:#ffffff;text-decoration:none;${F};font-size:15px;font-weight:700;padding:14px 28px;border-radius:3px;">${label}</a>`;
 }
 
-function darkBox(label: string, inner: string): string {
-  return `
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:28px 0;">
-    <tr><td align="center" bgcolor="${INK}" style="background-color:${INK};padding:28px 24px;border-radius:15px 0 15px 0;">
-      ${label ? `<p style="margin:0 0 14px;font-family:${FONT};font-size:10px;font-weight:700;letter-spacing:0.22em;text-transform:uppercase;color:${BLUE};">${label}</p>` : ""}
-      ${inner}
-    </td></tr>
-  </table>`;
+// One navy button with a small grey note under it.
+function cta(href: string, label: string, noteHtml: string | null): string {
+  return `<div style="padding:16px 0 8px;">${button(href, label)}`
+    + (noteHtml ? `<p style="margin:14px 0 0;${F};font-size:13px;line-height:1.6;color:${C.muted};">${noteHtml.replace(/<b>/g, "<strong>").replace(/<\/b>/g, "</strong>")}</p>` : "")
+    + `</div>`;
 }
 
-function shell(lng: Lang, bannerText: string, inner: string, footerNote: string): string {
+interface Head { kicker: string; title: string; sub?: string | null }
+
+// The card: label + title (+ subtitle), a rule, the message, the sign-off,
+// then the grey footer (office address + why they got it).
+function shell(lng: Lang, head: Head, inner: string, footerNote: string, signoff = "The Leeward Group"): string {
   const s = strings(lng);
   return `<!DOCTYPE html>
-<html lang="${lng}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escapeHtml(bannerText)} – ${COMPANY_NAME}</title></head>
-<body style="margin:0;padding:0;background-color:#ffffff;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#ffffff;">
-<tr><td align="center" style="padding:32px 12px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:620px;">
-  <tr><td align="center" bgcolor="${BLUE_DARK}" style="background-color:${BLUE_DARK};padding:16px 24px;">
-    <p style="margin:0;font-family:${FONT};font-size:10px;font-weight:700;letter-spacing:0.28em;text-transform:uppercase;color:#ffffff;">&#9670;&nbsp;&nbsp; ${escapeHtml(bannerText)} &nbsp;&nbsp;&#9670;</p>
-  </td></tr>
-  <tr><td style="padding:28px 40px 0;">
-    <img src="${LOGO_URL}" alt="${COMPANY_NAME}" width="540" style="max-width:100%;height:auto;display:block;border:0;">
-  </td></tr>
-  <tr><td style="padding:32px 40px 28px;">
+<html lang="${lng}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escapeHtml(head.title)} – ${COMPANY_NAME}</title></head>
+<body style="margin:0;padding:0;background:${C.page};">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:${C.page};">
+<tr><td align="center" style="padding:40px 12px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background:${C.card};border:1px solid ${C.cardLine};">
+<tr><td style="${F};color:${C.text};">
+  <div style="padding:36px 36px 8px;">
+    <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${C.muted};">${escapeHtml(head.kicker)}</p>
+    <h1 style="margin:0 0 4px;font-size:24px;line-height:1.3;font-weight:700;color:${C.ink};">${escapeHtml(head.title)}</h1>
+    ${head.sub ? `<p style="margin:0;font-size:14px;color:${C.muted};font-weight:700;">${escapeHtml(head.sub)}</p>` : ""}
+    <div style="height:1px;background:${C.line};margin:28px 0;line-height:1px;font-size:0;">&nbsp;</div>
+  </div>
+  <div style="padding:0 36px;">
 ${inner}
-    <p style="margin:28px 0 3px;font-family:${SERIF};font-size:18px;color:${INK};">The Leeward Group LLC</p>
-    <p style="margin:0;font-family:${FONT};font-size:11px;color:${BLUE};letter-spacing:0.1em;text-transform:uppercase;font-weight:600;">${s.tagline}</p>
-  </td></tr>
-  <tr><td align="center" style="padding:24px 40px;border-top:3px solid ${BLUE};">
-    <p style="margin:0 0 12px;font-family:${FONT};font-size:12px;line-height:2;color:#637d8f;">
-      PO Box 3579, Wilmington, NC 28406<br>
-      <a href="tel:9105245130" style="color:${BLUE};text-decoration:none;">910-524-5130</a>&nbsp;&nbsp;&bull;&nbsp;&nbsp;<a href="mailto:Info@theleewardgroup.us" style="color:${BLUE};text-decoration:none;">Info@theleewardgroup.us</a><br>
-      <a href="https://www.theleewardgroup.us" target="_blank" style="color:${BLUE};text-decoration:none;">www.theleewardgroup.us</a>
-    </p>
-    <p style="margin:0;font-family:${FONT};font-size:10px;line-height:1.7;color:#364a57;">&copy; ${new Date().getFullYear()} The Leeward Group LLC. ${s.rights}<br>${footerNote}</p>
-  </td></tr>
+  </div>
+  <div style="padding:28px 36px 36px;">
+    <p style="margin:0 0 4px;font-size:15px;line-height:1.6;">${escapeHtml(s.thanks)}</p>
+    <p style="margin:0;font-size:15px;line-height:1.6;font-weight:700;">${escapeHtml(signoff)}</p>
+  </div>
+  <div style="background:${C.footBg};border-top:1px solid ${C.line};padding:20px 36px;font-size:12px;line-height:1.6;color:${C.foot};">
+    <p style="margin:0 0 6px;">The Leeward Group LLC · ${OFFICE_ADDRESS}</p>
+    <p style="margin:0;">${footerNote}</p>
+  </div>
+</td></tr>
 </table>
 </td></tr></table>
 </body></html>`;
 }
-
-function greeting(name: string, lng: Lang): string {
-  return `<p style="margin:0 0 18px;font-family:${SERIF};font-size:26px;font-weight:700;line-height:1.25;color:${BLUE};">${escapeHtml(strings(lng).hello(name))}</p>`;
-}
-
-const divider = `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="48" height="3" bgcolor="${BLUE}" style="background-color:${BLUE};font-size:0;line-height:0;border-radius:2px;">&nbsp;</td></tr></table><div style="height:24px;line-height:24px;font-size:0;">&nbsp;</div>`;
 
 function stripTags(html: string): string {
   return html.replace(/<br\s*\/?>/g, "\n").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ");
@@ -315,33 +326,29 @@ export function inviteLink(token: string): string {
   return `${PORTAL_URL}/i.html?t=${encodeURIComponent(token)}`;
 }
 
-function detailsBlock(pkg: BidPackageForEmail, fileCount: number, lng: Lang): string {
+function detailsRows(pkg: BidPackageForEmail, fileCount: number, lng: Lang): { label: string; value: string; bold?: boolean }[] {
   const s = strings(lng);
-  const rows: { title: string; body: string }[] = [];
-  rows.push({ title: s.dueLabel, body: escapeHtml(formatWhen(pkg.due_at, lng)) });
+  const rows: { label: string; value: string; bold?: boolean }[] = [
+    { label: s.rowProject, value: escapeHtml(pkg.project_name) },
+    { label: s.rowPackage, value: escapeHtml(pkg.name) },
+  ];
+  if (pkg.scope) rows.push({ label: s.rowScope, value: `<span style="white-space:pre-line;">${escapeHtml(pkg.scope)}</span>` });
+  if (pkg.location) rows.push({ label: s.rowSite, value: escapeHtml(pkg.location) });
   if (pkg.walkthrough_at) {
     rows.push({
-      title: s.walkLabel,
-      body: escapeHtml(formatWhen(pkg.walkthrough_at, lng)) + (pkg.walkthrough_location ? `<br>${escapeHtml(pkg.walkthrough_location)}` : ""),
+      label: s.rowWalk,
+      value: escapeHtml(formatWhen(pkg.walkthrough_at, lng)) + (pkg.walkthrough_location ? `<br><span style="color:${C.muted};">${escapeHtml(pkg.walkthrough_location)}</span>` : ""),
     });
   }
-  if (pkg.location) rows.push({ title: s.locLabel, body: escapeHtml(pkg.location) });
+  if (pkg.questions_due_at) rows.push({ label: s.rowQuestions, value: escapeHtml(formatWhen(pkg.questions_due_at, lng)) });
+  rows.push({ label: s.rowDue, value: escapeHtml(formatWhen(pkg.due_at, lng)), bold: true });
+  if (fileCount) rows.push({ label: s.rowPlans, value: escapeHtml(s.plansRow(fileCount)) });
   rows.push({
-    title: s.contactLabel,
-    body: `${s.name}: ${escapeHtml(pkg.contact_name)}<br>${s.email}: <a href="mailto:${escapeHtml(pkg.contact_email)}" style="color:${BLUE};text-decoration:none;">${escapeHtml(pkg.contact_email)}</a>`
-      + (pkg.contact_phone ? `<br>${s.phone}: ${escapeHtml(pkg.contact_phone)}` : ""),
+    label: s.rowContact,
+    value: `${escapeHtml(pkg.contact_name)}<br><a href="mailto:${escapeHtml(pkg.contact_email)}" style="color:${C.link};">${escapeHtml(pkg.contact_email)}</a>`
+      + (pkg.contact_phone ? `<br>${escapeHtml(pkg.contact_phone)}` : ""),
   });
-  const files = fileCount
-    ? `<p style="margin:22px 0 0;font-family:${FONT};font-size:12.5px;color:#555555;">${escapeHtml(s.plansNote(fileCount))}</p>`
-    : "";
-  return `
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:28px 0;">
-    <tr><td bgcolor="#f4f8fd" style="background-color:#f4f8fd;border-left:4px solid ${BLUE};padding:26px 28px;border-radius:0 10px 10px 0;">
-      <p style="margin:0 0 22px;font-family:${FONT};font-size:10px;font-weight:700;letter-spacing:0.22em;text-transform:uppercase;color:${BLUE_DARK};">${s.detailsHead}</p>
-      ${rows.map((r, i) => numberedRow(i + 1, r.title, r.body, i === rows.length - 1)).join("")}
-      ${files}
-    </td></tr>
-  </table>`;
+  return rows;
 }
 
 export function renderBidEmail(
@@ -361,11 +368,10 @@ export function renderBidEmail(
 
   // The COI PDF is only asked for once a vendor gets the job -- on its own,
   // or as part of the award email.
-  const coiBox = darkBox(s.coiLabel, button(link, s.coiButton)
-    + `<p style="margin:18px 0 0;font-family:${FONT};font-size:13.5px;line-height:1.65;color:#ffffff;">${s.coiNote}</p>`);
+  const coiBox = cta(link, s.coiButton, s.coiNote);
   if (kind === "coi_request") {
     const bodyHtml = p(s.coiIntro(company, pkgName, project)) + p(s.coiAsk);
-    const html = shell(lng, s.bannerCoi, greeting(who, lng) + bodyHtml + coiBox, s.footerBid);
+    const html = shell(lng, { kicker: stripTags(s.bannerCoi), title: pkg.project_name, sub: pkg.name }, greeting(who, lng) + bodyHtml + coiBox, s.footerBid);
     const text = [s.hello(who), "", stripTags(bodyHtml.replace(/<\/p>/g, "\n\n")).trim(), "", s.textCoi, link, "", "The Leeward Group LLC"].join("\n");
     return { subject: s.subjCoi(pkg.project_name, pkg.name), html, text };
   }
@@ -381,7 +387,8 @@ export function renderBidEmail(
       : p(s.resultsBody(pkgName, project)) + p(s.resultsThanks);
     const withCoi = awarded && options.coiRequest;
     const fullBody = withCoi ? bodyHtml + p(s.coiAsk) : bodyHtml;
-    const html = shell(lng, awarded ? s.bannerAward : s.bannerResults, greeting(who, lng) + fullBody + (withCoi ? coiBox : ""), s.footerBid);
+    const html = shell(lng, { kicker: stripTags(awarded ? s.bannerAward : s.bannerResults), title: pkg.project_name, sub: pkg.name },
+      greeting(who, lng) + fullBody + (withCoi ? coiBox : ""), s.footerBid);
     const text = [s.hello(who), "", stripTags(fullBody.replace(/<\/p>/g, "\n\n")).trim(), ...(withCoi ? ["", s.textCoi, link] : []), "", "The Leeward Group LLC"].join("\n");
     return { subject, html, text };
   }
@@ -394,22 +401,18 @@ export function renderBidEmail(
     ? s.introInvite(company, pkgName, project)
     : kind === "reminder_due" ? s.introDue(pkgName, project, escapeHtml(due)) : s.introNo(company, pkgName, project);
 
-  const scope = pkg.scope
-    ? `<p style="margin:0 0 18px;font-family:${FONT};font-size:15px;line-height:1.8;color:${BODY};white-space:pre-line;"><strong style="color:${INK};">${s.scope}</strong> ${escapeHtml(pkg.scope)}</p>`
-    : "";
-
-  const cta = darkBox(isReminder ? s.ctaLabelRemind : s.ctaLabelInvite,
-    button(link, s.ctaButton)
-    + `<p style="margin:18px 0 0;font-family:${FONT};font-size:13.5px;line-height:1.65;color:#ffffff;">${s.ctaNote(escapeHtml(due)).replace(/<b>/g, "<strong>").replace(/<\/b>/g, "</strong>")}</p>`);
-
   const closing = (pkg.questions_due_at
     ? p(s.questionsBy(escapeHtml(pkg.contact_name), escapeHtml(formatWhen(pkg.questions_due_at, lng))))
     : p(s.questionsReply(escapeHtml(pkg.contact_name)))) + p(s.appreciate);
 
-  const inner = greeting(who, lng) + p(intro) + divider + scope + p(s.review)
-    + detailsBlock(pkg, options.fileCount || 0, lng) + cta + closing;
+  // First-time vendors: point them at the Vendor FAQ (canvas "Invite to Bid" note).
+  const faq = kind === "invite" ? p(s.newToPortal(`${PORTAL_URL}/faq.html`), `font-size:14px;color:${C.muted};`) : "";
+  const inner = greeting(who, lng) + p(intro) + faq + p(s.review)
+    + detailsTable(detailsRows(pkg, options.fileCount || 0, lng))
+    + cta(link, s.ctaButton, s.ctaNote(escapeHtml(due)))
+    + `<div style="height:16px;line-height:16px;font-size:0;">&nbsp;</div>` + closing;
 
-  const html = shell(lng, isReminder ? s.bannerReminder : s.bannerInvite, inner, s.footerBid);
+  const html = shell(lng, { kicker: stripTags(isReminder ? s.bannerReminder : s.bannerInvite), title: pkg.project_name, sub: s.dueBy(due) }, inner, s.footerBid);
 
   const lines = [
     s.hello(who), "",
@@ -421,7 +424,7 @@ export function renderBidEmail(
   lines.push(`${s.contactLabel} ${pkg.contact_name} — ${pkg.contact_email}${pkg.contact_phone ? ` — ${pkg.contact_phone}` : ""}`);
   if (pkg.scope) lines.push("", `${s.scope} ${pkg.scope}`);
   lines.push("", s.textButton, link, "", stripTags(s.ctaNote(due)), "", "The Leeward Group LLC",
-    "PO Box 3579, Wilmington, NC 28406 · 910-524-5130 · Info@theleewardgroup.us");
+    OFFICE_ADDRESS);
 
   return { subject, html, text: lines.join("\n") };
 }
@@ -453,14 +456,13 @@ export function packageForEmail(pkg: any, project: any): BidPackageForEmail {
 function simpleEmail(lng: Lang, banner: string, name: string, paragraphs: string[], buttonHref: string | null, buttonLabel: string | null, note: string | null): string {
   const inner = greeting(name, lng)
     + paragraphs.map((t) => p(t)).join("")
-    + (buttonHref && buttonLabel
-      ? darkBox("", button(buttonHref, buttonLabel) + (note ? `<p style="margin:16px 0 0;font-family:${FONT};font-size:12.5px;line-height:1.6;color:#b0bec5;">${escapeHtml(note)}</p>` : ""))
-      : "");
-  return shell(lng, banner, inner, strings(lng).footerPortal);
+    + (buttonHref && buttonLabel ? cta(buttonHref, buttonLabel, note ? escapeHtml(note) : null) : "");
+  return shell(lng, { kicker: strings(lng).portalKicker, title: stripTags(banner) }, inner, `${strings(lng).footerPortal} ${strings(lng).replyNote}`);
 }
 
 function textOf(name: string, lng: Lang, paragraphs: string[], link: string | null, note: string | null): string {
-  return [strings(lng).hello(name), "", ...paragraphs.map((t) => stripTags(t) + "\n"), ...(link ? [link, ""] : []), ...(note ? [note, ""] : []), "The Leeward Group LLC"].join("\n");
+  const s = strings(lng);
+  return [s.hello(name), "", ...paragraphs.map((t) => stripTags(t) + "\n"), ...(link ? [link, ""] : []), ...(note ? [note, ""] : []), s.thanks, "The Leeward Group", "", `The Leeward Group LLC · ${OFFICE_ADDRESS}`].join("\n");
 }
 
 export function renderSignInEmail(lng: Lang, name: string, link: string, minutes: number): Rendered {
@@ -706,4 +708,30 @@ export function renderPlainVendorEmail(
     html: simpleEmail(lng, banner, name, paragraphs.map((t) => escapeHtml(t)), link, buttonLabel, note),
     text: textOf(name, lng, paragraphs, link, note),
   };
+}
+
+// Emails to Leeward staff (bid submitted, COI reminder list changes...), in
+// the same design with "Staff Notice" over the title and the staff portal as
+// the sign-off. paragraphs are HTML (escape anything that came from a person).
+export function renderStaffEmail(opts: {
+  subject: string; title: string; sub?: string | null; paragraphs: string[];
+  rows?: { label: string; value: string }[]; link?: string | null; buttonLabel?: string | null;
+  note?: string | null; footer: string; greeting?: string;
+}): Rendered {
+  const rows = (opts.rows || []).map((r) => ({ label: r.label, value: escapeHtml(r.value) }));
+  const inner = `<p style="margin:0 0 16px;${F};font-size:15px;line-height:1.6;color:${C.text};">${escapeHtml(opts.greeting || "Hello,")}</p>`
+    + opts.paragraphs.map((t) => p(t)).join("")
+    + detailsTable(rows)
+    + (opts.link && opts.buttonLabel ? cta(opts.link, escapeHtml(opts.buttonLabel), opts.note ? escapeHtml(opts.note) : null)
+      : opts.note ? `<p style="margin:16px 0 0;${F};font-size:13px;line-height:1.6;color:${C.muted};">${escapeHtml(opts.note)}</p>` : "");
+  const html = shell("en", { kicker: "Staff Notice", title: opts.title, sub: opts.sub || null }, inner, escapeHtml(opts.footer), "Leeward Group Staff Portal");
+  const text = [
+    opts.greeting || "Hello,", "",
+    ...opts.paragraphs.map((t) => stripTags(t)), "",
+    ...(opts.rows || []).map((r) => `${r.label}: ${r.value}`),
+    ...(opts.link ? ["", `${opts.buttonLabel || "Open"}: ${opts.link}`] : []),
+    ...(opts.note ? ["", opts.note] : []),
+    "", "Thank you,", "Leeward Group Staff Portal", "", `The Leeward Group LLC · ${OFFICE_ADDRESS}`, opts.footer,
+  ].join("\n");
+  return { subject: opts.subject, html, text };
 }

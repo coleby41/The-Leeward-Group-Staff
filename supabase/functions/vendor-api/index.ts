@@ -55,9 +55,9 @@
 //
 // Deploy:  supabase functions deploy vendor-api --no-verify-jwt
 
-import { CORS_HEADERS, formatMoney, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
+import { CORS_HEADERS, escapeHtml, formatMoney, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
-import { renderTeamInviteEmail } from "../_shared/bid-email.ts";
+import { renderStaffEmail, renderTeamInviteEmail } from "../_shared/bid-email.ts";
 import { paperworkState } from "../_shared/paperwork.ts";
 import { type ContractLayout, stampVendor } from "../_shared/contract-pdf.ts";
 import { PO_ACTIONS, PO_WRITE_ACTIONS } from "./po.ts";
@@ -422,10 +422,24 @@ async function submitBid(ctx: VendorContext, body: Row) {
     });
   }
   if (pkg.contact_email) {
-    const subject = `Bid submitted – ${companyName(ctx)} – ${projectName} – ${pkg.name}`;
-    const text = `${companyName(ctx)} submitted a bid of ${amountText} for ${pkg.name} on ${projectName} through the Vendor Portal.\n\nSubmitted by: ${ctx.user.name || ""} <${ctx.user.email}>\n${clean(body.notes, 2000) ? `Notes: ${clean(body.notes, 2000)}\n` : ""}\nThe proposal is filed in the project's Files › Contracts & Procurement › Bids.${STAFF_PORTAL_URL ? `\n\n${staffLink}` : ""}`;
-    const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222">${text.split("\n").map((l) => l ? l.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "").join("<br>")}</div>`;
-    const sent = await sendEmail({ to: pkg.contact_email, subject, html, text });
+    // "Email Redesign – All Emails" staff design (2026-12-11).
+    const notes = clean(body.notes, 2000);
+    const mail = renderStaffEmail({
+      subject: `Bid submitted – ${companyName(ctx)} – ${projectName} – ${pkg.name}`,
+      title: "Bid submitted",
+      sub: `${projectName} · ${pkg.name}`,
+      paragraphs: [`<b>${escapeHtml(companyName(ctx))}</b> submitted a bid for <b>${escapeHtml(pkg.name)}</b> on <b>${escapeHtml(projectName)}</b> through the Vendor Portal.`],
+      rows: [
+        { label: "Bid amount", value: amountText },
+        { label: "Submitted by", value: `${ctx.user.name || ""} <${ctx.user.email}>`.trim() },
+        ...(notes ? [{ label: "Notes", value: notes }] : []),
+        { label: "Proposal", value: "Project Files › Contracts & Procurement › Bids" },
+      ],
+      link: STAFF_PORTAL_URL ? staffLink : null,
+      buttonLabel: "View Bids",
+      footer: "Sent from the Leeward Group Vendor Portal to the bid package contact.",
+    });
+    const sent = await sendEmail({ to: pkg.contact_email, subject: mail.subject, html: mail.html, text: mail.text });
     if (!sent.ok) console.error("vendor-api: bid notification email failed:", sent.error);
   }
 
