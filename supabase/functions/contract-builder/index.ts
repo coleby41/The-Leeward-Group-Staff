@@ -16,6 +16,12 @@
 //   { action: "gc_sign", project_id, company_id, initials, title?, signature_png, agree }
 //       the project's Project Manager signs for Leeward after the vendor:
 //       initials on every page, signature, and the agreement date.
+//   { action: "request_proposal", project_id, company_id, poc_contact_id? }
+//       Exhibit E is missing: emails the vendor's point of contact (their
+//       Vendor Portal login; else the account holder) a sign-in link to
+//       upload their proposal on the project page. Asking again = a reminder
+//       (manual only). The upload lands in Exhibit E (vendor-api save_proposal).
+//       Needs sql/supabase-proposal-request.sql.  (2026-12-11)
 //
 // fields: { scope, amount, retainage, poc_contact_id, safety_contact_id,
 //           sov_file_id, plans_file_id, proposal_file_id }
@@ -23,8 +29,9 @@
 // Needs sql/supabase-contract-builder-setup.sql.
 // Deploy:  supabase functions deploy contract-builder
 
-import { CORS_HEADERS, json, serviceClient } from "../_shared/bid-common.ts";
-import { notifyStaff, STAFF_PORTAL_URL } from "../_shared/vendor-common.ts";
+import { CORS_HEADERS, isValidEmail, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
+import { createLoginLink, lang, normalizeEmail, notifyStaff, STAFF_PORTAL_URL, TEAM_INVITE_LINK_HOURS } from "../_shared/vendor-common.ts";
+import { renderProposalRequestEmail } from "../_shared/bid-email.ts";
 import {
   type ContractData, type ContractLayout, type Exhibit, type ExhibitFile, type SovExhibit, type SovGroup, type SovRow, addAuditPage, buildContractPdf,
   dollarWords, money, percentWords, sha256Hex, stampGc, stateName,
@@ -363,6 +370,12 @@ async function prefill(admin: Row, all: Row) {
       accepted: ["active", "closed"].includes(all.sov.po.status), total: sovExhibit(all).total } : null,
     missing,
     status: k?.builder_status || null,
+    // Request proposal (2026-12-11): when it was asked for, and how often.
+    proposal_request: k?.proposal_requested_at ? {
+      requested_at: k.proposal_requested_at, reminded_at: k.proposal_reminded_at || k.proposal_requested_at,
+      count: k.proposal_request_count || 1, by: k.proposal_requested_by_name || null, to: k.proposal_requested_to || null,
+      received_at: k.proposal_received_at || null,
+    } : null,
     sent: Boolean(k?.generated && k?.file_id),
     vendor_signed: Boolean(k?.generated && k?.signed_file_id),
   });
@@ -502,6 +515,65 @@ async function gcSign(admin: Row, all: Row, body: Row, staff: Row, authUserId: s
   return json({ ok: true, file_id: fileRow.id });
 }
 
+// ---------------------------------------------------------------------------
+// Request proposal (Exhibit E), 2026-12-11
+
+async function requestProposal(admin: Row, all: Row, body: Row, staff: Row) {
+  const k = all.contract;
+  if (k?.countersigned_file_id) return fail("This contract is already signed by both sides.", 409);
+  const fx = effectiveFields(all, k?.builder);
+  if (fx.proposal_file_id) return fail("This contract already has a proposal (Exhibit E).", 409);
+
+  // The vendor has to see this project in the Vendor Portal to upload it:
+  // an awarded bid here, or added to the project (vendor page › Manage Projects).
+  if (!all.award) {
+    const { data: asg, error } = await admin.from("vendor_project_assignments").select("id, hidden")
+      .eq("project_id", all.project.id).eq("company_id", all.company.id);
+    if (error) throw error;
+    if (!(asg || []).some((a: Row) => !a.hidden)) {
+      return fail("This vendor can't see this project in the Vendor Portal yet. Add them to it on the vendor page (Manage Projects), or upload the proposal here.", 409);
+    }
+  }
+
+  // Point of contact (as picked in the popup) → their portal login; else the account holder.
+  const pocId = body.poc_contact_id ?? fx.poc_contact_id;
+  const poc = all.contacts.find((x: Row) => String(x.id) === String(pocId));
+  const { data: users, error: uErr } = await admin.from("vendor_users").select("id, email, name, language, role, status")
+    .eq("company_id", all.company.id).eq("status", "active");
+  if (uErr) throw uErr;
+  const active = (users || []).filter((u: Row) => isValidEmail(u.email));
+  const pocEmail = poc && isValidEmail(poc.Email) ? normalizeEmail(poc.Email) : "";
+  const user = (pocEmail && active.find((u: Row) => normalizeEmail(u.email) === pocEmail)) || active.find((u: Row) => u.role === "holder");
+  if (!user) return fail("This vendor has no Vendor Portal login yet, so they can't upload it. Upload the proposal here instead.", 409);
+
+  const reminder = Boolean(k?.proposal_requested_at && !k?.proposal_received_at);
+  const companyName = clean(all.company.FriendlyName) || clean(all.company.Name) || "your company";
+  const link = await createLoginLink(admin, user.id, { redirectTo: `project.html?id=${all.project.id}`, minutes: TEAM_INVITE_LINK_HOURS * 60 });
+  const mail = renderProposalRequestEmail(lang(user.language), user.name || (poc ? clean(poc.Name) : "") || companyName, companyName, clean(all.project.name) || "your project", link, TEAM_INVITE_LINK_HOURS, reminder);
+  const result = await sendEmail({ to: user.email, subject: mail.subject, html: mail.html, text: mail.text });
+  if (!result.ok) return fail(result.error || "The email didn't send.", 502);
+
+  const now = new Date().toISOString();
+  const fresh = !reminder;
+  const saved = await upsertContract(admin, all, {
+    proposal_requested_at: fresh ? now : k.proposal_requested_at,
+    proposal_reminded_at: now,
+    proposal_request_count: fresh ? 1 : (k.proposal_request_count || 1) + 1,
+    proposal_requested_by: staff.id,
+    proposal_requested_by_name: staff.full_name || staff.username || "Staff",
+    proposal_requested_to: user.email,
+    proposal_received_at: null,
+  });
+  const fallback = Boolean(pocEmail && normalizeEmail(user.email) !== pocEmail);
+  return json({
+    ok: true, sent_to: user.email, fallback,
+    proposal_request: {
+      requested_at: saved.proposal_requested_at, reminded_at: saved.proposal_reminded_at, count: saved.proposal_request_count,
+      by: saved.proposal_requested_by_name, to: saved.proposal_requested_to, received_at: null,
+    },
+  });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
   if (req.method !== "POST") return fail("POST only", 405);
@@ -522,6 +594,7 @@ Deno.serve(async (req: Request) => {
       case "save": return await save(admin, all, body, auth.staff);
       case "send": return await send(admin, all, auth.staff);
       case "gc_sign": return await gcSign(admin, all, body, auth.staff, auth.authUserId!, ip);
+      case "request_proposal": return await requestProposal(admin, all, body, auth.staff);
       default: return fail(`Unknown action "${body.action}"`);
     }
   } catch (error) {

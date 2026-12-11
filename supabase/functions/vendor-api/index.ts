@@ -29,6 +29,10 @@
 //       the COI PDF for that project: filed in the project's Files ›
 //       Contracts & Procurement › Vendors, answers the "COI needed" request
 //   project_file_url { project_id, file_id, download? }   their COI / proposal / contract on that project
+//   proposal_upload_url { project_id, file_name }
+//   save_proposal { project_id, path, file_name }
+//       Leeward asked for their proposal from the Contract Builder (2026-12-11,
+//       project.proposal_request): the PDF becomes the contract's Exhibit E.
 //   sign_contract { project_id, name, title?, signature_png, agree, initials?, initialed? }
 //       signs the project's contract in the portal: adds a signature page
 //       (name, title, signature, email, date/time, IP, file fingerprint) to
@@ -568,7 +572,7 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
       ctx.admin.from("project_coi_templates").select("project_id, project_file_id, updated_at").in("project_id", projectIds),
       // This vendor's contract on each project (staff upload it on the project's Accounts page).
       ctx.admin.from("project_vendor_contracts")
-        .select("id, project_id, file_id, signed_file_id, not_needed, signed_at, signed_in_portal, signer_name, generated, layout, countersigned_file_id, countersigned_at, countersigner_name")
+        .select("id, project_id, file_id, signed_file_id, not_needed, signed_at, signed_in_portal, signer_name, generated, layout, countersigned_file_id, countersigned_at, countersigner_name, builder, proposal_requested_at, proposal_reminded_at, proposal_received_at")
         .eq("company_id", ctx.company!.id).in("project_id", projectIds),
       // Leeward's review of this vendor's paperwork on each project (2026-11-10).
       ctx.admin.from("project_vendor_reviews").select("*")
@@ -619,10 +623,17 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
       countersigned_at: k?.countersigned_at || null,
       countersigner_name: k?.countersigner_name || null,
     };
+    // Leeward asked for the proposal for the contract (2026-12-11): open until
+    // it comes in, a proposal is picked, or the contract goes out.
+    const proposalRequest = k?.proposal_requested_at && !k.proposal_received_at && !k.builder?.proposal_file_id
+      && !k.file_id && !k.not_needed && !c.ContractExempt
+      ? { requested_at: k.proposal_requested_at, reminded_at: k.proposal_reminded_at || k.proposal_requested_at }
+      : null;
     const done = (key: "contract" | "w9" | "coi") => pw.items[key].state === "submitted" || pw.items[key].state === "exempt";
     const checklist = { contract: done("contract"), w9: done("w9"), coi: done("coi") };
     return {
       contract,
+      proposal_request: proposalRequest,
       checklist,
       // Unlocks only once Leeward approves every item (not just when it's all in).
       locked: pw.status !== "approved",
@@ -1401,6 +1412,73 @@ async function requestUpdate(ctx: VendorContext, body: Row) {
   return json({ ok: true, update_requested_at: now, notified: staff.length });
 }
 
+// ---- Proposal for the contract (Contract Builder › Exhibit E, 2026-12-11) ----
+
+async function proposalUploadUrl(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const id = validProjectId(body.project_id);
+  const [project] = id ? await awardedProjects(ctx, id) : [];
+  if (!project) return fail("not_found", 404);
+  if (!project.proposal_request) return fail("not_requested", 409);
+  const name = safeFileName(body.file_name);
+  if (!/\.pdf$/i.test(name)) return fail("pdf_only");
+  const path = `${project.id}/${BIDS_CATEGORY}/${VENDOR_FILES_SUBFOLDER}/${Date.now()}-proposal-${ctx.company!.id}-${name}`;
+  const { data, error } = await ctx.admin.storage.from(DOCS_BUCKET).createSignedUploadUrl(path);
+  if (error || !data) throw error || new Error("no upload url");
+  return json({ ok: true, bucket: DOCS_BUCKET, path, token: data.token, signed_url: data.signedUrl });
+}
+
+async function saveProposal(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const id = validProjectId(body.project_id);
+  const [project] = id ? await awardedProjects(ctx, id) : [];
+  if (!project) return fail("not_found", 404);
+  if (!project.proposal_request) return fail("not_requested", 409);
+  const path = String(body.path || "");
+  const prefix = `${project.id}/${BIDS_CATEGORY}/${VENDOR_FILES_SUBFOLDER}/`;
+  if (!path.startsWith(prefix) || !path.includes(`-proposal-${ctx.company!.id}-`) || path.includes("..")) return fail("missing_file", 400, { fields: ["file"] });
+  if (!(await fileExists(ctx, DOCS_BUCKET, path))) return fail("missing_file", 400, { fields: ["file"] });
+
+  const original = safeFileName(body.file_name || path.split("/").pop());
+  const fileName = `${companyName(ctx)} - Proposal - ${original}`.replace(/[\\/]/g, "-").slice(0, 200);
+  const { data: fileRow, error: fileError } = await ctx.admin.from("project_files").insert({
+    project_id: project.id, category: BIDS_CATEGORY, subfolder: VENDOR_FILES_SUBFOLDER, sub_subfolder: null,
+    bucket: DOCS_BUCKET, storage_path: path, file_name: fileName, source: "contract",
+    uploaded_by_name: `${ctx.user.name || ctx.user.email} (${companyName(ctx)}, Vendor Portal)`,
+  }).select("id").single();
+  if (fileError) throw fileError;
+
+  // Exhibit E in the Contract Builder's saved choices.
+  const { data: k, error: kErr } = await ctx.admin.from("project_vendor_contracts")
+    .select("id, builder, proposal_requested_by").eq("project_id", project.id).eq("company_id", ctx.company!.id).maybeSingle();
+  if (kErr) throw kErr;
+  if (!k) return fail("not_requested", 409);
+  const now = new Date().toISOString();
+  const { error } = await ctx.admin.from("project_vendor_contracts").update({
+    builder: { ...(k.builder || {}), proposal_file_id: fileRow.id }, proposal_received_at: now,
+  }).eq("id", k.id);
+  if (error) throw error;
+  // Their awarded bid on this project had no proposal: this one is it.
+  const inviteIds = project.scopes.map((sc: Row) => sc.invite_id).filter(Boolean);
+  if (inviteIds.length) {
+    const { error: invErr } = await ctx.admin.from("bid_invites").update({ proposal_file_id: fileRow.id }).in("id", inviteIds).is("proposal_file_id", null);
+    if (invErr) throw invErr;
+  }
+
+  // Bell for whoever asked (else the staff who set the vendor up on the project).
+  const staff = k.proposal_requested_by ? [k.proposal_requested_by] : await projectStaff(ctx, project);
+  if (staff.length) {
+    await notifyStaff(ctx.admin, staff, {
+      title: "Proposal received",
+      message: `${companyName(ctx)} uploaded their proposal for ${project.name}. It's in the contract as Exhibit E — open the contract to finish it.`,
+      type: "vendor_document",
+      link_url: `${STAFF_PORTAL_URL}/pages/project-accounts.html?id=${project.id}`,
+      link_label: "Open Accounts",
+    });
+  }
+  return json({ ok: true });
+}
+
 const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Response>> = {
   me, set_language: setLanguage, update_me: updateMe, invites, invite, file_url: fileUrl, respond,
   bid_upload_url: bidUploadUrl, submit_bid: submitBid, profile, update_company: updateCompany,
@@ -1412,6 +1490,7 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   shared_files: sharedFiles, shared_file_url: sharedFileUrl,   // files staff shared with vendors (2026-12-08)
   request_update: requestUpdate,   // "Request an update" on a locked project (2026-12-10)
   schedule_seen: scheduleSeen,     // Schedule tab "Got it" (2026-12-10)
+  proposal_upload_url: proposalUploadUrl, save_proposal: saveProposal,   // proposal for the contract (2026-12-11)
 };
 
 // Everything that changes data. Refused on a staff preview session.
@@ -1419,6 +1498,7 @@ const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
   "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
   "sign_contract", "team_add", "team_remove", "request_update", "schedule_seen",
+  "proposal_upload_url", "save_proposal",
   ...PO_WRITE_ACTIONS, "no_po_upload_url", "submit_no_po_invoice",
 ]);
 

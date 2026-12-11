@@ -20,6 +20,11 @@
    gc_sign). Popups are injected here; CSS is the cb- block in styles.css.
    Previews open in the portal (window.FilePreview), never a new tab.
 
+   Exhibit E missing → "Request proposal" (2026-12-11): emails the point of
+   contact a sign-in link to upload it on their Vendor Portal project page
+   (falls back to the account holder). Pressing it again sends a reminder;
+   reminders are manual only. The upload becomes Exhibit E by itself.
+
    window.ContractBuilder.open(projectId, vendor, onChange)
    window.ContractBuilder.openSign(projectId, vendor, onChange)
 =========================================================== */
@@ -219,7 +224,10 @@
         const w9 = v.w9.on_file ? chip(true, "Ready") : chip(false, "Missing");
         const proposalSub = f.proposal_file_id
             ? `${esc(f.proposal_file_name || "Proposal PDF")}${d.award && f.proposal_file_id === d.award.proposal_file_id ? " · from the bid invite" : " · uploaded by staff"}`
-            : d.award ? "The vendor didn't attach a proposal to their bid — upload it" : "No bid invite for this vendor — upload their proposal";
+            : proposalAskedSub(d.proposal_request) || (d.award ? "The vendor didn't attach a proposal to their bid — request it or upload it" : "No bid invite for this vendor — request their proposal or upload it");
+        const proposalActions = `${!f.proposal_file_id && !d.vendor_signed
+                ? `<button type="button" class="pav-link-btn" data-request-proposal="1">${d.proposal_request ? "Remind again" : "Request proposal"}</button> `
+                : ""}<button type="button" class="pav-link-btn" data-upload="proposal_file_id">${f.proposal_file_id ? "Replace" : "Upload PDF"}</button>${f.proposal_file_id ? ` <button type="button" class="pav-link-btn" data-view-file="${esc(f.proposal_file_id)}">View</button>` : ""}`;
 
         $("cbBody").innerHTML = `
             ${banner()}
@@ -278,8 +286,8 @@
                         ${exhibitRow("D2", "Final Lien Waiver", "Amounts, dates and notary left blank for the vendor",
                             p.county && p.owner_entity ? chip(true, "Ready") : chip(false, "Needs project info"), "")}
                         ${exhibitRow("E", "Proposal", proposalSub,
-                            f.proposal_file_id ? chip(true, "Ready") : chip(d.award ? false : "warn", d.award ? "Missing" : "No bid invite"),
-                            `<button type="button" class="pav-link-btn" data-upload="proposal_file_id">${f.proposal_file_id ? "Replace" : "Upload PDF"}</button>${f.proposal_file_id ? ` <button type="button" class="pav-link-btn" data-view-file="${esc(f.proposal_file_id)}">View</button>` : ""}`)}
+                            f.proposal_file_id ? chip(true, "Ready") : d.proposal_request ? chip("warn", "Requested") : chip(d.award ? false : "warn", d.award ? "Missing" : "No bid invite"),
+                            proposalActions)}
                         ${exhibitRow("F", "W-9", v.w9.on_file ? "From the vendor record" : v.w9.exempt ? "Vendor is W-9 exempt and has no W-9 on file" : "No W-9 on the vendor record — add it on the vendor page", w9, "")}
                         ${exhibitRow("G", "Subcontractor license", "Optional · on hold", chip("na", "Not used"), "", true)}
                     </section>
@@ -294,6 +302,16 @@
             </div>
             <input type="file" id="cbFileInput" accept="application/pdf,.pdf" hidden>`;
         syncSend();
+    }
+
+    // "Requested Dec 11 · reminded 2× · last Dec 14 · sent to name@x.com"
+    function proposalAskedSub(r) {
+        if (!r) return "";
+        const day = iso => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        const reminders = Math.max(0, (r.count || 1) - 1);
+        return esc([`Requested from the vendor ${day(r.requested_at)}`,
+            reminders ? `reminded ${reminders}× · last ${day(r.reminded_at)}` : "",
+            r.to ? `sent to ${r.to}` : ""].filter(Boolean).join(" · ")) + " — they upload it in the Vendor Portal";
     }
 
     function banner() {
@@ -336,10 +354,36 @@
     }
 
     function onBodyClick(e) {
+        if (e.target.closest("[data-request-proposal]")) { requestProposal(); return; }
         const up = e.target.closest("[data-upload]");
         if (up) { pickFile(up.dataset.upload); return; }
         const vf = e.target.closest("[data-view-file]");
         if (vf) viewProjectFile(vf.dataset.viewFile);
+    }
+
+    // Request proposal / Remind again (Exhibit E).
+    async function requestProposal() {
+        if (!ctx || ctx.busy) return;
+        const again = Boolean(ctx.data.proposal_request);
+        const poc = (ctx.data.contacts || []).find(c => String(c.id) === String(ctx.fields.poc_contact_id));
+        const who = poc ? `${poc.name}${poc.email ? ` (${poc.email})` : ""}` : `${ctx.vendor.company_name}'s Vendor Portal account holder`;
+        if (!confirm(again
+            ? `Remind ${ctx.vendor.company_name} to upload their proposal? We'll email ${who} again.`
+            : `Ask ${ctx.vendor.company_name} for their proposal? We'll email ${who} a link to upload it in the Vendor Portal. It drops into Exhibit E once it's in.`)) return;
+        setBusy(true, again ? "Sending reminder…" : "Requesting proposal…");
+        try {
+            const res = await call("request_proposal", { project_id: ctx.projectId, company_id: ctx.vendor.company_id, poc_contact_id: ctx.fields.poc_contact_id || null });
+            if (!ctx) return;
+            if (!res.ok) { setMessage(res.error || "Couldn't send the request.", "error"); return; }
+            ctx.data.proposal_request = res.proposal_request;
+            ctx.changed = true;
+            ctx.busy = false;
+            render();
+            const note = res.fallback ? ` The point of contact has no Vendor Portal login, so it went to the account holder (${res.sent_to}).` : "";
+            setMessage(`${again ? "Reminder sent" : "Proposal requested"} — emailed ${res.sent_to}.${note}`, "success");
+        } finally {
+            if (ctx) setBusy(false);
+        }
     }
 
     function pickFile(field) {

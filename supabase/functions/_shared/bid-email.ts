@@ -107,6 +107,13 @@ const S = {
     coiAsk: "Please upload your COI as a PDF in this project's folder in the Leeward Vendor Portal. It must be current and list the coverage required for this project.",
     coiLabel: "Upload your COI",
     coiButton: "Upload COI",
+    // Request proposal (Contract Builder › Exhibit E, 2026-12-11)
+    bannerProposal: "Proposal Needed",
+    subjProposal: (p: string, c: string) => `Proposal needed for your contract – ${p} – ${c}`,
+    proposalIntro: (c: string, p: string) => `We're putting together the subcontract for <b>${c}</b> on <b>${p}</b>, and we need a copy of your proposal to attach to it.`,
+    proposalAsk: "Please upload your proposal as a PDF on this project's page in the Leeward Vendor Portal. Once it's in, we'll finish the contract and send it to you to sign.",
+    proposalReminder: (c: string, p: string) => `Just a reminder — we still need the proposal from <b>${c}</b> for <b>${p}</b> so we can finish your subcontract.`,
+    proposalButton: "Upload Proposal",
     coiNote: "Signs you in to the Leeward Vendor Portal — no password needed. Questions about coverage? Just reply to this email.",
     textCoi: "Upload your COI:",
     resultsBody: (n: string, p: string) => `Thank you for submitting a bid for <b>${n}</b> on <b>${p}</b>. After careful review, we've selected another company for this scope.`,
@@ -178,6 +185,13 @@ const S = {
     coiAsk: "Suba su COI en formato PDF en la carpeta de este proyecto en el Portal de Proveedores de Leeward. Debe estar vigente e incluir la cobertura requerida para este proyecto.",
     coiLabel: "Suba su COI",
     coiButton: "Subir COI",
+    // Solicitud de propuesta (Contract Builder › Anexo E, 2026-12-11)
+    bannerProposal: "Se Necesita su Propuesta",
+    subjProposal: (p: string, c: string) => `Se necesita su propuesta para el contrato – ${p} – ${c}`,
+    proposalIntro: (c: string, p: string) => `Estamos preparando el subcontrato de <b>${c}</b> para <b>${p}</b> y necesitamos una copia de su propuesta para adjuntarla.`,
+    proposalAsk: "Suba su propuesta en formato PDF en la página de este proyecto en el Portal de Proveedores de Leeward. Cuando la recibamos, terminaremos el contrato y se lo enviaremos para firmar.",
+    proposalReminder: (c: string, p: string) => `Le recordamos que todavía necesitamos la propuesta de <b>${c}</b> para <b>${p}</b> para poder terminar su subcontrato.`,
+    proposalButton: "Subir Propuesta",
     coiNote: "Inicia su sesión en el Portal de Proveedores de Leeward; no necesita contraseña. ¿Preguntas sobre la cobertura? Responda a este correo.",
     textCoi: "Suba su COI:",
     resultsBody: (n: string, p: string) => `Gracias por presentar una oferta para <b>${n}</b> en <b>${p}</b>. Después de una revisión cuidadosa, seleccionamos a otra empresa para este alcance.`,
@@ -491,6 +505,20 @@ export function renderProjectCoiEmail(lng: Lang, name: string, companyName: stri
   return {
     subject: s.subjCoi(projectName, companyName),
     html: simpleEmail(lng, s.bannerCoi, name, paras, link, s.coiButton, note),
+    text: textOf(name, lng, paras, link, note),
+  };
+}
+
+// Request proposal (Contract Builder › Exhibit E, 2026-12-11): Leeward needs
+// the vendor's proposal to finish their subcontract. reminder = "Remind again".
+export function renderProposalRequestEmail(lng: Lang, name: string, companyName: string, projectName: string, link: string, hours: number, reminder: boolean): Rendered {
+  const s = strings(lng);
+  const c = escapeHtml(companyName), pr = escapeHtml(projectName);
+  const paras = [reminder ? s.proposalReminder(c, pr) : s.proposalIntro(c, pr), s.proposalAsk];
+  const note = s.approvedNote(hours);
+  return {
+    subject: s.subjProposal(projectName, companyName),
+    html: simpleEmail(lng, s.bannerProposal, name, paras, link, s.proposalButton, note),
     text: textOf(name, lng, paras, link, note),
   };
 }
