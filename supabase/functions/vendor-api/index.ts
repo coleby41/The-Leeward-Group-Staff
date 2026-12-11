@@ -777,10 +777,87 @@ async function projectOne(ctx: VendorContext, body: Row) {
   const [project] = id ? await awardedProjects(ctx, id) : [];
   if (!project) return fail("not_found", 404);
   project.coi.certificates = await certificates(ctx, project.id);
+  // Project tabs (2026-12-10): notes for vendors + the Schedule tab, only once
+  // the project is open for this vendor.
+  if (!project.locked) {
+    const [notes, schedule] = await Promise.all([projectNotes(ctx, project.id), projectSchedule(ctx, project.id)]);
+    (project as Row).notes = notes;
+    (project as Row).schedule = schedule;
+  }
   return json({
     ok: true, project: lockedView(project),
     company_coi: { expires_on: ctx.company!.COIExpiresOn || null, exempt: Boolean(ctx.company!.COIExempt) },
   });
+}
+
+// ---- Project tabs: notes + Schedule (2026-12-10) --------------------------
+// sql/supabase-vendor-project-tabs.sql. Both answer empty until it's run.
+
+async function projectNotes(ctx: VendorContext, projectId: string): Promise<Row> {
+  const { data, error } = await ctx.admin.from("project_notes").select("notes, updated_at").eq("project_id", projectId).maybeSingle();
+  if (error) return { items: [], updated_at: null };
+  const items = (Array.isArray(data?.notes) ? data.notes : [])
+    .filter((n: Row) => n && n.text)
+    .map((n: Row) => ({ tag: String(n.tag || "Other").slice(0, 40), text: String(n.text).slice(0, 300) }));
+  return { items, updated_at: data?.updated_at || null };
+}
+
+// The vendor's view of the project timeline (view only):
+//   their tasks (Contractor = them), the one task right before their work and
+//   the one right after it (by date), other trades on site at the same time
+//   (never named), inspections on their work, and date changes they haven't
+//   acknowledged yet.
+async function projectSchedule(ctx: VendorContext, projectId: string): Promise<Row> {
+  const empty = { rows: [], changes: [] };
+  const { data: all, error } = await ctx.admin.from("schedule_tasks").select("*").eq("project_id", projectId);
+  if (error || !all) return empty;
+  const me = String(ctx.company!.id);
+  const dated = all.filter((t: Row) => t.end_date);
+  const startOf = (t: Row) => String(t.start_date || t.end_date);
+  const endOf = (t: Row) => String(t.end_date);
+  const mine = dated.filter((t: Row) => String(t.contractor_id || "") === me);
+  const work = mine.filter((t: Row) => !t.is_inspection);
+  if (!mine.length) return empty;
+  const out = (t: Row, role: string) => ({
+    id: t.id, role, name: t.name,
+    description: role === "mine" || role === "inspection" ? (t.description || null) : null,
+    start: t.item_type === "milestone" ? null : (t.start_date || null), end: t.end_date,
+    milestone: t.item_type === "milestone" || Boolean(t.is_inspection),
+    status: t.status, progress: Number(t.progress_percent || 0),
+  });
+  const rows: Row[] = [];
+  const others = dated.filter((t: Row) => String(t.contractor_id || "") !== me && !t.is_inspection && t.item_type !== "milestone");
+  if (work.length) {
+    const first = work.map(startOf).sort()[0];
+    const last = work.map(endOf).sort().pop() as string;
+    const before = others.filter((t: Row) => endOf(t) < first).sort((a: Row, b: Row) => endOf(b).localeCompare(endOf(a)))[0];
+    const after = others.filter((t: Row) => startOf(t) > last).sort((a: Row, b: Row) => startOf(a).localeCompare(startOf(b)))[0];
+    if (before) rows.push(out(before, "before"));
+    work.sort((a: Row, b: Row) => startOf(a).localeCompare(startOf(b))).forEach((t: Row) => rows.push(out(t, "mine")));
+    // Other trades (tasks with another vendor) overlapping any of their tasks.
+    others.filter((t: Row) => t.contractor_id && work.some((w: Row) => startOf(t) <= endOf(w) && endOf(t) >= startOf(w)))
+      .sort((a: Row, b: Row) => startOf(a).localeCompare(startOf(b))).slice(0, 8)
+      .forEach((t: Row) => rows.push(out(t, "other")));
+    if (after) rows.push(out(after, "after"));
+  }
+  mine.filter((t: Row) => t.is_inspection).forEach((t: Row) => rows.push(out(t, "inspection")));
+  const { data: ch } = await ctx.admin.from("schedule_vendor_changes")
+    .select("id, task_id, task_name, old_start, old_end, new_start, new_end, changed_at")
+    .eq("project_id", projectId).eq("company_id", ctx.company!.id).is("seen_at", null).order("changed_at", { ascending: false });
+  return { rows, changes: ch || [] };
+}
+
+// "Got it" on the Schedule tab: the vendor saw their new dates.
+async function scheduleSeen(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const id = validProjectId(body.project_id);
+  const [project] = id ? await awardedProjects(ctx, id) : [];
+  if (!project || project.locked) return fail("not_found", 404);
+  const { error } = await ctx.admin.from("schedule_vendor_changes")
+    .update({ seen_at: new Date().toISOString(), seen_by_name: ctx.user.name || ctx.user.email || companyName(ctx) })
+    .eq("project_id", project.id).eq("company_id", ctx.company!.id).is("seen_at", null);
+  if (error && error.code !== "42P01") throw error;
+  return json({ ok: true });
 }
 
 const VENDOR_FILES_SUBFOLDER = "vendors";
@@ -1334,13 +1411,14 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   no_po_invoices: noPoInvoices, no_po_upload_url: noPoUploadUrl, submit_no_po_invoice: submitNoPoInvoice,
   shared_files: sharedFiles, shared_file_url: sharedFileUrl,   // files staff shared with vendors (2026-12-08)
   request_update: requestUpdate,   // "Request an update" on a locked project (2026-12-10)
+  schedule_seen: scheduleSeen,     // Schedule tab "Got it" (2026-12-10)
 };
 
 // Everything that changes data. Refused on a staff preview session.
 const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
   "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
-  "sign_contract", "team_add", "team_remove", "request_update",
+  "sign_contract", "team_add", "team_remove", "request_update", "schedule_seen",
   ...PO_WRITE_ACTIONS, "no_po_upload_url", "submit_no_po_invoice",
 ]);
 

@@ -22623,3 +22623,34 @@ span.pf-vendor-access { cursor: default; }
 .pav-release--ready { border-color: var(--accent); background: var(--accent-soft); }
 .pav-release--done { background: var(--success-soft); }
 .pav-release-ask { margin: 0 0 4px; font-size: 0.84rem; font-weight: 700; color: var(--warning); }
+
+/* Project timeline drawer — vendor schedule (2026-12-10) */
+.sched-vendor-hint { display: block; margin-top: 4px; font-size: 12px; font-weight: 500; color: var(--text-soft); }
+.sched-vendor-changes { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.sched-vendor-changes.hidden { display: none; }
+.sched-vendor-changes strong { font-size: 13px; color: var(--text); }
+.sched-vendor-change { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--text-soft); }
+.sched-vendor-seen { font-weight: 700; color: #1d7a46; }
+.sched-vendor-unseen { font-weight: 700; color: #8a5212; }
+
+/* Project Overview — Project notes for vendors (2026-12-10, js/project-notes.js) */
+.pnotes-shown { font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
+.pnotes-list { display: flex; flex-direction: column; }
+.pnotes-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid rgba(20, 38, 58, .07); }
+.pnotes-row:first-child { border-top: 0; padding-top: 2px; }
+.pnotes-tag { flex: none; font-size: 12px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 3px 9px; white-space: nowrap; }
+.pnotes-text { font-size: 14px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.pnotes-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 12px; color: var(--text-soft); }
+.pnotes-link { border: 0; background: none; padding: 8px 0; font: inherit; font-size: 14px; font-weight: 700; color: var(--accent); cursor: pointer; box-shadow: none; }
+.pnotes-help { margin: 0; font-size: 13px; color: var(--text-soft); line-height: 1.5; }
+.pnotes-edit { display: flex; flex-direction: column; gap: 8px; }
+.pnotes-edit-row { display: flex; gap: 8px; align-items: center; }
+.pnotes-select { flex: none; width: 124px; min-height: 44px; border: 1px solid var(--border); border-radius: 10px; padding: 0 8px; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--accent-soft); }
+.pnotes-input { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--border); border-radius: 10px; padding: 0 12px; font: inherit; font-size: 14px; color: var(--text); }
+.pnotes-remove { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: var(--surface-alt); color: var(--text-soft); cursor: pointer; box-shadow: none; }
+.pnotes-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-soft); }
+.pnotes-quick button { min-height: 36px; padding: 0 12px; border: 1px dashed #9fb3c6; border-radius: 999px; background: #fff; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); cursor: pointer; box-shadow: none; }
+.pnotes-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.pnotes-actions .auth-button { width: auto; margin-top: 0; padding: 0 20px; min-height: 44px; }
+.pnotes-msg { margin: 0; font-size: 13px; font-weight: 600; color: #1d7a46; }
+.pnotes-msg.is-error { color: var(--danger); }

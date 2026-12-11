@@ -163,10 +163,10 @@ export async function requireStaffPermission(
     .maybeSingle();
   if (!staff || staff.active === false) return { error: json({ ok: false, error: "This account can't do that." }, 403) };
 
-  // Any one of the keys is enough.
+  // Any one of the keys is enough. No keys = any active staff member.
   const keys = Array.isArray(permissionKey) ? permissionKey : [permissionKey];
   const asUser = userClient(authHeader);
-  let allowed = false;
+  let allowed = keys.length === 0;
   for (const key of keys) {
     const { data, error: permError } = await asUser.rpc("has_permission", { p_key: key });
     if (permError) return { error: json({ ok: false, error: `Couldn't check your permissions: ${permError.message}` }, 500) };

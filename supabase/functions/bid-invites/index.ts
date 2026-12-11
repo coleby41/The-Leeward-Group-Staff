@@ -13,6 +13,9 @@
 //   { action: "paperwork", project_id }          → every vendor on the project and where
 //       their paperwork (contract, W-9, COI) stands, with review decisions
 //   { action: "paperwork_decide", project_id, company_id, items, note? }
+//   { action: "schedule_notify", project_id }  → emails vendors whose timeline task
+//       dates changed (schedule_vendor_changes not yet emailed), 2026-12-10. Any
+//       active staff member (it's called by the Project Timeline after a save).
 //   { action: "paperwork_release", project_id, company_id }  → Accounts page "Release to vendor"
 //       (2026-12-10): approves everything at once when the contract, W-9 and COI
 //       are all done, even if staff handled the COI on the Accounts page
@@ -32,7 +35,7 @@
 import {
   CORS_HEADERS, isValidEmail, json, pause, requireStaffPermission, sendEmail, serviceClient,
 } from "../_shared/bid-common.ts";
-import { packageForEmail, renderBidEmail, renderPaperworkEmail } from "../_shared/bid-email.ts";
+import { formatDay, packageForEmail, renderBidEmail, renderPaperworkEmail, renderScheduleChangedEmail } from "../_shared/bid-email.ts";
 import { type Lang, TEAM_INVITE_LINK_HOURS, createLoginLink, lang, normalizeEmail } from "../_shared/vendor-common.ts";
 import { ITEMS, ITEM_LABELS, type ItemKey, paperworkState } from "../_shared/paperwork.ts";
 
@@ -601,6 +604,52 @@ async function emailPaperworkDecision(
   return { emailed, failed, no_recipient: recipients.length === 0 };
 }
 
+// Vendor schedule changes (2026-12-10). The database logs a row in
+// schedule_vendor_changes when a task with a vendor (Contractor) moves; this
+// emails each vendor once with every change they haven't been told about.
+async function handleScheduleNotify(body: Row) {
+  const projectId = String(body.project_id || "");
+  if (!/^[0-9a-f-]{36}$/i.test(projectId)) return json({ ok: false, error: "project_id is required" }, 400);
+  const admin = serviceClient();
+  const { data: rows, error } = await admin.from("schedule_vendor_changes")
+    .select("id, company_id, task_name, old_start, old_end, new_start, new_end, changed_by_name")
+    .eq("project_id", projectId).is("emailed_at", null).is("seen_at", null);
+  if (error) {
+    if (error.code === "42P01") return json({ ok: true, emailed: 0, setup_missing: true });
+    throw error;
+  }
+  if (!rows?.length) return json({ ok: true, emailed: 0 });
+  const { data: project } = await admin.from("projects").select("id, name").eq("id", projectId).maybeSingle();
+  const byCompany = new Map<number, Row[]>();
+  for (const r of rows) {
+    const list = byCompany.get(Number(r.company_id)) || [];
+    list.push(r);
+    byCompany.set(Number(r.company_id), list);
+  }
+  const range = (a: string | null, b: string | null, lng: Lang) => (a && b && a !== b) ? `${formatDay(a, lng)} – ${formatDay(b, lng)}` : formatDay(b || a, lng);
+  let emailed = 0;
+  const failed: string[] = [];
+  for (const [companyId, changes] of byCompany) {
+    const { data: users } = await admin.from("vendor_users").select("id, email, name, language, status").eq("company_id", companyId).eq("status", "active");
+    for (let i = 0; i < (users || []).length; i++) {
+      const u = (users as Row[])[i];
+      if (emailed + failed.length > 0) await pause();
+      const lng = lang(u.language);
+      const link = await createLoginLink(admin, u.id, { redirectTo: `project.html?id=${projectId}&tab=schedule`, minutes: TEAM_INVITE_LINK_HOURS * 60 });
+      const contact = changes.map((c: Row) => c.changed_by_name).find(Boolean) || "The Leeward Group";
+      const mail = renderScheduleChangedEmail(lng, u.name || "there", project?.name || "your project",
+        changes.map((c: Row) => ({ item: c.task_name || "Task", oldDates: range(c.old_start, c.old_end, lng), newDates: range(c.new_start, c.new_end, lng) })),
+        contact, link, TEAM_INVITE_LINK_HOURS);
+      const result = await sendEmail({ to: u.email, subject: mail.subject, html: mail.html, text: mail.text });
+      if (result.ok) emailed++; else failed.push(u.email);
+    }
+    // Marked even with no portal user to email, so it isn't retried forever;
+    // the vendor still sees the change (and "Got it") in the portal.
+    await admin.from("schedule_vendor_changes").update({ emailed_at: new Date().toISOString() }).in("id", changes.map((c: Row) => c.id));
+  }
+  return json({ ok: true, emailed, failed });
+}
+
 // Accounts page "Release to vendor" (2026-12-10). Vendors were getting stuck:
 // the portal only unlocks after a Bid Invites review, and a COI that staff
 // uploaded or verified on the Accounts page never counted there. This approves
@@ -668,6 +717,7 @@ Deno.serve(async (req: Request) => {
     : action === "send" ? [SEND, MANAGE]
     : action === "remind" || action === "award" || action === "award_split" || action === "request_coi" || action === "paperwork_decide" || action === "paperwork_release" ? MANAGE
     : action === "paperwork" ? [SEND, MANAGE]
+    : action === "schedule_notify" ? []
     : null;
   if (!needed) return json({ ok: false, error: `Unknown action "${action}"` }, 400);
 
@@ -681,6 +731,7 @@ Deno.serve(async (req: Request) => {
     if (action === "request_coi") return await handleRequestCoi(body, auth.staff.full_name || auth.staff.username || "Staff");
     if (action === "paperwork") return await handlePaperwork(body);
     if (action === "paperwork_decide") return await handlePaperworkDecide(body, auth.staff.full_name || auth.staff.username || "Staff");
+    if (action === "schedule_notify") return await handleScheduleNotify(body);
     if (action === "paperwork_release") return await handlePaperworkRelease(body, auth.staff.full_name || auth.staff.username || "Staff");
     if (action === "award_split") return await handleAwardSplit(body, auth.staff.full_name || auth.staff.username || "Staff");
     return await handleAward(body, auth.staff.full_name || auth.staff.username || "Staff");

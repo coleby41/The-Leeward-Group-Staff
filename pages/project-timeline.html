@@ -448,13 +448,18 @@
             <label class="auth-field">
                 Contractor / company
                 <select id="schedContractorInput"><option value="">None</option></select>
+                <small class="sched-vendor-hint">Shows on this vendor's Schedule in the Vendor Portal.</small>
             </label>
         </div>
 
         <div class="timeline-form-row sched-field--item-only">
             <label class="auth-field-checkbox"><input type="checkbox" id="schedCriticalInput"> Critical task</label>
             <label class="auth-field-checkbox sched-field--task-only"><input type="checkbox" id="schedWeatherDelayInput"> Weather delay</label>
+            <label class="auth-field-checkbox"><input type="checkbox" id="schedInspectionInput"> Inspection</label>
         </div>
+
+        <!-- Date changes the vendor was told about (2026-12-10, js/project-timeline.js) -->
+        <div class="sched-vendor-changes sched-field--item-only hidden" id="schedVendorChanges"></div>
 
         <label class="auth-field sched-field--phase-only">
             Description <span class="sched-field-optional">(optional)</span>

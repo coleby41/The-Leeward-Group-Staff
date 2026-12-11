@@ -35,6 +35,12 @@
      logic only understands simple finish-to-start and would silently
      disagree with this app's 4-type + lag dependency model, which is
      exactly the kind of UI/DB mismatch the spec calls out as unacceptable.
+   VENDOR SCHEDULE (2026-12-10): a task's Contractor is the vendor whose
+   Vendor Portal Schedule tab shows it. "Inspection" marks inspections. When
+   the dates of a task with a vendor change, the database logs it
+   (schedule_vendor_changes, sql/supabase-vendor-project-tabs.sql) and this
+   page asks bid-invites "schedule_notify" to email the vendor. The drawer
+   shows whether the vendor has tapped "Got it".
    ============================================================================ */
 
 (function () {
@@ -961,7 +967,42 @@
             setPageMessage("Couldn't save that change. It has been reverted.", "error");
             return false;
         }
+        const datesMoved = ("start_date" in changes && changes.start_date !== previous.start_date) || ("end_date" in changes && changes.end_date !== previous.end_date);
+        if (datesMoved && t.contractor_id && previous.contractor_id && String(t.contractor_id) === String(previous.contractor_id)) queueVendorNotify();
         return true;
+    }
+
+    /* ---------- vendor schedule changes (2026-12-10) ---------- */
+
+    // Several drags in a row → one email per vendor.
+    let notifyTimer = null;
+    function queueVendorNotify() {
+        clearTimeout(notifyTimer);
+        notifyTimer = setTimeout(async () => {
+            try {
+                const { data, error } = await window.supabaseClient.functions.invoke("bid-invites", { body: { action: "schedule_notify", project_id: currentProject.id } });
+                if (error || (data && data.ok === false)) console.warn("schedule_notify:", error?.message || data?.error);
+                else if (data && data.emailed) setPageMessage(`Saved. ${data.emailed === 1 ? "The vendor was" : `${data.emailed} vendors were`} emailed about the new dates.`, "success");
+            } catch (e) { console.warn("schedule_notify failed:", e); }
+        }, 4000);
+    }
+
+    async function renderVendorChanges(t) {
+        const box = document.getElementById("schedVendorChanges");
+        box.classList.add("hidden");
+        box.innerHTML = "";
+        if (!t.contractor_id) return;
+        const { data, error } = await window.supabaseClient.from("schedule_vendor_changes")
+            .select("old_start, old_end, new_start, new_end, changed_at, emailed_at, seen_at, seen_by_name")
+            .eq("task_id", t.id).order("changed_at", { ascending: false }).limit(5);
+        if (error || !data || !data.length || drawerItemId !== t.id) return;
+        const range = (a, b) => a && b && a !== b ? `${formatDateLong(a)} – ${formatDateLong(b)}` : formatDateLong(b || a);
+        box.innerHTML = `<strong>Date changes sent to ${escapeHtml(t.contractor_name || "the vendor")}</strong>` + data.map(c => `
+            <div class="sched-vendor-change">
+                <span>${escapeHtml(formatDateLong(c.changed_at.slice(0, 10)))} · moved from ${escapeHtml(range(c.old_start, c.old_end))}${c.emailed_at ? " · emailed" : " · email pending"}</span>
+                <span class="${c.seen_at ? "sched-vendor-seen" : "sched-vendor-unseen"}">${c.seen_at ? `Seen ${escapeHtml(formatDateLong(c.seen_at.slice(0, 10)))}` : "Not seen yet"}</span>
+            </div>`).join("");
+        box.classList.remove("hidden");
     }
 
     async function optimisticUpdatePhase(id, changes) {
@@ -1188,6 +1229,7 @@
         document.getElementById("schedDependenciesHint").classList.remove("hidden");
         document.getElementById("schedDependenciesAdd").classList.add("hidden");
         document.getElementById("schedDependenciesList").innerHTML = "";
+        document.getElementById("schedVendorChanges").classList.add("hidden");
         if (defaultPhaseId) document.getElementById("schedPhaseInput").value = defaultPhaseId;
         setDrawerMessage("");
         document.getElementById("schedDrawer").classList.remove("hidden");
@@ -1228,6 +1270,7 @@
             document.getElementById("schedContractorInput").value = t.contractor_id || "";
             document.getElementById("schedCriticalInput").checked = !!t.is_critical;
             document.getElementById("schedWeatherDelayInput").checked = !!t.weather_delay;
+            document.getElementById("schedInspectionInput").checked = !!t.is_inspection;
             document.getElementById("schedDescriptionInput").value = t.description || "";
             document.getElementById("schedNotesInput").value = t.notes || "";
             document.getElementById("schedDrawerCriticalIcon").classList.toggle("hidden", !t.is_critical);
@@ -1240,6 +1283,7 @@
             if (t.updated_by_name) meta.push(`Last updated by ${t.updated_by_name} on ${formatDateLong((t.updated_at || "").slice(0, 10))}`);
             document.getElementById("schedDrawerMeta").textContent = meta.join(" · ");
             renderDependenciesSection(t);
+            renderVendorChanges(t);
         }
         document.getElementById("schedDrawer").classList.remove("hidden");
     }
@@ -1345,6 +1389,10 @@
                     contractor_id: document.getElementById("schedContractorInput").value || null,
                     contractor_name: (contractors.find(c => String(c.id) === document.getElementById("schedContractorInput").value) || {}).name || null
                 };
+                // Only send is_inspection once the column exists (SQL run), so
+                // saving still works before sql/supabase-vendor-project-tabs.sql.
+                const inspection = document.getElementById("schedInspectionInput").checked;
+                if (inspection || tasks.some(x => "is_inspection" in x)) payload.is_inspection = inspection;
                 if (!payload.name) { setDrawerMessage("Name is required.", "error"); return; }
                 if (!payload.end_date) { setDrawerMessage("Date is required.", "error"); return; }
 
