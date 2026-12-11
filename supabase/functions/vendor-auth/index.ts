@@ -12,6 +12,10 @@
 //       time), until 14 days after bids are due. For the awarded vendor it
 //       opens the project's folder (where the COI PDF is uploaded).
 //   { action: "sign_out", session }
+//   { action: "banner" }                   -> { banner: { text, color, pages } | null }
+//       The banner message staff set in the staff portal (IT Tools › Vendor
+//       settings, 2026-12-11). Public so it shows on the sign-in pages too.
+//       Needs sql/supabase-vendor-portal-settings.sql (answers null until run).
 //
 // Deploy:  supabase functions deploy vendor-auth --no-verify-jwt
 
@@ -23,6 +27,17 @@ import {
 } from "../_shared/vendor-common.ts";
 
 const MAX_LINKS_PER_15_MIN = 5;
+
+// Vendor Portal banner (IT Tools › Vendor settings, 2026-12-11).
+async function banner() {
+  const { data, error } = await serviceClient().from("vendor_portal_settings").select("value").eq("key", "banner").maybeSingle();
+  if (error) { console.error("banner:", error.message); return json({ ok: true, banner: null }); }
+  const v = (data?.value || {}) as Row;
+  const text = String(v.text || "").trim().slice(0, 600);
+  const color = /^#[0-9a-f]{6}$/i.test(String(v.color || "")) ? String(v.color) : "#1A5F9E";
+  const pages = v.pages === "all" || !Array.isArray(v.pages) ? "all" : v.pages.map(String).slice(0, 40);
+  return json({ ok: true, banner: v.enabled && text ? { text, color, pages } : null });
+}
 
 async function requestLink(body: Row) {
   const email = normalizeEmail(body.email);
@@ -134,6 +149,7 @@ Deno.serve(async (req: Request) => {
     if (action === "verify_link") return await verifyLink(body, req);
     if (action === "invite_login") return await inviteLogin(body, req);
     if (action === "sign_out") return await signOut(body);
+    if (action === "banner") return await banner();
     return json({ ok: false, error: `Unknown action "${action}"` }, 400);
   } catch (error) {
     console.error(`vendor-auth ${action} failed:`, error);

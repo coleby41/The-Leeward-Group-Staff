@@ -64,6 +64,8 @@ const NAV_ITEMS = [
     { key: "create_account", selector: '.subnav a[href="/pages/admin-users.html"]', permission: "general.create_staff_account", pageLabel: "Create Account" },
     { key: "staff_users", selector: 'a[href="/pages/staff-users.html"]', permission: "general.view_staff_users", pageLabel: "Staff Users" },
     { key: "workgroups", selector: 'a[href="/pages/workgroups.html"]', permission: "general.manage_workgroups", pageLabel: "Workgroups" },
+    // IT Tools › Vendor settings (2026-12-11): Vendor Portal banner and future portal settings.
+    { key: "vendor_settings", selector: 'a[href="/pages/vendor-settings.html"]', permission: "vendors.manage_portal_settings", pageLabel: "Vendor Settings" },
     { key: "project_overview", selector: 'a[href="/pages/project-home.html"]', permission: "general.view_project_overview", pageLabel: "Project Overview" },
     { key: "incident_report", selector: 'a[href="/pages/incident-report.html"]', permission: null, pageLabel: "Incident Report" },
     { key: "account_activity", selector: 'a[href="/pages/account-activity.html"]', permission: null, pageLabel: "Account Activity" }
@@ -86,6 +88,7 @@ const PATH_TO_NAV_KEY = {
     "admin-users": "create_account",
     "staff-users": "staff_users",
     "workgroups": "workgroups",
+    "vendor-settings": "vendor_settings",
     "project-home": "project_overview",
     "incident-report": "incident_report",
     "account-activity": "account_activity"
@@ -96,7 +99,8 @@ const PATH_TO_NAV_KEY = {
 // that's a nicer experience than a jarring bounce to the dashboard.
 const PAGE_CONTENT_GATES = {
     payroll_tools: { contentId: "payrollToolsContent", restrictedId: "restrictedView" },
-    manage_employees: { contentId: "manageEmployeesContent", restrictedId: "restrictedView" }
+    manage_employees: { contentId: "manageEmployeesContent", restrictedId: "restrictedView" },
+    vendor_settings: { contentId: "vendorSettingsContent", restrictedId: "restrictedView" }
 };
 
 function navAccessCurrentFileName() {

@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Leeward Staff">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="theme-color" content="#ffffff">
+    <title>The Leeward Group | Vendor Settings</title>
+
+    <link rel="stylesheet" href="/css/styles.css">
+    <script src="/js/splash.js"></script>
+    <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
+    <!-- Staff Users page only. -->
+    <style>
+        .su-panel-head .vd-panel__actions { flex: 0 1 320px; min-width: 0; }
+        .su-search { width: 100%; min-width: 0; padding-top: 8px; padding-bottom: 8px; }
+        .su-active-count { font-size: .8rem; font-weight: 600; color: var(--text-soft); }
+
+        .su-table tbody tr[data-user-id] { cursor: pointer; transition: background 0.15s ease; }
+        .su-table tbody tr[data-user-id]:hover td { background: var(--surface-alt); }
+        .su-table tbody tr[data-user-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+        .su-table tr.su-tr-inactive .vd-avatar { background: var(--surface-alt); color: var(--text-soft); }
+        .su-name { font-weight: 700; }
+        .su-chevron { color: var(--text-soft); font-size: 1.25rem; line-height: 1; }
+        .su-empty td { text-align: center; color: var(--text-soft); padding: 28px 18px; }
+
+        /* Popup: two-up rows, light notes box to match the other fields. */
+        .su-popup { width: min(94vw, 560px); max-height: 88vh; overflow-y: auto; }
+        .su-popup .su-row { grid-template-columns: 1fr 1fr; }
+        .su-popup .workbook-preview-header { margin-bottom: 18px; }
+        .su-popup .auth-field textarea {
+            min-height: 96px;
+            background: white;
+            color: var(--text);
+            border-color: var(--border);
+        }
+        .su-popup .auth-field :is(input, select, textarea):disabled {
+            background: var(--surface-alt);
+            color: var(--text-soft);
+        }
+        .su-popup .popup-buttons { justify-content: space-between; }
+        .su-pw { display: grid; gap: 10px; justify-items: start; }
+        .su-pw-box { display: flex; gap: 8px; align-items: center; width: 100%; }
+        .su-pw-box.hidden, .su-pw-links.hidden { display: none; }
+        .su-pw-value {
+            flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px;
+            background: var(--surface-alt); border: 1px solid var(--border);
+            font-size: 1rem; letter-spacing: .04em; color: var(--text); word-break: break-all;
+        }
+        .su-pw-links { display: flex; gap: 18px; }
+        .su-pw-note { margin: 0; }
+        .su-optional { font-weight: 400; color: var(--text-soft); }
+        .su-sr-only {
+            position: absolute; width: 1px; height: 1px; overflow: hidden;
+            clip: rect(0 0 0 0); white-space: nowrap;
+        }
+
+        /* Phones: just the names; tap one to open the sheet. */
+        @media (max-width: 768px) {
+            .su-panel-head .vd-panel__actions { flex: 1 1 100%; }
+            .su-table td:not(.vd-td-main):not(.is-right) { display: none; }
+            .su-table td.vd-td-main { padding: 0 32px 0 0; }
+            .su-table td.is-right { top: 50%; transform: translateY(-50%); }
+        }
+
+        @media (max-width: 480px) {
+            .su-popup .su-row { grid-template-columns: 1fr; }
+        }
+    </style>
+    <!-- Vercel Web Analytics -->
+    <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
+    <script defer src="/_vercel/insights/script.js"></script>
+</head>
+
+<body>
+
+<header class="header">
+
+    <div class="header-left">
+
+        <div class="brand-mark">
+
+            <div class="brand-mark__icon" id="brandInitials">
+                ST
+            </div>
+
+            <div>
+                <div class="brand-title">
+                    The Leeward Group
+                </div>
+
+                <div class="brand-subtitle">
+                    Staff Portal
+                </div>
+            </div>
+
+        </div>
+
+
+        <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">
+            ☰
+        </button>
+
+    </div>
+
+
+
+    <div class="header-right">
+
+        <div class="header-user-area">
+
+            <div class="header-user-pill" id="headerUserPill">
+
+
+                <span id="headerUserName">
+                    Staff
+                </span>
+
+
+
+                <div class="notification-wrapper">
+
+
+                    <button
+                        class="notification-bell"
+                        id="notificationBell"
+                        aria-label="Notifications">
+
+                        <span class="notification-bell-icon"></span>
+
+                        <span class="notification-count">
+                            3
+                        </span>
+
+                    </button>
+
+
+
+
+                    <div class="notification-dropdown" id="notificationDropdown">
+
+
+                        <div class="notification-header">
+                        <span>Notifications</span>
+                        <button class="mark-read-btn">Mark as read</button>
+                        </div>
+
+
+                        <div id="notificationList"></div>
+
+                        <div id="notificationEmpty" class="notification-item" style="display:none;">
+                            <p>No notifications yet.</p>
+                        </div>
+
+
+                        <a href="/pages/help.html" class="notification-help-link"><span class="notification-help-link-icon" aria-hidden="true"></span>Help center</a>
+
+                        <div class="notification-footer">
+
+                            <button type="button" class="notification-change-password-btn" id="changePasswordBtn">
+                                <span class="notification-change-password-btn-icon" aria-hidden="true"></span>
+                                Change Password
+                            </button>
+
+                            <button
+                                class="auth-button auth-button--secondary header-signout"
+                                id="signOutButton"
+                                type="button">
+
+                                Sign out
+
+                            </button>
+
+                        </div>
+</div>
+
+
+                </div>
+
+
+            </div>
+
+
+        </div>
+
+
+    </div>
+
+
+</header>
+
+<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
+<script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
+<aside class="sidebar" id="sidebar">
+
+    <div class="sidebar-header">
+        Company Wide
+    </div>
+
+    <nav class="sidebar-nav">
+
+        <a href="/pages/dashboard.html" class="nav-item">
+            <span class="home-nav-icon"></span>
+            <span class="nav-text">
+                Dashboard
+            </span>
+        </a>
+
+        <div class="nav-item-group" id="companyDocsNavGroup">
+
+            <a href="#"
+               class="nav-item nav-parent"
+               onclick="toggleSubnav(event, this)">
+                <span class="docs-nav-icon"></span>
+                <span class="nav-text">
+                    Company docs
+                </span>
+                <span class="nav-arrow"></span>
+            </a>
+
+            <div class="subnav">
+
+                <a href="/pages/excel-workbook.html" class="subnav-item">
+                    <span class="nav-text">
+                        Excel Workbook Templates
+                    </span>
+                </a>
+
+                <a href="/pages/form-template.html" class="subnav-item">
+                    <span class="nav-text">
+                        Form Templates
+                    </span>
+                </a>
+            </div>
+        </div>
+
+       <a href="/pages/timesheet.html" class="nav-item">
+            <span class="finance-nav-icon"></span>
+            <span class="nav-text">
+                Staff Finance
+            </span>
+        </a>
+
+        <a href="/pages/project-home.html" class="nav-item">
+            <span class="projects-nav-icon"></span>
+            <span class="nav-text">
+                Project Overview
+            </span>
+        </a>
+
+        <a href="https://www.theleewardgroup.us/"
+           class="nav-item"
+           target="_blank">
+            <span class="website-nav-icon"></span>
+            <span class="nav-text">
+                Company site
+            </span>
+        </a>
+
+        <a href="/pages/vendors.html" class="nav-item">
+            <span class="companies-nav-icon"></span>
+            <span class="nav-text">
+                Vendor Information
+            </span>
+        </a>
+
+        <a href="/pages/incident-report.html" class="nav-item" id="incidentReportNavItem">
+            <span class="docs-nav-icon"></span>
+            <span class="nav-text">Incident Report</span>
+        </a>
+
+        <a href="/pages/account-activity.html" class="nav-item" id="accountActivityNavItem">
+            <span class="finance-nav-icon"></span>
+            <span class="nav-text">Account Activity</span>
+            <span class="nav-item-badge" id="accountActivityNavBadge"></span>
+        </a>
+
+        <a href="/pages/payroll-tools.html"
+           class="nav-item"
+           id="payrollToolsNavItem"
+           style="display:none;">
+            <span class="docs-nav-icon"></span>
+            <span class="nav-text">
+                Payroll Tools
+            </span>
+        </a>
+
+        <a href="/pages/manage-employees.html"
+           class="nav-item"
+           id="manageEmployeesNavItem"
+           style="display:none;">
+            <span class="docs-nav-icon"></span>
+            <span class="nav-text">
+                Manage Employees
+            </span>
+        </a>
+
+        <div class="nav-item-group"
+             id="adminNavGroup"
+             style="display:none;">
+
+            <a href="#"
+               class="nav-item nav-parent"
+               onclick="toggleSubnav(event, this)">
+                <span class="it-tools-nav-icon"></span>
+                <span class="nav-text">
+                    IT Tools
+                </span>
+                <span class="nav-arrow"></span>
+            </a>
+
+            <div class="subnav expanded">
+
+                <a href="/pages/admin-users.html"
+                   class="subnav-item">
+                    <span class="nav-text">
+                        Create account
+                    </span>
+                </a>
+
+                <a href="/pages/staff-users.html"
+                   class="subnav-item">
+                    <span class="nav-text">
+                        Staff users
+                    </span>
+                </a>
+
+                <a href="/pages/workgroups.html"
+                   class="subnav-item">
+                    <span class="nav-text">
+                        Workgroups
+                    </span>
+                </a>
+
+                <a href="/pages/vendor-settings.html"
+                   class="subnav-item active">
+                    <span class="nav-text">
+                        Vendor settings
+                    </span>
+                </a>
+
+            </div>
+
+        </div>
+
+    </nav>
+
+    <div class="sidebar-footer">
+        <div class="footer-pill" id="sidebarGroupPill"></div>
+        <div class="sidebar-brand">
+            LeeWard Group
+        </div>
+        <div class="version">Version 1.0.1-RC-BETA - <a class="version-report-bug" href="/pages/changelog.html">Release Notes</a> - <span class="get-app-link"><a class="version-report-bug" href="/pages/get-app.html">Get the App</a> - </span><a class="version-report-bug" href="https://tally.so/r/QKyGj8" target="_blank" rel="noopener">Report Bug</a></div>
+    </div>
+</aside>
+
+
+<!-- ===========================================================
+     IT TOOLS › VENDOR SETTINGS (Coleby, 2026-12-11)
+     Settings for the Vendor Portal. First one: a banner message vendors
+     see right under the portal's header -- text, colour, and which pages
+     (every page or chosen ones). Saved in vendor_portal_settings
+     (sql/supabase-vendor-portal-settings.sql); needs
+     vendors.manage_portal_settings (IT + Super Admin to start).
+     Script: js/vendor-settings.js. Styles: the vs- block in styles.css.
+=========================================================== -->
+<main class="main-content">
+
+    <section class="hero-section">
+        <div>
+            <p class="eyebrow">IT Tools</p>
+            <h1>Vendor Settings</h1>
+            <p>Settings for the Vendor Portal. Changes show for vendors within a few minutes.</p>
+        </div>
+    </section>
+
+    <div id="restrictedView" class="restricted-wrap" style="display:none;">
+        <h2>Restricted</h2>
+        <p>You don't have access to Vendor Portal settings. Ask IT if you need it.</p>
+    </div>
+
+    <div id="vendorSettingsContent" style="display:none;">
+        <section class="vd-panel vs-panel">
+            <div class="vd-panel__head">
+                <h3 class="vd-panel__title">Banner message</h3>
+                <span class="vs-meta" id="vsMeta"></span>
+            </div>
+            <form class="vs-body" id="vsBannerForm" novalidate>
+                <div class="vs-col">
+                    <label class="vs-switch">
+                        <input type="checkbox" id="vsEnabled">
+                        <span class="vs-switch__track" aria-hidden="true"></span>
+                        <span><strong>Show the banner</strong><small>Turn it off without losing the message.</small></span>
+                    </label>
+
+                    <label class="auth-field">Message
+                        <textarea id="vsText" rows="3" maxlength="600" placeholder="e.g. The Vendor Portal will be down for maintenance Saturday from 8 to 10 AM."></textarea>
+                        <span class="vs-count" id="vsCount">0 / 600</span>
+                    </label>
+
+                    <div class="auth-field">
+                        <span>Color</span>
+                        <div class="vs-swatches" id="vsSwatches" role="radiogroup" aria-label="Banner color"></div>
+                        <label class="vs-custom">Custom <input type="color" id="vsColor" value="#1a5f9e"></label>
+                    </div>
+
+                    <fieldset class="vs-pages">
+                        <legend>Show it on</legend>
+                        <label class="vs-radio"><input type="radio" name="vsWhere" value="all" checked> Every page</label>
+                        <label class="vs-radio"><input type="radio" name="vsWhere" value="some"> Only these pages</label>
+                        <div class="vs-pagelist hidden" id="vsPageList"></div>
+                    </fieldset>
+                </div>
+
+                <div class="vs-col">
+                    <p class="vs-preview-label">Preview</p>
+                    <div class="vs-preview" aria-hidden="true">
+                        <div class="vs-preview__top"><span class="vs-preview__logo"></span><span>The Leeward Group · Vendor Portal</span></div>
+                        <div class="vs-preview__banner" id="vsPreviewBanner"></div>
+                        <div class="vs-preview__page"><span></span><span></span><span></span></div>
+                    </div>
+                    <p class="vs-hint" id="vsPreviewHint"></p>
+                </div>
+
+                <div class="vs-foot">
+                    <p class="auth-message" id="vsMessage" role="status"></p>
+                    <button type="submit" class="auth-button" id="vsSave">Save banner</button>
+                </div>
+            </form>
+        </section>
+    </div>
+
+</main>
+
+<!-- Change Password modal — opened from the "Change Password" action in
+     the notification center dropdown (see /js/change-password.js). Same
+     corporate popup styling (.modal-icon-header/.popup) used by the
+     app's other non-destructive modals. -->
+<div class="popup-overlay hidden" id="changePasswordModalOverlay">
+    <div class="popup">
+        <div class="workbook-preview-header">
+            <div class="modal-icon-header" style="margin-bottom:0;">
+                <span class="modal-icon modal-icon--lock" aria-hidden="true"></span>
+                <div>
+                    <h2>Change Password</h2>
+                    <p class="auth-inline-copy">Enter your current password, then choose a new one.</p>
+                </div>
+            </div>
+            <button type="button" class="menu-btn" id="closeChangePasswordBtn" aria-label="Close">✕</button>
+        </div>
+
+        <form class="auth-form" id="changePasswordForm">
+            <label class="auth-field">
+                Current password
+                <input type="password" id="changePasswordCurrentInput" name="currentPassword" required autocomplete="current-password" placeholder="Enter your current password">
+            </label>
+
+            <label class="auth-field">
+                New password
+                <input type="password" id="changePasswordNewInput" name="newPassword" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters">
+            </label>
+
+            <label class="auth-field">
+                Confirm new password
+                <input type="password" id="changePasswordConfirmInput" name="confirmPassword" required minlength="8" autocomplete="new-password" placeholder="Re-enter your new password">
+            </label>
+
+            <p class="auth-message" id="changePasswordMessage" role="status"></p>
+
+            <div class="popup-buttons">
+                <button type="button" class="auth-button auth-button--secondary" id="cancelChangePasswordBtn">Cancel</button>
+                <button type="submit" class="auth-button" id="submitChangePasswordBtn">Update Password</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+
+<script src="/js/script.js"></script>
+<script src="/js/sidebar-collapse.js"></script>
+<script src="/js/mobile-app.js"></script>
+<script src="/js/sheet-swipe.js"></script>
+<script src="/js/install-app.js"></script>
+<script src="/js/supabase-config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/js/supabase-auth.js"></script>
+<script src="/js/toast.js"></script>
+<script src="/js/morning-check.js"></script>
+<script src="/js/auth-guard.js"></script>
+<script src="/js/manager-nav.js"></script>
+<script src="/js/timeout.js"></script>
+<script src="/js/notifications.js"></script>
+<script src="/js/change-password.js"></script>
+<script src="/js/permissions.js"></script>
+<script src="/js/vendor-settings.js"></script>
+<script src="/js/nav-access.js"></script>
+<script src="/js/nav-approvals-badge.js"></script>
+
+
+<script>
+
+
+/* ===========================
+   SIGN OUT
+=========================== */
+
+
+const signOutButton =
+    document.getElementById("signOutButton");
+
+
+if (signOutButton) {
+
+    signOutButton.addEventListener("click", function(event) {
+
+        event.stopPropagation();
+
+
+        if (typeof window.signOutUser === "function") {
+
+            window.signOutUser();
+
+        } else {
+
+            console.error("signOutUser() is not available");
+
+        }
+
+    });
+
+}
+
+
+/* ===========================
+   ELEMENTS
+=========================== */
+
+
+const userNameElement =
+    document.getElementById("headerUserName");
+
+
+const brandInitials =
+    document.getElementById("brandInitials");
+
+
+/* ===========================
+   UPDATE STAFF NAME
+=========================== */
+
+
+function updateStaffName(profile) {
+
+    if (!profile) return;
+
+    const name =
+        profile.full_name ||
+        profile.username ||
+        "Staff";
+
+    if (userNameElement) {
+        userNameElement.textContent = name;
+    }
+
+    if (brandInitials) {
+
+        const words =
+            String(name)
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+
+        const initials =
+            words.length >= 2
+            ? `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
+            : words[0]?.substring(0,2).toUpperCase() || "ST";
+
+        brandInitials.textContent = initials;
+    }
+
+    const sidebarGroupPill =
+        document.getElementById("sidebarGroupPill");
+
+    if (sidebarGroupPill) {
+
+        const groups =
+            window.getSupabaseUserGroups
+            ? window.getSupabaseUserGroups(profile)
+            : [];
+
+        sidebarGroupPill.textContent =
+            groups.length
+            ? groups.map(g => g.charAt(0).toUpperCase() + g.slice(1)).join(", ")
+            : "No Group";
+    }
+}
+
+
+const storedProfile =
+    localStorage.getItem("staffProfile");
+
+if (storedProfile) {
+    try {
+        const parsedProfile = JSON.parse(storedProfile);
+        updateStaffName(parsedProfile);
+    } catch(error) {
+        console.warn("Unable to parse stored profile:", error);
+    }
+}
+
+window.addEventListener("DOMContentLoaded", function() {
+    const profile = window.currentSupabaseProfile || null;
+    if (profile) {
+        updateStaffName(profile);
+    }
+    // Nav item visibility (including the adminNavGroup wrapper) is handled
+    // by nav-access.js; this page's content gate too
+    // (vendors.manage_portal_settings, PAGE_CONTENT_GATES).
+});
+
+
+</script>
+
+
+</body>
+
+</html>
