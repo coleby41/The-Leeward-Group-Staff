@@ -629,9 +629,23 @@
     // then calls delete_incident_report_with_cleanup(), whose AFTER DELETE
     // trigger also reclaims the IR number if this was the latest one for
     // its project, so the next report filed doesn't leave a gap.
+    async function removeStorageObjects(rows) {
+        const byBucket = {};
+        (Array.isArray(rows) ? rows : []).forEach(r => {
+            if (!r?.storage_path) return;
+            const b = r.bucket || "project-documents";
+            (byBucket[b] = byBucket[b] || []).push(r.storage_path);
+        });
+        for (const [bucket, paths] of Object.entries(byBucket)) {
+            const { error } = await window.supabaseClient.storage.from(bucket).remove(paths);
+            if (error) console.warn("Couldn't remove some files from Storage:", error);
+        }
+    }
+
     async function deleteReport(reportId, btnEl) {
         if (!incidentReportsCan("incident_reports.delete_filed_report")) return;
-        if (!window.confirm("Delete this incident report? This can't be undone.")) return;
+        // 2026-12-12: deleting an IR now also deletes any VPO/BC made from it.
+        if (!window.confirm("Delete this incident report? Any VPO or BC made from it will be deleted too. This can't be undone.")) return;
 
         const report = state.reportsById.get(String(reportId));
         if (btnEl) { btnEl.disabled = true; btnEl.textContent = "Deleting…"; }
@@ -641,8 +655,11 @@
                 const bucket = filedFile.bucket || "project-documents";
                 await window.supabaseClient.storage.from(bucket).remove([filedFile.storage_path]);
             }
-            const { error } = await window.supabaseClient.rpc("delete_incident_report_with_cleanup", { p_id: reportId });
+            const { data: removed, error } = await window.supabaseClient.rpc("delete_incident_report_with_cleanup", { p_id: reportId });
             if (error) throw error;
+            // The RPC hands back every filed document it unlinked (this IR's
+            // + its VPOs'/BCs') so their actual Storage objects go too.
+            await removeStorageObjects(removed);
             await refreshEverything();
         } catch (error) {
             console.error("Failed to delete report:", error);

@@ -529,6 +529,12 @@ create trigger vpos_reclaim_numbering
 -- created it — cascading a real IR's deletion off a VPO/BC delete would
 -- silently bypass that stricter gate.
 --
+-- Section 12 (2026-12-12): REVERSED by Coleby — "its the same form so if a
+-- VPO gets delated then The IR that is whith that VPO needs to get
+-- deatled". The is_legacy_migration check is gone: deleting a VPO/BC now
+-- deletes its linked IR (real or shell) whenever nothing else still points
+-- at that IR. Whoever can delete the VPO/BC can now remove its IR this way.
+--
 -- The return type changed from void to a table so the JS client can remove
 -- the shell IR's own filed summary PDF's actual Storage object afterward
 -- (SQL alone can't reach into Storage) — CREATE OR REPLACE FUNCTION can't
@@ -559,7 +565,7 @@ begin
 
   if v_row.incident_report_id is not null then
     select * into v_ir from public.incident_reports where id = v_row.incident_report_id for update;
-    if v_ir.id is not null and v_ir.is_legacy_migration
+    if v_ir.id is not null
        and not exists (select 1 from public.vpos where incident_report_id = v_ir.id and id <> p_id)
        and not exists (select 1 from public.back_charges where incident_report_id = v_ir.id and id <> p_id)
     then
@@ -567,7 +573,7 @@ begin
         select * into v_ir_file from public.project_files where id = v_ir.project_file_id;
       end if;
       -- back_charges.incident_report_id is "on delete cascade" (section 3),
-      -- so deleting the shell IR takes this back_charges row with it too.
+      -- so deleting the IR takes this back_charges row with it too.
       delete from public.incident_reports where id = v_ir.id;
       if v_ir_file.id is not null then
         delete from public.project_files where id = v_ir_file.id;
@@ -609,7 +615,7 @@ begin
 
   if v_row.incident_report_id is not null then
     select * into v_ir from public.incident_reports where id = v_row.incident_report_id for update;
-    if v_ir.id is not null and v_ir.is_legacy_migration
+    if v_ir.id is not null
        and not exists (select 1 from public.vpos where incident_report_id = v_ir.id and id <> p_id)
        and not exists (select 1 from public.back_charges where incident_report_id = v_ir.id and id <> p_id)
     then
@@ -617,7 +623,7 @@ begin
         select * into v_ir_file from public.project_files where id = v_ir.project_file_id;
       end if;
       -- vpos.incident_report_id is "on delete cascade" (section 5), so
-      -- deleting the shell IR takes this vpos row with it too.
+      -- deleting the IR takes this vpos row with it too.
       delete from public.incident_reports where id = v_ir.id;
       if v_ir_file.id is not null then
         delete from public.project_files where id = v_ir_file.id;

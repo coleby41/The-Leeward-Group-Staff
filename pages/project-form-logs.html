@@ -167,117 +167,141 @@
 
 <main class="main-content">
 
-    <section class="hero-section">
-        <div>
-            <p class="eyebrow">Project Dashboard</p>
-            <h1 id="formLogsHeroName">Form Logs</h1>
-            <p>Every VPO, Back Charge, and filed Incident Report for this project. Click an ID to open its filed document.</p>
-        </div>
-        <div class="hero-actions">
-            <button type="button" class="auth-button auth-button--secondary" id="formLogsSubmitOldFormsBtn">
-                Submit Old Forms
-                <span class="aa-status-pill aa-status--pending form-logs-legacy-pill">Legacy Feature</span>
-            </button>
-        </div>
-    </section>
+    <!-- 2026-12-12 redesign: an overview (cards + recent activity) and one
+         shared Records view for VPO / BC / IR (?view=vpo|bc|ir). Both are
+         rendered by js/project-form-logs.js; only one shows at a time. -->
 
     <div id="formLogsPageMessage" class="workbook-page-message" style="display:none;"></div>
 
-    <!-- VPO -->
-    <div class="card form-log-card">
-        <div class="card-header">
-            <h2 class="card-title">VPO</h2>
-            <span class="form-log-card-total" id="formLogsVpoTotal"></span>
+    <!-- ===== Overview ===== -->
+    <div id="flOverview" class="fl-view">
+        <div class="fl-alert hidden" id="flMismatch" role="alert">
+            <span class="fl-alert-icon" aria-hidden="true"></span>
+            <div class="fl-alert-text">
+                <strong>IR balance mismatch</strong>
+                <span id="flMismatchText"></span>
+                <button type="button" class="fl-link-btn" id="flMismatchShowBtn">Show the IRs without one</button>
+            </div>
+            <button type="button" class="fl-icon-btn" id="flMismatchCloseBtn" aria-label="Dismiss">✕</button>
         </div>
-        <div class="workbook-loading" id="formLogsVpoLoading"><p>Loading…</p></div>
-        <div class="empty-state" id="formLogsVpoEmpty" style="display:none;">No VPOs yet for this project.</div>
-        <div class="table-wrap" id="formLogsVpoTableWrap" style="display:none;">
-            <table class="dash-queue-table">
-                <thead>
-                    <tr><th>ID</th><th>IR ID</th><th>Vendor</th><th>Date</th><th>Comment</th><th>Amount</th><th>Actions</th></tr>
-                </thead>
-                <tbody id="formLogsVpoBody"></tbody>
-            </table>
+
+        <div class="fl-head">
+            <div>
+                <p class="fl-kicker" id="flProjectKicker">Project</p>
+                <h1 class="fl-title">Form Logs</h1>
+                <p class="fl-sub" id="flOverviewSub">View and manage project form submissions.</p>
+            </div>
+            <div class="fl-head-actions">
+                <button type="button" class="auth-button auth-button--secondary" id="formLogsSubmitOldFormsBtn">
+                    Submit Old Forms
+                    <span class="aa-status-pill aa-status--pending form-logs-legacy-pill">Legacy Feature</span>
+                </button>
+            </div>
         </div>
-        <p class="aa-show-all-wrap hidden" id="formLogsVpoShowAllWrap">
-            <button type="button" class="aa-see-more-link" id="formLogsVpoShowAllBtn">Show All</button>
-        </p>
+
+        <div class="fl-cards">
+            <button type="button" class="fl-card fl-kind--vpo" data-open-kind="vpo">
+                <span class="fl-card-body">
+                    <span class="fl-card-icon" aria-hidden="true"></span>
+                    <span>
+                        <span class="fl-card-name">VPO</span>
+                        <span class="fl-card-count" id="flCountVpo">–</span>
+                        <span class="fl-card-total" id="flTotalVpo"></span>
+                        <span class="fl-card-note" id="flNoteVpo"></span>
+                    </span>
+                </span>
+                <span class="fl-card-foot">View VPO records ›</span>
+            </button>
+            <button type="button" class="fl-card fl-kind--bc" data-open-kind="bc">
+                <span class="fl-card-body">
+                    <span class="fl-card-icon" aria-hidden="true"></span>
+                    <span>
+                        <span class="fl-card-name">BC</span>
+                        <span class="fl-card-count" id="flCountBc">–</span>
+                        <span class="fl-card-total" id="flTotalBc"></span>
+                        <span class="fl-card-note" id="flNoteBc"></span>
+                    </span>
+                </span>
+                <span class="fl-card-foot">View BC records ›</span>
+            </button>
+            <button type="button" class="fl-card fl-kind--ir" data-open-kind="ir">
+                <span class="fl-card-body">
+                    <span class="fl-card-icon" aria-hidden="true"></span>
+                    <span>
+                        <span class="fl-card-name">IR</span>
+                        <span class="fl-card-count" id="flCountIr">–</span>
+                        <span class="fl-card-total" id="flTotalIr"></span>
+                        <span class="fl-card-note" id="flNoteIr"></span>
+                    </span>
+                </span>
+                <span class="fl-card-foot">View IR records ›</span>
+            </button>
+        </div>
+
+        <section class="fl-panel">
+            <div class="fl-panel-head">
+                <h2>Recent activity</h2>
+                <button type="button" class="fl-link-btn" data-open-kind="vpo">View all records →</button>
+            </div>
+            <div class="table-wrap">
+                <table class="fl-table">
+                    <thead><tr><th>Form</th><th>Date</th><th>Reason</th><th class="fl-num">Amount</th><th class="fl-num">Type</th></tr></thead>
+                    <tbody id="flRecentBody"><tr><td colspan="5" class="fl-empty">Loading…</td></tr></tbody>
+                </table>
+            </div>
+        </section>
     </div>
 
-    <!-- BC -->
-    <div class="card form-log-card">
-        <div class="card-header">
-            <h2 class="card-title">BC</h2>
-            <span class="form-log-card-total" id="formLogsBcTotal"></span>
-        </div>
-        <div class="workbook-loading" id="formLogsBcLoading"><p>Loading…</p></div>
-        <div class="empty-state" id="formLogsBcEmpty" style="display:none;">No Back Charges yet for this project.</div>
-        <div class="table-wrap" id="formLogsBcTableWrap" style="display:none;">
-            <table class="dash-queue-table">
-                <thead>
-                    <tr><th>ID</th><th>IR ID</th><th>Vendor</th><th>Date</th><th>Comment</th><th>Amount</th><th>Actions</th></tr>
-                </thead>
-                <tbody id="formLogsBcBody"></tbody>
-            </table>
-        </div>
-        <p class="aa-show-all-wrap hidden" id="formLogsBcShowAllWrap">
-            <button type="button" class="aa-see-more-link" id="formLogsBcShowAllBtn">Show All</button>
-        </p>
-    </div>
+    <!-- ===== Records (shared by VPO / BC / IR) ===== -->
+    <div id="flRecords" class="fl-view hidden">
+        <button type="button" class="fl-link-btn fl-back" id="flBackBtn">← Back to Form Logs</button>
 
-    <!-- IR -->
-    <div class="card form-log-card">
-        <div class="card-header">
-            <h2 class="card-title">IR</h2>
-            <span class="form-log-card-total" id="formLogsIrTotal"></span>
+        <div class="fl-head">
+            <div class="fl-head-title">
+                <span class="fl-card-icon fl-records-icon" id="flRecordsIcon" aria-hidden="true"></span>
+                <div>
+                    <h1 class="fl-title" id="flRecordsTitle">Records</h1>
+                    <p class="fl-sub" id="flRecordsSub"></p>
+                </div>
+            </div>
+            <div class="fl-switch" role="group" aria-label="Form type">
+                <button type="button" data-switch-kind="vpo">VPO</button>
+                <button type="button" data-switch-kind="bc">BC</button>
+                <button type="button" data-switch-kind="ir">IR</button>
+            </div>
         </div>
-        <div class="workbook-loading" id="formLogsIrLoading"><p>Loading…</p></div>
-        <div class="empty-state" id="formLogsIrEmpty" style="display:none;">No approved Incident Reports yet for this project.</div>
-        <div class="table-wrap" id="formLogsIrTableWrap" style="display:none;">
-            <table class="dash-queue-table">
-                <thead>
-                    <tr><th>ID</th><th>Vendor</th><th>Date</th><th>Comment</th><th>Amount</th></tr>
-                </thead>
-                <tbody id="formLogsIrBody"></tbody>
-            </table>
-        </div>
-        <p class="aa-show-all-wrap hidden" id="formLogsIrShowAllWrap">
-            <button type="button" class="aa-see-more-link" id="formLogsIrShowAllBtn">Show All</button>
-        </p>
+
+        <div class="fl-stats" id="flStats"></div>
+
+        <section class="fl-panel">
+            <div class="fl-toolbar">
+                <label class="fl-search">
+                    <span class="fl-search-icon" aria-hidden="true"></span>
+                    <span class="fl-sr">Search</span>
+                    <input type="search" id="flSearch" placeholder="Search ID, vendor, reason, amount…" autocomplete="off">
+                </label>
+                <label class="fl-filter">Building
+                    <select id="flBuilding"><option value="">All buildings</option></select>
+                </label>
+                <label class="fl-filter">Status
+                    <select id="flStatus"><option value="">All statuses</option></select>
+                </label>
+            </div>
+            <div class="table-wrap">
+                <table class="fl-table">
+                    <thead><tr id="flRecordsHead"></tr></thead>
+                    <tbody id="flRecordsBody"></tbody>
+                </table>
+            </div>
+            <div class="fl-pager">
+                <span id="flPagerText"></span>
+                <button type="button" class="auth-button auth-button--secondary" id="flPrevBtn">Previous</button>
+                <button type="button" class="auth-button auth-button--secondary" id="flNextBtn">Next</button>
+            </div>
+        </section>
     </div>
 
 </main>
-
-<!-- "Show All" popup — shared by all three cards (VPO/BC/IR); openShowAllPopup()
-     in js/project-form-logs.js fills in the title/subtitle/rows for
-     whichever card's Show All link was clicked. Same "very corporate"
-     navy-letterhead popup styling as Account Activity's own Show All / See
-     more popups (.popup--corporate / .aa-files-popup-header). Mirrors the
-     main card table exactly, including the Actions/Delete column for
-     VPO/BC (IR still has none — see actionsCellHtml()) — the header row
-     is built in JS (formLogsShowAllHeadRow) since it's kind-dependent. -->
-<div class="popup-overlay hidden" id="formLogsShowAllOverlay">
-    <div class="popup popup--corporate">
-        <div class="aa-files-popup-header">
-            <div>
-                <p class="aa-files-popup-eyebrow">The Leeward Group</p>
-                <h2 id="formLogsShowAllTitle">Records</h2>
-                <p class="aa-files-popup-subtitle" id="formLogsShowAllSubtitle"></p>
-            </div>
-            <button type="button" class="file-preview-close-btn" id="formLogsShowAllCloseBtn" aria-label="Close">✕</button>
-        </div>
-        <div class="aa-files-popup-list">
-            <div class="table-wrap">
-                <table class="dash-queue-table">
-                    <thead>
-                        <tr id="formLogsShowAllHeadRow"><th>ID</th><th>Vendor</th><th>Date</th><th>Comment</th><th>Amount</th></tr>
-                    </thead>
-                    <tbody id="formLogsShowAllBody"></tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-</div>
 
 <!-- "Submit Old Forms" legacy-feature warning popup -- Coleby wants a
      heads-up shown every time this migration entry point is used, since

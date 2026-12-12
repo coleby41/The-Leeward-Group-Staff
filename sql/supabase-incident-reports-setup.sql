@@ -651,14 +651,23 @@ create trigger incident_reports_reclaim_number
 -- Postgres itself can't reach into Supabase Storage.
 -- ----------------------------------------------------------------------------
 
-create or replace function public.delete_incident_report_with_cleanup(p_id uuid)
-returns void
+-- 2026-12-12: two-way delete (Coleby: "dealet vpo to IR and then IR to VPO
+-- like both ways"). Deleting an IR now also deletes every VPO/BC made from
+-- it (the vpos/back_charges rows go via their existing "on delete cascade"
+-- FK, which also fires their number-reclaim triggers) plus those forms'
+-- filed project_files rows. Returns every Storage object the client should
+-- remove afterward (the IR's own filed PDF + each VPO/BC's), since SQL
+-- can't reach Storage. Return type changed void -> table, so drop first.
+drop function if exists public.delete_incident_report_with_cleanup(uuid);
+create function public.delete_incident_report_with_cleanup(p_id uuid)
+returns table(bucket text, storage_path text)
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
   v_row public.incident_reports;
+  v_file_ids uuid[];
 begin
   select * into v_row from public.incident_reports where id = p_id for update;
   if v_row.id is null then
@@ -668,11 +677,19 @@ begin
     raise exception 'Only this report''s assigned approver can delete it.';
   end if;
 
-  if v_row.project_file_id is not null then
-    delete from public.project_files where id = v_row.project_file_id;
-  end if;
+  -- the IR's own filed PDF + every linked VPO/BC's filed document
+  select array_agg(fid) into v_file_ids from (
+    select v_row.project_file_id as fid
+    union all select project_file_id from public.vpos where incident_report_id = p_id
+    union all select project_file_id from public.back_charges where incident_report_id = p_id
+  ) f where fid is not null;
 
-  delete from public.incident_reports where id = p_id;
+  return query
+    select pf.bucket, pf.storage_path from public.project_files pf
+    where pf.id = any(coalesce(v_file_ids, '{}'));
+
+  delete from public.project_files where id = any(coalesce(v_file_ids, '{}'));
+  delete from public.incident_reports where id = p_id;  -- cascades to its vpos/back_charges
 end;
 $$;
 

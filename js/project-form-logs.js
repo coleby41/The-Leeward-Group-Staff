@@ -168,10 +168,9 @@
     // row + its own filed PDF, leaving a "Submit Old Forms" shell IR
     // orphaned behind it every time. The RPC now also cascade-deletes that
     // shell IR server-side (see delete_vpo_with_cleanup/
-    // delete_bc_with_cleanup in sql/supabase-bc-vpo-setup.sql -- it only
-    // ever does this for a row it marked is_legacy_migration = true at
-    // creation, and only once nothing else still references it, so a real
-    // IR is never touched), but it still can't reach Storage either -- so
+    // delete_bc_with_cleanup in sql/supabase-bc-vpo-setup.sql -- as of
+    // 2026-12-12 it does this for ANY linked IR, real or Legacy, as long as
+    // no other VPO/BC still references it), but it still can't reach Storage either -- so
     // it hands back the shell's own filed summary PDF's bucket/path (if it
     // had one and it just got deleted) for us to remove here, the same way
     // as the VPO/BC's own file above.
@@ -181,7 +180,10 @@
 
         const row = rowsByKindId[kind]?.[rowId];
         const label = KIND_LABEL[kind] || "record";
-        if (!window.confirm(`Delete this ${label}? This can't be undone.`)) return;
+        // 2026-12-12: the RPC now also deletes this VPO/BC's Incident Report
+        // (real or Legacy), unless another VPO/BC still uses it — so say so.
+        const irNote = row?.incident_report_id ? " Its Incident Report will be deleted too." : "";
+        if (!window.confirm(`Delete this ${label}?${irNote} This can't be undone.`)) return;
 
         if (btnEl) { btnEl.disabled = true; btnEl.textContent = "Deleting…"; }
         try {
@@ -492,6 +494,302 @@
         setFormLogsPageMessage("Couldn't load this project's form logs. Please try again.", "error");
     }
 
+    /* ===========================================================
+       2026-12-12 REDESIGN — overview cards + one shared Records view
+       (?view=vpo|bc|ir). Replaces the three 4-row table cards and the
+       Show All popup. Data still comes from loadFormLogsData() below,
+       which now hands its sorted rows to renderFormLogs().
+
+       Two-way delete: a VPO/BC delete removes its IR (unless another
+       VPO/BC still uses it), and an IR delete removes every VPO/BC made
+       from it — see sql/supabase-vpo-bc-delete-removes-ir.sql.
+    =========================================================== */
+
+    const FL_PAGE_SIZE = 25;
+    const FL_KINDS = {
+        vpo: { key: "Vpo", name: "VPO", title: "VPO records", what: "Variance purchase orders", party: "Vendor", linked: "IR ID", empty: "No VPOs yet for this project." },
+        bc:  { key: "Bc",  name: "BC",  title: "BC records",  what: "Back charges", party: "Charged → credited", linked: "IR ID", empty: "No back charges yet for this project." },
+        ir:  { key: "Ir",  name: "IR",  title: "IR records",  what: "Approved incident reports", party: "Vendor", linked: "VPO / BC", empty: "No approved incident reports yet for this project." },
+    };
+    const flState = { view: null, page: 0, mismatchDismissed: false, recordsByKind: { vpo: [], bc: [], ir: [] } };
+
+    function flMoney(n) { return formLogsFormatCurrency(n); }
+    function flSum(rows) { return rows.reduce((s, r) => s + (Number(r.price) || 0), 0); }
+    function flIsThisMonth(dateStr) {
+        if (!dateStr) return false;
+        const d = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`), now = new Date();
+        return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }
+    function flBuildingOf(row) { return String(row.building_number || row.buildings || "").trim(); }
+
+    // id cell for a filed doc (clickable) or plain text
+    function flIdCell(text, fileId) { return idCellHtml(text, fileId); }
+
+    // Turns raw rows into one shape the Records table + search can share.
+    function flBuildRecords(vpoRows, bcRows, irRows) {
+        const formsByIr = {};
+        vpoRows.forEach(r => { if (r.incident_report_id) (formsByIr[r.incident_report_id] = formsByIr[r.incident_report_id] || []).push({ kind: "VPO", text: r.vpo_number, fileId: r.project_file_id }); });
+        bcRows.forEach(r => { if (r.incident_report_id) (formsByIr[r.incident_report_id] = formsByIr[r.incident_report_id] || []).push({ kind: "BC", text: r.bc_number, fileId: r.project_file_id }); });
+
+        const formRecord = (kind, r) => {
+            const d = buildRowData(FL_KINDS[kind].key, r);
+            const filed = !!(r.project_file_id && projectFilesById[r.project_file_id]);
+            return {
+                kind, id: r.id, raw: r,
+                idText: d.idText || "—",
+                idHtml: flIdCell(d.idText, d.projectFileId),
+                date: r.report_date, party: d.vendor || "—", building: flBuildingOf(r),
+                reason: d.comment || "", amount: r.price,
+                linkedText: d.irNumber || "",
+                linkedHtml: d.irNumber ? (d.irIsLegacy ? legacyIrCellHtml(d.irProjectFileId, d.idText) : flIdCell(d.irNumber, d.irProjectFileId)) : "—",
+                status: filed ? "Filed" : "Not filed", statusTone: filed ? "ok" : "warn",
+                created: r.created_at || r.report_date || "",
+            };
+        };
+
+        const irRecord = (r) => {
+            const d = buildRowData("Ir", r);
+            const forms = formsByIr[r.id] || [];
+            let status = "Needs VPO/BC", tone = "warn";
+            if (forms.length) { status = `Has ${[...new Set(forms.map(f => f.kind))].join(" + ")}`; tone = "ok"; }
+            else if (r.bc_vpo_decision === "rejected") { status = "No VPO/BC needed"; tone = "muted"; }
+            return {
+                kind: "ir", id: r.id, raw: r,
+                idText: d.idText || d.legacyOwnIdText || "—",
+                idHtml: d.isLegacyShell ? legacyIrCellHtml(d.projectFileId, d.legacyOwnIdText) : flIdCell(d.idText, d.projectFileId),
+                date: r.report_date, party: d.vendor || "—", building: flBuildingOf(r),
+                reason: d.comment || "", amount: r.price,
+                linkedText: forms.map(f => f.text).join(" "),
+                linkedHtml: forms.length ? forms.map(f => flIdCell(f.text, f.fileId)).join("<br>") : "—",
+                status, statusTone: tone, needsForm: !forms.length && r.bc_vpo_decision !== "rejected",
+                created: r.created_at || r.report_date || "",
+            };
+        };
+
+        return { vpo: vpoRows.map(r => formRecord("vpo", r)), bc: bcRows.map(r => formRecord("bc", r)), ir: irRows.map(irRecord) };
+    }
+
+    function flSetText(id, text) { const el = document.getElementById(id); if (el) el.textContent = text; }
+
+    function renderFormLogs(vpoRows, bcRows, irRows) {
+        allRowsByKind = { Vpo: vpoRows, Bc: bcRows, Ir: irRows };
+        rowsByKindId = { Vpo: {}, Bc: {}, Ir: {} };
+        vpoRows.forEach(r => { rowsByKindId.Vpo[r.id] = r; });
+        bcRows.forEach(r => { rowsByKindId.Bc[r.id] = r; });
+        irRows.forEach(r => { rowsByKindId.Ir[r.id] = r; });
+        flState.recordsByKind = flBuildRecords(vpoRows, bcRows, irRows);
+
+        renderFlOverview();
+        if (flState.view) renderFlRecords();
+    }
+
+    function renderFlOverview() {
+        const R = flState.recordsByKind;
+        const month = (rows) => rows.filter(r => flIsThisMonth(r.date)).length;
+        [["vpo", "Vpo"], ["bc", "Bc"], ["ir", "Ir"]].forEach(([k, K]) => {
+            const rows = R[k];
+            flSetText(`flCount${K}`, String(rows.length));
+            flSetText(`flTotal${K}`, flMoney(flSum(rows.map(r => r.raw))));
+        });
+        const vm = month(R.vpo), bm = month(R.bc);
+        flSetText("flNoteVpo", R.vpo.length ? `${vm} added this month` : "No VPOs yet");
+        flSetText("flNoteBc", R.bc.length ? `${bm} added this month` : "No back charges yet");
+        const waiting = R.ir.filter(r => r.needsForm).length;
+        flSetText("flNoteIr", waiting ? `${waiting} waiting on a VPO or BC` : (R.ir.length ? "All have a VPO or BC" : "No approved IRs yet"));
+
+        // IR total (minus "doesn't need a BC or VPO" decisions) vs VPO + BC
+        const irTotal = flSum(R.ir.filter(r => r.raw.bc_vpo_decision !== "rejected").map(r => r.raw));
+        const formTotal = flSum(R.vpo.map(r => r.raw)) + flSum(R.bc.map(r => r.raw));
+        const diff = irTotal - formTotal;
+        const banner = document.getElementById("flMismatch");
+        if (banner) {
+            const show = Math.abs(diff) >= 0.01 && !flState.mismatchDismissed;
+            banner.classList.toggle("hidden", !show);
+            if (show) flSetText("flMismatchText", ` Approved IRs total ${flMoney(irTotal)}, but VPOs + BCs total ${flMoney(formTotal)} — a difference of ${flMoney(Math.abs(diff))}.`);
+        }
+
+        const recent = [...R.vpo, ...R.bc, ...R.ir]
+            .sort((a, b) => String(b.created).localeCompare(String(a.created)))
+            .slice(0, 5);
+        const body = document.getElementById("flRecentBody");
+        if (body) {
+            body.innerHTML = recent.length ? recent.map(r => `
+                <tr>
+                    <td><div class="fl-id">${r.idHtml}</div><div class="fl-muted">${escapeHtmlFormLogs(r.party)}</div></td>
+                    <td>${escapeHtmlFormLogs(formLogsFormatDate(r.date))}</td>
+                    <td class="fl-reason" title="${escapeHtmlFormLogs(r.reason)}">${escapeHtmlFormLogs(truncateFormLogText(r.reason || "—", 110))}</td>
+                    <td class="fl-num fl-strong">${escapeHtmlFormLogs(flMoney(r.amount))}</td>
+                    <td class="fl-num"><span class="fl-pill fl-kind--${r.kind}">${FL_KINDS[r.kind].name}</span></td>
+                </tr>`).join("") : `<tr><td colspan="5" class="fl-empty">No forms yet for this project.</td></tr>`;
+            flWireIdLinks(body);
+        }
+    }
+
+    function flWireIdLinks(root) {
+        root.querySelectorAll(".form-log-id-link").forEach(el => {
+            el.addEventListener("click", () => openFiledDocument(el.dataset.fileId));
+            el.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFiledDocument(el.dataset.fileId); }
+            });
+        });
+    }
+
+    function flCanDelete(kind) {
+        return kind === "ir" ? formLogsCan("incident_reports.delete_filed_report") : canDeleteFormLogs();
+    }
+
+    function flFilteredRecords() {
+        const kind = flState.view;
+        const q = (document.getElementById("flSearch")?.value || "").trim().toLowerCase();
+        const bldg = document.getElementById("flBuilding")?.value || "";
+        const status = document.getElementById("flStatus")?.value || "";
+        return (flState.recordsByKind[kind] || []).filter(r => {
+            if (bldg && r.building !== bldg) return false;
+            if (status && r.status !== status) return false;
+            if (!q) return true;
+            const amountText = r.amount == null ? "" : `${r.amount} ${flMoney(r.amount)}`;
+            return [r.idText, r.linkedText, r.party, r.reason, r.building, amountText, formLogsFormatDate(r.date)]
+                .join(" ").toLowerCase().includes(q);
+        });
+    }
+
+    function flFillSelect(id, values, allLabel) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const keep = el.value;
+        el.innerHTML = `<option value="">${allLabel}</option>` + values.map(v => `<option value="${escapeHtmlFormLogs(v)}">${escapeHtmlFormLogs(id === "flBuilding" ? `Bldg ${v}` : v)}</option>`).join("");
+        el.value = values.includes(keep) ? keep : "";
+    }
+
+    function renderFlRecords() {
+        const kind = flState.view, cfg = FL_KINDS[kind];
+        const all = flState.recordsByKind[kind] || [];
+
+        const recordsEl = document.getElementById("flRecords");
+        recordsEl.className = `fl-view fl-kind--${kind}`;
+        flSetText("flRecordsTitle", cfg.title);
+        flSetText("flRecordsSub", `${cfg.what} for ${currentProject?.name || "this project"}.`);
+        document.querySelectorAll("[data-switch-kind]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.switchKind === kind)));
+        const search = document.getElementById("flSearch");
+        if (search) search.placeholder = `Search ID, ${kind === "bc" ? "vendors" : "vendor"}, reason, amount…`;
+
+        // stats
+        const month = all.filter(r => flIsThisMonth(r.date));
+        const stats = kind === "ir"
+            ? [["Total records", all.length], ["Total amount", flMoney(flSum(all.map(r => r.raw))), true], ["Waiting on VPO/BC", all.filter(r => r.needsForm).length], ["This month", month.length]]
+            : [["Total records", all.length], ["Total amount", flMoney(flSum(all.map(r => r.raw))), true], ["This month", `${month.length} · ${flMoney(flSum(month.map(r => r.raw)))}`], ["Not filed yet", all.filter(r => r.status === "Not filed").length]];
+        document.getElementById("flStats").innerHTML = stats.map(([l, v, accent]) =>
+            `<div class="fl-stat"><div class="fl-stat-label">${l}</div><div class="fl-stat-value${accent ? " fl-accent" : ""}">${escapeHtmlFormLogs(String(v))}</div></div>`).join("");
+
+        // filters
+        const buildings = [...new Set(all.map(r => r.building).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        flFillSelect("flBuilding", buildings, "All buildings");
+        flFillSelect("flStatus", [...new Set(all.map(r => r.status))].sort(), "All statuses");
+
+        // table
+        const showActions = flCanDelete(kind);
+        document.getElementById("flRecordsHead").innerHTML =
+            `<th>${cfg.name} ID</th><th>Date</th><th>${cfg.party}</th><th>Bldg</th><th>Reason</th><th class="fl-num">Amount</th><th>${cfg.linked}</th><th>Status</th>${showActions ? '<th class="fl-num">Actions</th>' : ""}`;
+
+        const rows = flFilteredRecords();
+        const pages = Math.max(1, Math.ceil(rows.length / FL_PAGE_SIZE));
+        flState.page = Math.min(flState.page, pages - 1);
+        const start = flState.page * FL_PAGE_SIZE;
+        const pageRows = rows.slice(start, start + FL_PAGE_SIZE);
+        const cols = showActions ? 9 : 8;
+        const body = document.getElementById("flRecordsBody");
+        body.innerHTML = pageRows.length ? pageRows.map(r => `
+            <tr>
+                <td class="fl-id">${r.idHtml}</td>
+                <td>${escapeHtmlFormLogs(formLogsFormatDate(r.date))}</td>
+                <td>${escapeHtmlFormLogs(r.party)}</td>
+                <td>${escapeHtmlFormLogs(r.building || "—")}</td>
+                <td class="fl-reason" title="${escapeHtmlFormLogs(r.reason)}">${escapeHtmlFormLogs(truncateFormLogText(r.reason || "—", 90))}</td>
+                <td class="fl-num fl-strong">${escapeHtmlFormLogs(flMoney(r.amount))}</td>
+                <td class="fl-id">${r.linkedHtml}</td>
+                <td><span class="fl-status fl-status--${r.statusTone}">${escapeHtmlFormLogs(r.status)}</span></td>
+                ${showActions ? `<td class="fl-num"><button type="button" class="workbook-btn workbook-btn--danger form-log-delete-btn" data-kind="${kind}" data-id="${escapeHtmlFormLogs(r.id)}">Delete</button></td>` : ""}
+            </tr>`).join("")
+            : `<tr><td colspan="${cols}" class="fl-empty">${all.length ? "Nothing matches your search." : cfg.empty}</td></tr>`;
+        flWireIdLinks(body);
+        body.querySelectorAll(".form-log-delete-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                if (btn.dataset.kind === "ir") deleteIrFromFormLogs(btn.dataset.id, btn);
+                else deleteFormLogRow(FL_KINDS[btn.dataset.kind].key, btn.dataset.id, btn);
+            });
+        });
+
+        flSetText("flPagerText", rows.length ? `Showing ${start + 1}–${start + pageRows.length} of ${rows.length}` : "0 records");
+        document.getElementById("flPrevBtn").disabled = flState.page === 0;
+        document.getElementById("flNextBtn").disabled = flState.page >= pages - 1;
+    }
+
+    // IR -> VPO/BC delete (the other direction lives in deleteFormLogRow()).
+    async function deleteIrFromFormLogs(irId, btnEl) {
+        if (!flCanDelete("ir")) return;
+        const linked = (flState.recordsByKind.ir.find(r => r.id === irId)?.linkedText || "").trim();
+        const extra = linked ? ` ${linked.split(" ").join(", ")} will be deleted too.` : "";
+        if (!window.confirm(`Delete this incident report?${extra} This can't be undone.`)) return;
+        if (btnEl) { btnEl.disabled = true; btnEl.textContent = "Deleting…"; }
+        try {
+            const { data: removed, error } = await window.supabaseClient.rpc("delete_incident_report_with_cleanup", { p_id: irId });
+            if (error) throw error;
+            const byBucket = {};
+            (Array.isArray(removed) ? removed : []).forEach(r => {
+                if (r?.storage_path) (byBucket[r.bucket || PROJECT_DOCS_BUCKET] = byBucket[r.bucket || PROJECT_DOCS_BUCKET] || []).push(r.storage_path);
+            });
+            for (const [bucket, paths] of Object.entries(byBucket)) {
+                await window.supabaseClient.storage.from(bucket).remove(paths);
+            }
+            if (currentProject?.id) await loadFormLogsData(currentProject.id);
+        } catch (error) {
+            console.error("Failed to delete incident report:", error);
+            setFormLogsPageMessage(error.message || "Something went wrong deleting this incident report. Please try again.", "error");
+            if (btnEl) { btnEl.disabled = false; btnEl.textContent = "Delete"; }
+        }
+    }
+
+    function flSetView(kind, opts = {}) {
+        flState.view = FL_KINDS[kind] ? kind : null;
+        flState.page = 0;
+        const params = new URLSearchParams(window.location.search);
+        if (flState.view) params.set("view", flState.view); else params.delete("view");
+        history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+
+        document.getElementById("flOverview")?.classList.toggle("hidden", !!flState.view);
+        document.getElementById("flRecords")?.classList.toggle("hidden", !flState.view);
+        const headerName = document.getElementById("headerPageName");
+        if (headerName) headerName.textContent = flState.view ? `${FL_KINDS[flState.view].name} Records` : "Form Logs";
+
+        if (flState.view) {
+            if (!opts.keepFilters) {
+                const s = document.getElementById("flSearch"); if (s) s.value = "";
+                const b = document.getElementById("flBuilding"); if (b) b.value = "";
+            }
+            const st = document.getElementById("flStatus"); if (st) st.value = "";
+            renderFlRecords();
+            if (opts.status && st) { st.value = opts.status; renderFlRecords(); }
+        }
+        window.scrollTo(0, 0);
+    }
+
+    document.querySelectorAll("[data-open-kind]").forEach(el => el.addEventListener("click", () => flSetView(el.dataset.openKind)));
+    document.querySelectorAll("[data-switch-kind]").forEach(el => el.addEventListener("click", () => flSetView(el.dataset.switchKind)));
+    document.getElementById("flBackBtn")?.addEventListener("click", () => flSetView(null));
+    document.getElementById("flMismatchCloseBtn")?.addEventListener("click", () => {
+        flState.mismatchDismissed = true;
+        document.getElementById("flMismatch")?.classList.add("hidden");
+    });
+    document.getElementById("flMismatchShowBtn")?.addEventListener("click", () => flSetView("ir", { status: "Needs VPO/BC" }));
+    ["flBuilding", "flStatus"].forEach(id => document.getElementById(id)?.addEventListener("change", () => { flState.page = 0; renderFlRecords(); }));
+    let flSearchTimer = null;
+    document.getElementById("flSearch")?.addEventListener("input", () => {
+        clearTimeout(flSearchTimer);
+        flSearchTimer = setTimeout(() => { flState.page = 0; renderFlRecords(); }, 150);
+    });
+    document.getElementById("flPrevBtn")?.addEventListener("click", () => { flState.page = Math.max(0, flState.page - 1); renderFlRecords(); });
+    document.getElementById("flNextBtn")?.addEventListener("click", () => { flState.page += 1; renderFlRecords(); });
+
     /* ---------- loading ---------- */
 
     async function loadProjectFilesFor(fileIds) {
@@ -612,9 +910,7 @@
         ];
         await loadProjectFilesFor(fileIds);
 
-        renderFormLogSection("Vpo", vpoRows);
-        renderFormLogSection("Bc", bcRows);
-        renderFormLogSection("Ir", irRows);
+        renderFormLogs(vpoRows, bcRows, irRows);
     }
 
     /* ---------- static wiring (elements exist at parse time — script tag is at the bottom of the page) ---------- */
@@ -1378,7 +1674,13 @@
         }
 
         if (heroNameEl) heroNameEl.textContent = `Form Logs — ${project.name || "Untitled project"}`;
+        const kicker = document.getElementById("flProjectKicker");
+        if (kicker) kicker.textContent = project.name || "Project";
+        const sub = document.getElementById("flOverviewSub");
+        if (sub) sub.textContent = `View and manage project form submissions for ${project.name || "this project"}.`;
 
+        const startView = new URLSearchParams(window.location.search).get("view");
         await loadFormLogsData(project.id);
+        if (FL_KINDS[startView]) flSetView(startView);
     });
 })();
