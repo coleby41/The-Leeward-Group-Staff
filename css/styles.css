@@ -22847,3 +22847,19 @@ span.pf-vendor-access { cursor: default; }
 .pnotes-picker-item:hover { border-color: var(--accent); background: var(--accent-soft); }
 .pnotes-picker-name { font-size: 14px; font-weight: 700; color: var(--text); }
 .pnotes-picker-meta { font-size: 12px; color: var(--text-soft); overflow-wrap: anywhere; }
+
+/* Project contacts section + popup rows (2026-12-13, js/project-notes.js) */
+.pcontacts-row { display: flex; flex-direction: column; gap: 3px; padding: 10px 0; border-top: 1px solid rgba(20, 38, 58, .07); }
+.pnotes-list > .pcontacts-row:first-child { border-top: 0; padding-top: 2px; }
+.pcontacts-who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+.pcontacts-reach { font-size: 13px; overflow-wrap: anywhere; }
+.pcontacts-reach a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.pcontacts-reach a:hover { text-decoration: underline; }
+.pnotes-popup .pnotes-input--line { min-height: 44px; padding: 0 12px; }
+.pcontacts-field--role { flex: 1 1 26%; min-width: 0; }
+.pcontacts-field--name { flex: 1 1 30%; min-width: 0; }
+.pcontacts-field--reach { flex: 1 1 36%; min-width: 0; }
+@media (max-width: 768px) {
+  .pnotes-popup .pcontacts-edit-row .pnotes-field { flex: 1 1 100%; }
+  .pnotes-popup .pcontacts-edit-row .pnotes-remove { margin-left: auto; }
+}

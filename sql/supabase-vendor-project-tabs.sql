@@ -22,6 +22,8 @@ create table if not exists public.project_notes (
   updated_by_name text,
   check (jsonb_typeof(notes) = 'array')
 );
+-- 2026-12-13: contacts list beside the notes (see sql/supabase-project-notes-contacts.sql)
+alter table public.project_notes add column if not exists contacts jsonb not null default '[]'::jsonb;
 alter table public.project_notes enable row level security;
 revoke all on public.project_notes from anon;
 grant select, insert, update on public.project_notes to authenticated;
