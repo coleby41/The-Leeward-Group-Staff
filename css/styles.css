@@ -22811,3 +22811,39 @@ span.pf-vendor-access { cursor: default; }
   .fl-switch button { flex: 1 1 0; }
   .fl-toolbar, .fl-pager, .fl-panel-head { padding-left: 16px; padding-right: 16px; }
 }
+
+/* Project notes edit popup (2026-12-13, js/project-notes.js) — corporate
+   navy-letterhead popup, wider than the default so rows aren't cramped. */
+.popup-overlay > .popup.pnotes-popup { width: min(94vw, 720px); max-width: none; max-height: 88vh; }
+.pnotes-popup .aa-files-popup-eyebrow { text-transform: none; letter-spacing: 0.02em; font-size: 0.75rem; }
+.pnotes-popup-body { padding: 22px 26px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; background: var(--surface-alt); }
+.pnotes-popup .pnotes-edit { gap: 12px; }
+.pnotes-popup .pnotes-edit-row { align-items: flex-end; gap: 12px; padding: 14px 14px 14px 16px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.pnotes-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-soft); }
+.pnotes-field--tag { flex: none; width: 150px; }
+.pnotes-field--text { flex: 1 1 auto; min-width: 0; }
+.pnotes-popup .pnotes-select { width: 100%; }
+.pnotes-popup .pnotes-input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 11px 12px; line-height: 1.45; resize: none; overflow: hidden; background: #fff; }
+.pnotes-popup .pnotes-input:focus, .pnotes-popup .pnotes-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pnotes-popup .pnotes-remove:hover { background: var(--danger-soft); color: var(--danger); }
+.pnotes-popup .pnotes-quick { padding-top: 4px; }
+.pnotes-popup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 16px 26px; border-top: 1px solid var(--border); background: #fff; flex-shrink: 0; }
+.pnotes-popup-foot .pnotes-msg { flex: 1 1 100%; margin: 0; }
+.pnotes-popup-foot .auth-button { width: auto; margin-top: 0; padding: 0 22px; min-height: 44px; }
+@media (max-width: 768px) {
+  .pnotes-popup-body { padding: 16px; }
+  .pnotes-popup .pnotes-edit-row { flex-wrap: wrap; }
+  .pnotes-field--tag { flex: 1 1 auto; width: auto; }
+  .pnotes-field--text { flex: 1 1 100%; order: 3; }
+  .pnotes-popup-foot { padding: 14px 16px; }
+  .pnotes-popup-foot .auth-button { flex: 1 1 0; }
+}
+
+/* Project notes popup — "+ Project contact" picker (2026-12-13) */
+.pnotes-popup .pnotes-quick .pnotes-quick-contact { border-style: solid; background: var(--accent-soft); }
+.pnotes-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; padding: 12px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.pnotes-picker .pov-empty { grid-column: 1 / -1; margin: 0; }
+.pnotes-picker-item { display: flex; flex-direction: column; gap: 2px; min-height: 44px; padding: 10px 12px; text-align: left; font: inherit; background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; box-shadow: none; }
+.pnotes-picker-item:hover { border-color: var(--accent); background: var(--accent-soft); }
+.pnotes-picker-name { font-size: 14px; font-weight: 700; color: var(--text); }
+.pnotes-picker-meta { font-size: 12px; color: var(--text-soft); overflow-wrap: anywhere; }
