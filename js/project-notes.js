@@ -24,28 +24,25 @@
     let editing = false;
     let draft = [];
     let setupMissing = false;
-    let projectContacts = null; // project_contacts rows, loaded the first time the popup opens
-    let picking = false;        // contact picker open inside the popup
+    let staffList = null;  // active staff_users, loaded the first time the popup opens
+    let picking = false;   // staff picker open inside the popup
 
-    // 2026-12-13: project contacts can be added as "Contact" notes. Picked from
-    // the project's own contacts (Accounts / Contacts) and saved as a snapshot
-    // line of text, so the Vendor Portal shows them with no changes there.
-    // Editing the contact later doesn't update the note — re-add it.
-    function contactTypeLabel(key) {
-        return window.ProjectFields?.CONTACT_TYPES?.find(t => t.key === key)?.label || "";
-    }
+    // 2026-12-13: Leeward staff can be added as "Contact" notes so vendors
+    // know who to call. Picked from active staff (name, job title, phone,
+    // email from Account Settings) and saved as a snapshot line of text, so
+    // the Vendor Portal shows them with no changes there. A later change to
+    // that person's phone doesn't update the note — re-add them.
     function contactLine(c) {
-        const role = c.title || contactTypeLabel(c.contact_type);
-        const who = [c.full_name, role && `(${role})`, c.company_name && `— ${c.company_name}`].filter(Boolean).join(" ");
+        const who = [c.full_name || c.username, c.job_title && `(${c.job_title})`, "— The Leeward Group"].filter(Boolean).join(" ");
         return [who, c.phone, c.email].filter(Boolean).join(" · ").slice(0, 300);
     }
-    async function loadProjectContacts() {
-        if (projectContacts) return;
-        const { data, error } = await db().from("project_contacts")
-            .select("id, contact_type, full_name, title, company_name, phone, email")
-            .eq("project_id", project.id).order("full_name");
-        if (error) console.warn("project_contacts:", error.message);
-        projectContacts = data || [];
+    async function loadStaff() {
+        if (staffList) return;
+        const base = "id, full_name, username, job_title, phone";
+        let res = await db().from("staff_users").select(`${base}, email`).eq("active", true).order("full_name");
+        if (res.error) res = await db().from("staff_users").select(base).eq("active", true).order("full_name");
+        if (res.error) console.warn("staff_users:", res.error.message);
+        staffList = res.data || [];
     }
 
     function staffName() {
@@ -122,7 +119,7 @@
         const btn = $("pnotesSave"); btn.disabled = false; btn.textContent = "Save notes";
         picking = false;
         renderEditor();
-        loadProjectContacts().then(() => { if (editing) renderEditor(); });
+        loadStaff().then(() => { if (editing) renderEditor(); });
         $("pnotesOverlay").classList.remove("hidden");
         document.body.classList.add("popup-active");
         $("pnotesPopupBody").querySelector(".pnotes-input")?.focus();
@@ -144,16 +141,15 @@
     function autoGrow(el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`; }
 
     function contactPickerHtml() {
-        if (!projectContacts) return `<div class="pnotes-picker"><p class="pov-empty">Loading contacts…</p></div>`;
-        const added = new Set(draft.map(n => n.contact_id).filter(Boolean));
-        const list = projectContacts.filter(c => !added.has(c.id));
-        if (!projectContacts.length) return `<div class="pnotes-picker"><p class="pov-empty">No contacts on this project yet. Add them on <a href="/pages/project-accounts.html${window.location.search}">Accounts / Contacts</a>.</p></div>`;
-        if (!list.length) return `<div class="pnotes-picker"><p class="pov-empty">Every project contact is already added.</p></div>`;
-        return `<div class="pnotes-picker" role="list" aria-label="Project contacts">${list.map(c => `
+        if (!staffList) return `<div class="pnotes-picker"><p class="pov-empty">Loading staff…</p></div>`;
+        const added = new Set(draft.map(n => String(n.staff_id || "")).filter(Boolean));
+        const list = staffList.filter(c => !added.has(String(c.id)));
+        if (!list.length) return `<div class="pnotes-picker"><p class="pov-empty">${staffList.length ? "Every staff member is already added." : "No staff found."}</p></div>`;
+        return `<div class="pnotes-picker" role="list" aria-label="Staff">${list.map(c => `
             <button type="button" class="pnotes-picker-item" data-pick-contact="${esc(c.id)}">
-                <span class="pnotes-picker-name">${esc(c.full_name)}</span>
-                <span class="pnotes-picker-meta">${esc([c.title || contactTypeLabel(c.contact_type), c.company_name].filter(Boolean).join(" · "))}</span>
-                <span class="pnotes-picker-meta">${esc([c.phone, c.email].filter(Boolean).join(" · ") || "No phone or email")}</span>
+                <span class="pnotes-picker-name">${esc(c.full_name || c.username)}</span>
+                <span class="pnotes-picker-meta">${esc(c.job_title || "No job title")}</span>
+                <span class="pnotes-picker-meta">${esc([c.phone, c.email].filter(Boolean).join(" · ") || "No phone on file")}</span>
             </button>`).join("")}</div>`;
     }
 
@@ -173,7 +169,7 @@
                     <button type="button" class="pnotes-remove" data-remove="${i}" aria-label="Remove ${esc(n.tag)} note">✕</button>
                 </div>`).join("") : `<p class="pov-empty">No notes. Add one below.</p>`}
             </div>
-            <div class="pnotes-quick"><span>Add a note</span>${QUICK.filter(t => !draft.some(n => n.tag === t)).concat(["Other"]).map(t => `<button type="button" data-add="${esc(t)}">+ ${esc(t)}</button>`).join("")}<button type="button" class="pnotes-quick-contact" id="pnotesPickContact" aria-expanded="${picking}">+ Project contact</button></div>
+            <div class="pnotes-quick"><span>Add a note</span>${QUICK.filter(t => !draft.some(n => n.tag === t)).concat(["Other"]).map(t => `<button type="button" data-add="${esc(t)}">+ ${esc(t)}</button>`).join("")}<button type="button" class="pnotes-quick-contact" id="pnotesPickContact" aria-expanded="${picking}">+ Staff contact</button></div>
             ${picking ? contactPickerHtml() : ""}`;
         body.querySelectorAll(".pnotes-select").forEach(el => el.addEventListener("change", () => { draft[el.dataset.i].tag = el.value; }));
         body.querySelectorAll(".pnotes-input").forEach(el => {
@@ -183,9 +179,9 @@
         body.querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => { draft.splice(Number(el.dataset.remove), 1); renderEditor(); }));
         $("pnotesPickContact")?.addEventListener("click", () => { picking = !picking; renderEditor(); });
         body.querySelectorAll("[data-pick-contact]").forEach(el => el.addEventListener("click", () => {
-            const c = (projectContacts || []).find(x => x.id === el.dataset.pickContact);
+            const c = (staffList || []).find(x => String(x.id) === el.dataset.pickContact);
             if (!c) return;
-            draft.push({ tag: "Contact", text: contactLine(c), contact_id: c.id });
+            draft.push({ tag: "Contact", text: contactLine(c), staff_id: c.id });
             picking = false;
             renderEditor();
         }));
@@ -198,7 +194,7 @@
 
     async function save() {
         const btn = $("pnotesSave");
-        const clean = draft.map(n => ({ tag: String(n.tag || "Other").trim(), text: String(n.text || "").trim(), ...(n.contact_id ? { contact_id: n.contact_id } : {}) })).filter(n => n.text);
+        const clean = draft.map(n => ({ tag: String(n.tag || "Other").trim(), text: String(n.text || "").trim(), ...(n.staff_id ? { staff_id: n.staff_id } : {}) })).filter(n => n.text);
         btn.disabled = true; btn.textContent = "Saving…";
         setPopupMsg("");
         const now = new Date().toISOString();
