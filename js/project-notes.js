@@ -183,7 +183,7 @@
                 </label>
                 <label class="pnotes-field pnotes-field--text">
                     <span>Note</span>
-                    <textarea class="pnotes-input" data-i="${i}" data-f="text" rows="2" maxlength="300" placeholder="Write the note">${esc(n.text)}</textarea>
+                    <textarea class="pnotes-input" data-i="${i}" data-f="text" rows="3" maxlength="300" placeholder="Write the note">${esc(n.text)}</textarea>
                 </label>
                 <button type="button" class="pnotes-remove" data-remove="${i}" aria-label="Remove ${esc(n.tag)} note">✕</button>
             </div>`).join("");

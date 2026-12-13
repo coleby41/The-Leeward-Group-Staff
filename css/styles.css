@@ -22863,3 +22863,35 @@ span.pf-vendor-access { cursor: default; }
   .pnotes-popup .pcontacts-edit-row .pnotes-field { flex: 1 1 100%; }
   .pnotes-popup .pcontacts-edit-row .pnotes-remove { margin-left: auto; }
 }
+
+/* Project notes / contacts popup — roomier (2026-12-13): wider popup, each
+   row is a grid so every input gets real width; the note and the
+   email/phone get a full line of their own. Overrides the rules above. */
+.popup-overlay > .popup.pnotes-popup { width: min(96vw, 900px); max-height: 92vh; }
+.pnotes-popup-body { padding: 26px 30px; gap: 20px; }
+.pnotes-popup .pnotes-edit { gap: 14px; }
+.pnotes-popup .pnotes-edit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 14px 16px; align-items: end; padding: 18px 18px 18px 20px; }
+.pnotes-popup .pnotes-field { font-size: 13px; }
+.pnotes-popup .pnotes-select,
+.pnotes-popup .pnotes-input--line { min-height: 48px; font-size: 15px; }
+.pnotes-popup .pnotes-input { font-size: 15px; }
+/* notes row: tag (+ remove) on top, the note full width under it */
+.pnotes-popup .pnotes-field--tag { grid-column: 1; grid-row: 1; width: auto; max-width: 260px; }
+.pnotes-popup .pnotes-edit-row > .pnotes-remove { grid-column: 3; grid-row: 1; align-self: end; height: 48px; }
+.pnotes-popup .pnotes-field--text { grid-column: 1 / -1; grid-row: 2; }
+.pnotes-popup .pnotes-field--text .pnotes-input { min-height: 84px; }
+/* contact row: role + name on top, email/phone full width under it */
+.pnotes-popup .pcontacts-field--role { grid-column: 1; grid-row: 1; }
+.pnotes-popup .pcontacts-field--name { grid-column: 2; grid-row: 1; }
+.pnotes-popup .pcontacts-field--reach { grid-column: 1 / -1; grid-row: 2; }
+.pnotes-popup-foot { padding: 18px 30px; }
+@media (max-width: 768px) {
+  .pnotes-popup-body { padding: 16px; }
+  .pnotes-popup .pnotes-edit-row { grid-template-columns: minmax(0, 1fr) 44px; padding: 14px; }
+  .pnotes-popup .pnotes-field--tag { max-width: none; }
+  .pnotes-popup .pnotes-edit-row > .pnotes-remove { grid-column: 2; }
+  .pnotes-popup .pcontacts-field--role { grid-column: 1; grid-row: 1; }
+  .pnotes-popup .pcontacts-field--name { grid-column: 1 / -1; grid-row: 2; }
+  .pnotes-popup .pcontacts-field--reach { grid-column: 1 / -1; grid-row: 3; }
+  .pnotes-popup-foot { padding: 14px 16px; }
+}

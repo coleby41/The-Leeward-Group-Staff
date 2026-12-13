@@ -821,8 +821,8 @@ async function projectOne(ctx: VendorContext, body: Row) {
 async function projectNotes(ctx: VendorContext, projectId: string): Promise<Row> {
   // contacts (2026-12-13, sql/supabase-project-notes-contacts.sql): falls back
   // to notes-only if that column isn't there yet.
-  let res = await ctx.admin.from("project_notes").select("notes, contacts, updated_at").eq("project_id", projectId).maybeSingle();
-  if (res.error) res = await ctx.admin.from("project_notes").select("notes, updated_at").eq("project_id", projectId).maybeSingle();
+  let res = await ctx.admin.from("project_notes").select("notes, contacts, updated_at, updated_by_name").eq("project_id", projectId).maybeSingle();
+  if (res.error) res = await ctx.admin.from("project_notes").select("notes, updated_at, updated_by_name").eq("project_id", projectId).maybeSingle();
   const { data, error } = res;
   if (error) return { items: [], contacts: [], updated_at: null };
   const items = (Array.isArray(data?.notes) ? data.notes : [])
@@ -831,7 +831,7 @@ async function projectNotes(ctx: VendorContext, projectId: string): Promise<Row>
   const contacts = (Array.isArray((data as Row)?.contacts) ? (data as Row).contacts : [])
     .filter((c: Row) => c && (c.name || c.reach))
     .map((c: Row) => ({ role: String(c.role || "").slice(0, 60), name: String(c.name || "").slice(0, 80), reach: String(c.reach || "").slice(0, 120) }));
-  return { items, contacts, updated_at: data?.updated_at || null };
+  return { items, contacts, updated_at: data?.updated_at || null, updated_by_name: (data as Row)?.updated_by_name || null };
 }
 
 // The vendor's view of the project timeline (view only):
