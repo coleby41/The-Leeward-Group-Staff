@@ -42,12 +42,15 @@
     }
     const day = iso => iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
     const isEmail = v => String(v || "").includes("@");
+    const ICON_MAIL = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>`;
+    const ICON_PHONE = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 01-2.2 2 19.8 19.8 0 01-8.6-3.1 19.5 19.5 0 01-6-6A19.8 19.8 0 012.1 4.2 2 2 0 014.1 2h3a2 2 0 012 1.7c.1.9.4 1.8.7 2.7a2 2 0 01-.5 2.1L8 9.8a16 16 0 006 6l1.3-1.3a2 2 0 012.1-.4c.9.3 1.8.6 2.7.7a2 2 0 011.7 2z"/></svg>`;
+    const ICON_PEN = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm17.7-10.2a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`;
     function reachHtml(reach) {
         const r = String(reach || "").trim();
         if (!r) return "";
         return isEmail(r)
-            ? `<a href="mailto:${esc(r)}">${esc(r)}</a>`
-            : `<a href="tel:${esc(r.replace(/[^\d+]/g, ""))}">${esc(r)}</a>`;
+            ? `<a class="pinfo-link" href="mailto:${esc(r)}">${ICON_MAIL}<span>${esc(r)}</span></a>`
+            : `<a class="pinfo-link" href="tel:${esc(r.replace(/[^\d+]/g, ""))}">${ICON_PHONE}<span>${esc(r)}</span></a>`;
     }
 
     async function load() {
@@ -67,11 +70,13 @@
         renderContacts();
     }
 
+    // 2026-12-13 mockup: "Last updated … by …" on the left, an outlined
+    // pencil button on the right.
     function footHtml(id, label) {
         return `
-            <div class="pnotes-foot">
-                <button type="button" class="pnotes-link" id="${id}">${label}</button>
-                ${meta?.updated_at ? `<span>Updated ${esc(day(meta.updated_at))}${meta.updated_by_name ? ` by ${esc(meta.updated_by_name)}` : ""}</span>` : ""}
+            <div class="pinfo-foot">
+                <span>${meta?.updated_at ? `Last updated ${esc(day(meta.updated_at))}${meta.updated_by_name ? ` by ${esc(meta.updated_by_name)}` : ""}` : ""}</span>
+                <button type="button" class="pinfo-edit" id="${id}">${ICON_PEN}${label}</button>
             </div>`;
     }
 
@@ -81,7 +86,11 @@
         if (setupMissing) { box.innerHTML = `<p class="pov-empty">Project notes aren't set up yet. Ask IT to run sql/supabase-vendor-project-tabs.sql.</p>`; return; }
         box.innerHTML = `
             ${notes.length
-                ? `<div class="pnotes-list">${notes.map(n => `<div class="pnotes-row"><span class="pnotes-tag">${esc(n.tag)}</span><span class="pnotes-text">${esc(n.text)}</span></div>`).join("")}</div>`
+                ? `<div class="pinfo-notes">${notes.map(n => `
+                    <div class="pinfo-note${String(n.text).length > 24 ? " pinfo-note--long" : ""}">
+                        <span class="pinfo-note-label">${esc(n.tag)}</span>
+                        <span class="pinfo-note-value">${esc(n.text)}</span>
+                    </div>`).join("")}</div>`
                 : `<p class="pov-empty">No notes yet. Add site hours, the door code, parking and anything else vendors need before they show up.</p>`}
             ${footHtml("pnotesEdit", notes.length ? "Edit notes" : "Add notes")}
             ${message ? `<p class="pnotes-msg">${esc(message)}</p>` : ""}`;
@@ -94,10 +103,10 @@
         if (setupMissing || contactsMissing) { box.innerHTML = `<p class="pov-empty">Project contacts aren't set up yet. Ask IT to run sql/supabase-project-notes-contacts.sql.</p>`; return; }
         box.innerHTML = `
             ${contacts.length
-                ? `<div class="pnotes-list">${contacts.map(c => `
-                    <div class="pcontacts-row">
-                        <div class="pcontacts-who"><strong>${esc(c.name || "—")}</strong>${c.role ? `<span class="pnotes-tag">${esc(c.role)}</span>` : ""}</div>
-                        <div class="pcontacts-reach">${reachHtml(c.reach) || `<span class="pov-empty">No email or phone</span>`}</div>
+                ? `<div class="pinfo-contacts">${contacts.map(c => `
+                    <div class="pinfo-contact">
+                        <div class="pinfo-contact-who"><strong>${esc(c.name || "—")}</strong>${c.role ? `<span class="pinfo-contact-role">${esc(c.role)}</span>` : ""}</div>
+                        ${reachHtml(c.reach) || `<span class="pov-empty">No email or phone</span>`}
                     </div>`).join("")}</div>`
                 : `<p class="pov-empty">No contacts yet. Add who vendors should call or email about this project.</p>`}
             ${footHtml("pcontactsEdit", contacts.length ? "Edit contacts" : "Add contacts")}

@@ -213,21 +213,23 @@
             </div>
 
             <div class="pov-col-side">
-                <!-- Project notes for vendors (2026-12-10, js/project-notes.js) -->
-                <section class="pov-section pnotes" id="povNotes" aria-labelledby="povNotesTitle">
-                    <div class="pov-section-head">
-                        <h2 id="povNotesTitle">Project notes</h2>
-                        <span class="pnotes-shown">Shown to vendors</span>
+                <!-- Project notes + project contacts for vendors, one card
+                     (2026-12-10 / 2026-12-13 mockup, js/project-notes.js) -->
+                <section class="pov-section pinfo" aria-label="Project notes and contacts">
+                    <div class="pinfo-block" id="povNotes">
+                        <div class="pinfo-head">
+                            <h2 id="povNotesTitle">Project notes</h2>
+                            <span class="pinfo-pill">Vendor visible</span>
+                        </div>
+                        <div id="povNotesBody"><p class="pov-empty">Loading…</p></div>
                     </div>
-                    <div id="povNotesBody"><p class="pov-empty">Loading…</p></div>
-                </section>
-                <!-- Project contacts for vendors (2026-12-13, js/project-notes.js) -->
-                <section class="pov-section pnotes" id="povContacts" aria-labelledby="povContactsTitle">
-                    <div class="pov-section-head">
-                        <h2 id="povContactsTitle">Project contacts</h2>
-                        <span class="pnotes-shown">Shown to vendors</span>
+                    <div class="pinfo-block" id="povContacts">
+                        <div class="pinfo-head">
+                            <h2 id="povContactsTitle">Project contacts</h2>
+                            <span class="pinfo-pill">Vendor visible</span>
+                        </div>
+                        <div id="povContactsBody"><p class="pov-empty">Loading…</p></div>
                     </div>
-                    <div id="povContactsBody"><p class="pov-empty">Loading…</p></div>
                 </section>
                 <section class="pov-section">
                     <div class="pov-section-head">

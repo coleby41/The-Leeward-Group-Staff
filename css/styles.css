@@ -22895,3 +22895,35 @@ span.pf-vendor-access { cursor: default; }
   .pnotes-popup .pcontacts-field--reach { grid-column: 1 / -1; grid-row: 3; }
   .pnotes-popup-foot { padding: 14px 16px; }
 }
+
+/* Project Overview — notes + contacts card (2026-12-13 mockup,
+   js/project-notes.js). One white card, two blocks. */
+.pov-section.pinfo { gap: 0; background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 6px 24px 22px; box-shadow: 0 1px 2px rgba(10,24,36,0.04); }
+.pinfo-block + .pinfo-block { margin-top: 10px; border-top: 1px solid #e3e8ee; }
+.pinfo-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0 14px; border-bottom: 1px solid #e3e8ee; }
+.pinfo-head h2 { margin: 0; font-size: 1.45rem; font-weight: 800; letter-spacing: -0.01em; color: var(--text); }
+.pinfo-pill { flex: none; padding: 6px 14px; border-radius: 999px; background: #dfeaf6; color: var(--accent); font-size: 0.85rem; font-weight: 700; }
+.pinfo .pov-empty { margin: 14px 0 0; }
+
+.pinfo-notes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 24px; padding-top: 16px; }
+.pinfo-note { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pinfo-note--long { grid-column: 1 / -1; }
+.pinfo-note-label { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-soft); }
+.pinfo-note-value { font-size: 1.75rem; font-weight: 700; line-height: 1.15; color: var(--text); overflow-wrap: anywhere; }
+.pinfo-note--long .pinfo-note-value { font-size: 0.98rem; font-weight: 500; line-height: 1.5; }
+
+.pinfo-contacts { display: flex; flex-direction: column; }
+.pinfo-contact { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-top: 1px solid #e3e8ee; }
+.pinfo-contact:first-child { border-top: 0; }
+.pinfo-contact-who { display: flex; flex-wrap: wrap; align-items: baseline; }
+.pinfo-contact-who strong { font-size: 1.08rem; font-weight: 700; color: var(--text); }
+.pinfo-contact-role { font-size: 0.95rem; color: var(--text-soft); }
+.pinfo-contact-role::before { content: ""; display: inline-block; width: 1px; height: 16px; margin: 0 12px; background: #c3ccd5; vertical-align: -2px; }
+.pinfo-link { display: inline-flex; align-items: center; gap: 10px; align-self: flex-start; min-height: 30px; font-size: 0.95rem; color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+.pinfo-link svg { flex: none; }
+.pinfo-link:hover span { text-decoration: underline; }
+
+.pinfo-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 14px; font-size: 0.85rem; color: var(--text-soft); }
+.pinfo-edit { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1.5px solid var(--accent); border-radius: 10px; background: #fff; font: inherit; font-size: 0.95rem; font-weight: 600; color: var(--accent); cursor: pointer; box-shadow: none; }
+.pinfo-edit:hover { background: var(--accent-soft); }
+.pinfo .pnotes-msg { margin: 10px 0 0; }
