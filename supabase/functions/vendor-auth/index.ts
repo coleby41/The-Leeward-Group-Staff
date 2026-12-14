@@ -16,6 +16,14 @@
 //       The banner message staff set in the staff portal (IT Tools › Vendor
 //       settings, 2026-12-11). Public so it shows on the sign-in pages too.
 //       Needs sql/supabase-vendor-portal-settings.sql (answers null until run).
+//   { action: "help" }                     -> { topics: [...] | null }
+//   { action: "help_article", slug }       -> { article, topic, articles } | { error: "not_found" }
+//       The Vendor Help Center (2026-12-14). Staff write articles in the staff
+//       portal (IT Tools › Help Center); only "soon" and "published" ones come
+//       back here, and only published ones have a body. Public, so the Help
+//       Center works signed out. Needs sql/supabase-help-center-setup.sql
+//       (help answers topics: null until run, and the portal falls back to
+//       its built-in list).
 //
 // Deploy:  supabase functions deploy vendor-auth --no-verify-jwt
 
@@ -37,6 +45,56 @@ async function banner() {
   const color = /^#[0-9a-f]{6}$/i.test(String(v.color || "")) ? String(v.color) : "#1A5F9E";
   const pages = v.pages === "all" || !Array.isArray(v.pages) ? "all" : v.pages.map(String).slice(0, 40);
   return json({ ok: true, banner: v.enabled && text ? { text, color, pages } : null });
+}
+
+// Vendor Help Center (2026-12-14). Plain words of an article, for search.
+function helpText(html: unknown): string {
+  return String(html || "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim().slice(0, 4000);
+}
+
+async function help() {
+  const admin = serviceClient();
+  const [topicsRes, artsRes] = await Promise.all([
+    admin.from("help_topics").select("id, slug, name, name_es, summary, summary_es, icon, sort_order").order("sort_order"),
+    admin.from("help_articles").select("topic_id, slug, title, title_es, summary, status, sort_order, body_html, body_es_html, updated_at")
+      .in("status", ["soon", "published"]).order("sort_order"),
+  ]);
+  if (topicsRes.error || artsRes.error) {
+    console.error("help:", topicsRes.error?.message || artsRes.error?.message);
+    return json({ ok: true, topics: null });
+  }
+  const arts = (artsRes.data || []) as Row[];
+  const topics = ((topicsRes.data || []) as Row[]).map((t) => ({
+    slug: t.slug, name: t.name, name_es: t.name_es || null, summary: t.summary || "", summary_es: t.summary_es || null, icon: t.icon || "start",
+    articles: arts.filter((a) => a.topic_id === t.id).map((a) => {
+      const live = a.status === "published";
+      return {
+        slug: a.slug, title: a.title, title_es: a.title_es || null, summary: a.summary || "", status: a.status,
+        updated_at: live ? a.updated_at : null,
+        text: live ? helpText(a.body_html) : "", text_es: live ? helpText(a.body_es_html) : "",
+      };
+    }),
+  }));
+  return json({ ok: true, topics });
+}
+
+async function helpArticle(body: Row) {
+  const slug = String(body.slug || "").trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,120}$/.test(slug)) return json({ ok: false, error: "not_found" }, 404);
+  const admin = serviceClient();
+  const { data: a, error } = await admin.from("help_articles")
+    .select("topic_id, slug, title, title_es, summary, body_html, body_es_html, author_name, author_avatar_url, published_at, updated_at")
+    .eq("slug", slug).eq("status", "published").maybeSingle();
+  if (error) { console.error("help_article:", error.message); return json({ ok: false, error: "server_error" }, 500); }
+  if (!a) return json({ ok: false, error: "not_found" }, 404);
+  const [{ data: topic }, { data: siblings }] = await Promise.all([
+    admin.from("help_topics").select("slug, name, name_es").eq("id", a.topic_id).maybeSingle(),
+    admin.from("help_articles").select("slug, title, title_es, status").eq("topic_id", a.topic_id)
+      .in("status", ["soon", "published"]).order("sort_order"),
+  ]);
+  const { topic_id: _t, ...article } = a as Row;
+  return json({ ok: true, article, topic: topic || null, articles: siblings || [] });
 }
 
 async function requestLink(body: Row) {
@@ -150,6 +208,8 @@ Deno.serve(async (req: Request) => {
     if (action === "invite_login") return await inviteLogin(body, req);
     if (action === "sign_out") return await signOut(body);
     if (action === "banner") return await banner();
+    if (action === "help") return await help();
+    if (action === "help_article") return await helpArticle(body);
     return json({ ok: false, error: `Unknown action "${action}"` }, 400);
   } catch (error) {
     console.error(`vendor-auth ${action} failed:`, error);

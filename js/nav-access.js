@@ -66,6 +66,8 @@ const NAV_ITEMS = [
     { key: "workgroups", selector: 'a[href="/pages/workgroups.html"]', permission: "general.manage_workgroups", pageLabel: "Workgroups" },
     // IT Tools › Vendor settings (2026-12-11): Vendor Portal banner and future portal settings.
     { key: "vendor_settings", selector: 'a[href="/pages/vendor-settings.html"]', permission: "vendors.manage_portal_settings", pageLabel: "Vendor Settings" },
+    // IT Tools › Vendor Help Center (2026-12-14): write the Vendor Portal's Help Center articles.
+    { key: "help_builder", selector: 'a[href="/pages/help-center-builder.html"]', permission: "help.manage", pageLabel: "Vendor Help Center" },
     { key: "project_overview", selector: 'a[href="/pages/project-home.html"]', permission: "general.view_project_overview", pageLabel: "Project Overview" },
     { key: "incident_report", selector: 'a[href="/pages/incident-report.html"]', permission: null, pageLabel: "Incident Report" },
     { key: "account_activity", selector: 'a[href="/pages/account-activity.html"]', permission: null, pageLabel: "Account Activity" }
@@ -89,6 +91,7 @@ const PATH_TO_NAV_KEY = {
     "staff-users": "staff_users",
     "workgroups": "workgroups",
     "vendor-settings": "vendor_settings",
+    "help-center-builder": "help_builder",
     "project-home": "project_overview",
     "incident-report": "incident_report",
     "account-activity": "account_activity"
@@ -100,7 +103,8 @@ const PATH_TO_NAV_KEY = {
 const PAGE_CONTENT_GATES = {
     payroll_tools: { contentId: "payrollToolsContent", restrictedId: "restrictedView" },
     manage_employees: { contentId: "manageEmployeesContent", restrictedId: "restrictedView" },
-    vendor_settings: { contentId: "vendorSettingsContent", restrictedId: "restrictedView" }
+    vendor_settings: { contentId: "vendorSettingsContent", restrictedId: "restrictedView" },
+    help_builder: { contentId: "helpBuilderContent", restrictedId: "restrictedView" }
 };
 
 function navAccessCurrentFileName() {
