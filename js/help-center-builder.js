@@ -73,7 +73,7 @@
     const ALLOWED = {
         P: [], H2: [], H3: [], STRONG: [], B: [], EM: [], I: [], U: [], S: [], STRIKE: [], BR: [], HR: [],
         UL: [], OL: [], LI: [], BLOCKQUOTE: [], A: ["href"], IMG: ["src", "alt"], FIGURE: [],
-        DIV: ["class"], DETAILS: ["class"], SUMMARY: [], SPAN: [],
+        DIV: ["class"], DETAILS: ["class", "id"], SUMMARY: [], SPAN: [],
     };
     const OK_CLASSES = ["hc-callout", "hc-callout--warn", "hc-callout--tip", "hc-dropdown", "hc-dropdown__body"];
     function cleanHtml(html) {
@@ -98,6 +98,7 @@
                     const cls = el.getAttribute("class").split(/\s+/).filter(c => OK_CLASSES.includes(c));
                     if (cls.length) el.setAttribute("class", cls.join(" ")); else el.removeAttribute("class");
                 }
+                if (el.hasAttribute("id") && !/^[a-z][a-z0-9-]{0,40}$/i.test(el.getAttribute("id"))) el.removeAttribute("id");
                 if (el.tagName === "A") {
                     const href = (el.getAttribute("href") || "").trim();
                     if (!/^(https?:|mailto:|tel:|#|\/|[a-z0-9-]+\.html)/i.test(href)) el.removeAttribute("href");
@@ -336,8 +337,9 @@
 
     function renderMeta() {
         const when = current.updated_at ? new Date(current.updated_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-        $("hcbMeta").textContent = when ? `Saved ${when}${current.updated_by_name ? ` by ${current.updated_by_name}` : ""}` : "Not saved yet";
         const live = current.status === "published";
+        const by = live && current.author_name ? ` · Published by ${current.author_name}` : "";
+        $("hcbMeta").textContent = (when ? `Saved ${when}${current.updated_by_name ? ` by ${current.updated_by_name}` : ""}` : "Not saved yet") + by;
         $("hcbOpenLive").classList.toggle("hidden", !live);
         $("hcbOpenLive").href = `${VENDOR_PORTAL}/article.html?a=${encodeURIComponent(current.slug)}`;
         $("hcbEsState").textContent = current.body_es_html ? "" : "· not translated";
@@ -429,9 +431,11 @@
             body_html: bodyEn, body_es_html: bodyEs, auto_translate: auto,
             updated_at: new Date().toISOString(), updated_by_name: staffName(),
         };
-        if (status === "published" && !current.published_at) {
+        // The byline is whoever publishes it: set when it goes from Draft /
+        // Coming soon to Published (or when a published one has no author yet).
+        if (status === "published" && (current.status !== "published" || !current.author_id)) {
             const p = profile();
-            row.published_at = new Date().toISOString();
+            if (!current.published_at) row.published_at = new Date().toISOString();
             row.author_id = p?.id || null;
             row.author_name = staffName();
             row.author_avatar_url = await staffAvatarUrl();

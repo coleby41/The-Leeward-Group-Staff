@@ -50,7 +50,7 @@ async function banner() {
 // Vendor Help Center (2026-12-14). Plain words of an article, for search.
 function helpText(html: unknown): string {
   return String(html || "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim().slice(0, 4000);
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim().slice(0, 20000);
 }
 
 async function help() {
@@ -84,7 +84,7 @@ async function helpArticle(body: Row) {
   if (!/^[a-z0-9-]{1,120}$/.test(slug)) return json({ ok: false, error: "not_found" }, 404);
   const admin = serviceClient();
   const { data: a, error } = await admin.from("help_articles")
-    .select("topic_id, slug, title, title_es, summary, body_html, body_es_html, author_name, author_avatar_url, published_at, updated_at")
+    .select("topic_id, slug, title, title_es, summary, body_html, body_es_html, author_id, author_name, author_avatar_url, published_at, updated_at")
     .eq("slug", slug).eq("status", "published").maybeSingle();
   if (error) { console.error("help_article:", error.message); return json({ ok: false, error: "server_error" }, 500); }
   if (!a) return json({ ok: false, error: "not_found" }, 404);
@@ -93,7 +93,18 @@ async function helpArticle(body: Row) {
     admin.from("help_articles").select("slug, title, title_es, status").eq("topic_id", a.topic_id)
       .in("status", ["soon", "published"]).order("sort_order"),
   ]);
-  const { topic_id: _t, ...article } = a as Row;
+  const { topic_id: _t, author_id: authorId, ...article } = a as Row;
+  // The byline: the staff member who published it, with their current name
+  // and profile picture (public avatars bucket, same link the staff portal uses).
+  if (authorId) {
+    const { data: who } = await admin.from("staff_users").select("full_name, avatar_path, avatar_updated_at").eq("id", authorId).maybeSingle();
+    if (who) {
+      if (who.full_name) article.author_name = who.full_name;
+      article.author_avatar_url = who.avatar_path
+        ? `${admin.storage.from("avatars").getPublicUrl(who.avatar_path).data.publicUrl}?v=${encodeURIComponent(who.avatar_updated_at || "1")}`
+        : null;
+    }
+  }
   return json({ ok: true, article, topic: topic || null, articles: siblings || [] });
 }
 
