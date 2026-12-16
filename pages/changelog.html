@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,17 +17,12 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body class="changelog-page">
 
-<!-- Release Notes: plain page, no header/sidebar. The Back to Dashboard
-     button is fixed to the screen so it's always reachable while scrolling.
-     Newest release on top; add a new .changelog-release block above this
-     one for each version. Linked from the sidebar footer on every page. -->
 <a href="/pages/dashboard.html" class="auth-button changelog-back">&larr; Back to Dashboard</a>
 
 <main class="changelog-main">
@@ -101,7 +95,6 @@
     </section>
 </main>
 
-<!-- Sign-in check only; this page has no nav, bell, or sidebar scripts. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/js/supabase-config.js"></script>
 <script src="/js/supabase-auth.js"></script>

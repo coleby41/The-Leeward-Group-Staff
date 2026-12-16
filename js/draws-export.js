@@ -1,15 +1,3 @@
-/* ===========================================================
-   DRAWS — PDF + Excel for a draw (2026-11-16)
-
-   Numbers only (no lender, architect or notary blocks):
-     page 1  Application for Payment — the summary lines 1–9
-     page 2+ Continuation Sheet — every budget line, grouped
-   Excel has the same two sheets with the workbook's column letters.
-
-   window.DrawsExport.pdf(project, state, draw)   → Blob
-   window.DrawsExport.xlsx(project, state, draw)  → Blob
-   window.DrawsExport.fileName(project, draw, ext)
-=========================================================== */
 (function () {
     "use strict";
 
@@ -48,8 +36,6 @@
         if (!iso) return "—";
         return new Date(iso + "T00:00:00").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
     }
-
-    /* ---------- PDF ---------- */
 
     async function pdf(project, state, draw) {
         const pm = await pdfMake();
@@ -103,10 +89,8 @@
                 { table: { headerRows: 1, widths: ["*", 52, 52, 52, 52, 52, 44, 56, 26, 52, 46], body }, layout: "lightHorizontalLines" }
             ]
         };
-        return pm.createPdf(doc).getBlob(); // pdfmake 0.3 returns a Promise (same as companies.js)
+        return pm.createPdf(doc).getBlob();
     }
-
-    /* ---------- Excel ---------- */
 
     async function xlsx(project, state, draw) {
         const XLSX = await window.DrawsImport.loadXlsx();
@@ -159,7 +143,6 @@
         ws1["!cols"] = [{ wch: 42 }, { wch: 18 }];
         const ws2 = XLSX.utils.aoa_to_sheet(cont);
         ws2["!cols"] = [{ wch: 6 }, { wch: 48 }, ...Array(14).fill({ wch: 15 })];
-        // money / percent formats
         const range = XLSX.utils.decode_range(ws2["!ref"]);
         for (let R = 1; R <= range.e.r; R++) {
             for (let C = 2; C <= 15; C++) {
@@ -177,7 +160,6 @@
         return new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     }
 
-    // Save both files to Project Files › 07 Financial › Draws; returns { pdfId, xlsxId }.
     async function fileToProject(project, state, draw) {
         const sb = window.supabaseClient;
         const out = {};

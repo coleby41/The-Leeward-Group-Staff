@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,28 +17,16 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body>
 
-<!-- Header/sidebar shell shared by every project-dashboard page
-     (project-shell.js). Keep this block in sync across projects.html,
-     project-files.html, project-timeline.html, project-to-do.html,
-     project-accounting.html, project-site-plans.html, project-contract.html
-     if you change it here. -->
-
 <header class="header">
 
     <div class="header-left">
 
-        <!-- Phone-only nav button (hidden above 820px via .menu-btn--mobile-only).
-             These project pages use the collapse tab instead of a hamburger on
-             desktop, but on a phone the sidebar is a hidden drawer, so without
-             this there's no way to reach the other project tabs. script.js
-             picks it up by id like every other page's #menuBtn. -->
         <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">☰</button>
 
         <div class="project-switcher" id="projectSwitcher">
@@ -96,7 +83,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -104,10 +90,6 @@
         <input type="text" id="sidebarSearchInput" class="sidebar-search-input" placeholder="Search this project…" autocomplete="off">
         <kbd class="sidebar-search-shortcut-hint" id="sidebarSearchShortcutHint">⌘F</kbd>
         <div class="sidebar-search-results hidden" id="sidebarSearchResults"></div>
-        <!-- Icon-only stand-in shown only once the sidebar collapses to its
-             68px rail (body.sidebar-collapsed in styles.css hides the input/
-             hint/results above but keeps this) — clicking it expands the
-             sidebar and focuses the real search input, same as ⌘F/Ctrl+F. -->
         <button type="button" class="sidebar-search-collapsed-btn" id="sidebarSearchCollapsedBtn" aria-label="Search this project" title="Search this project">
             <span class="sidebar-search-collapsed-icon" aria-hidden="true"></span>
         </button>
@@ -130,8 +112,6 @@
             <span class="nav-text">Form Logs</span>
         </a>
 
-        <!-- Bid Invites (beta): hidden until project-shell.js confirms the
-             vendors.send_bid_invites or projects.manage_bid_invites permission. -->
         <a href="#" class="nav-item" data-nav-page="/pages/project-bids.html" id="bidsNavItem" style="display:none;">
             <span class="companies-nav-icon"></span>
             <span class="nav-text">Bids</span>
@@ -198,7 +178,6 @@
 </main>
 
 
-<!-- Delete Item Confirmation -->
 <div class="popup-overlay hidden" id="deleteTodoItemConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -230,15 +209,6 @@
 </div>
 
 
-<!-- Side panel — the big item's own checklist. Slides in from the right and
-     pushes/resizes .main-content over to make room (body.todo-panel-open in
-     styles.css) rather than floating on top of it. No dimmed backdrop, and
-     the list stays fully interactive while it's open — clicking another row
-     just swaps what's shown here. Closes via the ✕ or Esc.
-
-     Drag #todoPanelResizeHandle (the strip along its left edge) to resize —
-     the width is saved to localStorage (see project-todo.js) so it's
-     remembered next time this panel is opened, on any project. -->
 <aside class="todo-panel hidden" id="todoPanel">
     <div class="todo-panel-resize-handle" id="todoPanelResizeHandle" aria-hidden="true"></div>
 
@@ -265,10 +235,6 @@
 </aside>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -309,7 +275,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -335,10 +300,6 @@
 
 <script>
 
-/* ===========================
-   SIGN OUT
-=========================== */
-
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {
     signOutButton.addEventListener("click", function (event) {
@@ -350,12 +311,6 @@ if (signOutButton) {
         }
     });
 }
-
-/* ===========================
-   HEADER NAME / NAV ACCESS
-   (same pattern as every other page — project-shell.js owns the project
-   name/breadcrumb, this owns the signed-in staff member's own name)
-=========================== */
 
 const userNameElement = document.getElementById("headerUserName");
 

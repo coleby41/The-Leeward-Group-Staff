@@ -1,21 +1,3 @@
-// Vendor COI expiration reminders -- EMPLOYEE-facing only (see
-// sql/supabase-coi-notifications-setup.sql for the original design).
-//
-// Runs once a day (pg_cron + pg_net -- sql/supabase-coi-notifications-cron-setup.sql),
-// works out which of the four phases each vendor is in today, and sends ONE
-// digest email per recipient with a section per phase they're subscribed to.
-//
-// 2026-12-08 redesign (Coleby): uses the "Email Redesign – All Emails" staff
-// template (gray page, white card, "Staff Notice" label, navy button, gray
-// footer). Each vendor is its name in bold, the sites it's working on, and one
-// plain sentence: when it expired / expires and who last asked for a new COI
-// (a staff member, or "Leeward Systems" when the award email asked for it).
-// Needs sql/supabase-coi-reminder-email-setup.sql for the "who" part; without
-// it the email still works and just leaves the name out.
-//
-// Deploy: supabase functions deploy send-coi-reminders --no-verify-jwt
-// Secrets: RESEND_API_KEY, RESEND_FROM_EMAIL, APP_URL (optional, for the button).
-
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -25,7 +7,7 @@ const FROM_EMAIL = Deno.env.get("RESEND_FROM_EMAIL") || "COI Alerts <onboarding@
 const APP_URL = Deno.env.get("APP_URL") || "";
 const OFFICE_ADDRESS = "PO Box 3579, Wilmington, NC 28406";
 
-const PHASES = ["expired_daily", "7_day_daily", "30_day", "60_day"] as const; // order shown in the email
+const PHASES = ["expired_daily", "7_day_daily", "30_day", "60_day"] as const;
 type Phase = typeof PHASES[number];
 
 const PHASE_LABEL: Record<Phase, string> = {
@@ -39,7 +21,6 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-// "Today" in the business's own timezone, not UTC.
 const BUSINESS_TZ = "America/New_York";
 function todayInBusinessTz(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TZ }).format(new Date());
@@ -49,7 +30,6 @@ function daysBetween(todayIso: string, targetIso: string): number {
   const target = new Date(`${targetIso}T00:00:00Z`);
   return Math.round((target.getTime() - today.getTime()) / 86400000);
 }
-// "Nov 30" (adds the year when it isn't this year)
 function shortDate(iso: string, todayIso: string): string {
   const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
   const sameYear = iso.slice(0, 4) === todayIso.slice(0, 4);
@@ -58,7 +38,6 @@ function shortDate(iso: string, todayIso: string): string {
 function longDate(iso: string): string {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
-// Request times are timestamps; show the Eastern calendar day.
 function dayOf(ts: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TZ }).format(new Date(ts));
 }
@@ -68,14 +47,13 @@ const countWord = (n: number) => (n < WORDS.length ? WORDS[n] : String(n));
 interface CompanyRow { id: number; Name: string | null; COIExpiresOn: string; COIExempt: boolean | null; }
 interface DueItem { company: CompanyRow; daysUntil: number; }
 interface WorkInfo {
-  working: Set<number> | null;                       // null = work tables missing, remind everyone
-  sites: Map<number, Map<string, Set<string>>>;      // company -> project id -> scopes
+  working: Set<number> | null;
+  sites: Map<number, Map<string, Set<string>>>;
   projectNames: Map<string, string>;
   lastAsk: Map<number, { at: string; by: string | null }>;
-  pendingCoi: Set<number>;                           // a new COI is uploaded, waiting for staff
+  pendingCoi: Set<number>;
 }
 
-// Who's still working where, what they're doing there, and the last COI request.
 // deno-lint-ignore no-explicit-any
 async function loadWork(supabase: any): Promise<WorkInfo> {
   const info: WorkInfo = { working: null, sites: new Map(), projectNames: new Map(), lastAsk: new Map(), pendingCoi: new Set() };
@@ -84,7 +62,6 @@ async function loadWork(supabase: any): Promise<WorkInfo> {
   const done = new Set((work.data || []).filter((r: { work_completed_on: string | null }) => r.work_completed_on)
     .map((r: { company_id: number; project_id: string }) => `${r.company_id}::${r.project_id}`));
 
-  // coi_requested_by_name only exists once the 2026-12-08 SQL has run.
   const pickInvites = (withName: boolean) => supabase.from("bid_invites")
     .select(`company_id, coi_requested_at${withName ? ", coi_requested_by_name" : ""}, bid_packages!package_id(project_id, name)`).eq("status", "awarded");
   const pickAssignments = (withName: boolean) => supabase.from("vendor_project_assignments")
@@ -134,7 +111,6 @@ async function loadWork(supabase: any): Promise<WorkInfo> {
   return info;
 }
 
-// "Wrightsboro Business Park (Bldg 2, Bldg 3), Riverside Lofts"
 function sitesLine(info: WorkInfo, companyId: number): string {
   const byProject = info.sites.get(companyId);
   if (!byProject || !byProject.size) return "";
@@ -144,14 +120,12 @@ function sitesLine(info: WorkInfo, companyId: number): string {
     .join(", ");
 }
 
-// "Expired Nov 30. Leeward Systems last asked for a new one on Dec 1."
 function statusLine(item: DueItem, info: WorkInfo, today: string): string {
   const id = Number(item.company.id);
   const when = item.daysUntil < 0
     ? `Expired ${shortDate(item.company.COIExpiresOn, today)}.`
     : item.daysUntil === 0 ? "Expires today." : `Expires ${shortDate(item.company.COIExpiresOn, today)}.`;
   const ask = info.lastAsk.get(id);
-  // Only count a request made for this certificate's cycle (within ~90 days).
   const recent = ask && daysBetween(dayOf(ask.at), today) <= 90 ? ask : null;
   let asked = recent
     ? `${recent.by ? `${recent.by} last asked` : "Last asked"} for a new one on ${shortDate(dayOf(recent.at), today)}.`
@@ -169,7 +143,6 @@ Deno.serve(async (_req: Request) => {
   const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
   const today = todayInBusinessTz();
 
-  // 1. Recipients per phase.
   const { data: settingsRows, error: settingsError } = await supabase
     .from("coi_notification_settings").select("phase, recipient_emails");
   if (settingsError) {
@@ -180,7 +153,6 @@ Deno.serve(async (_req: Request) => {
   for (const phase of PHASES) recipientsByPhase.set(phase, []);
   for (const row of settingsRows || []) recipientsByPhase.set(row.phase as Phase, (row.recipient_emails || []).filter(Boolean));
 
-  // 2. Every vendor with a COI expiration date.
   const { data: companies, error: companiesError } = await supabase
     .from("Companies").select('id, Name, "COIExpiresOn", "COIExempt"').not("COIExpiresOn", "is", null);
   if (companiesError) {
@@ -188,10 +160,8 @@ Deno.serve(async (_req: Request) => {
     return new Response(JSON.stringify({ ok: false, error: companiesError.message }), { status: 500 });
   }
 
-  // 2b. Only vendors still working somewhere (COI coverage plan, 2026-11-30).
   const info = await loadWork(supabase);
 
-  // 3. Bucket each vendor into at most one phase. Exempt vendors are skipped.
   const dueByPhase = new Map<Phase, DueItem[]>();
   for (const phase of PHASES) dueByPhase.set(phase, []);
   for (const company of (companies || []) as CompanyRow[]) {
@@ -206,7 +176,6 @@ Deno.serve(async (_req: Request) => {
     if (phase) dueByPhase.get(phase)!.push({ company, daysUntil });
   }
 
-  // 4. Dedupe against the log: 60/30-day once per expiration date, daily ones once a day.
   const toNotify = new Map<Phase, DueItem[]>();
   const logRowsToInsert: { company_id: number; phase: Phase; coi_expires_on: string; sent_on: string }[] = [];
   for (const phase of PHASES) {
@@ -231,7 +200,6 @@ Deno.serve(async (_req: Request) => {
     return new Response(JSON.stringify({ ok: true, sent: 0, note: "Nothing due today." }), { status: 200 });
   }
 
-  // 5. One digest per recipient, only the phases they're on.
   const digestByRecipient = new Map<string, Map<Phase, DueItem[]>>();
   for (const [phase, items] of toNotify) {
     for (const email of recipientsByPhase.get(phase) || []) {
@@ -272,7 +240,6 @@ Deno.serve(async (_req: Request) => {
         ${rows.join("")}
       </div>`);
     }
-    // Plain-text fallback, same content.
     const textParts: string[] = ["Hello,", intro];
     for (const phase of PHASES) {
       const items = phaseMap.get(phase);
@@ -337,7 +304,6 @@ Deno.serve(async (_req: Request) => {
     }
   }
 
-  // 6. Log what was included so it isn't re-sent (best effort, as before).
   if (logRowsToInsert.length > 0) {
     const { error: logError } = await supabase.from("coi_notification_log")
       .upsert(logRowsToInsert, { onConflict: "company_id,phase,coi_expires_on,sent_on", ignoreDuplicates: true });

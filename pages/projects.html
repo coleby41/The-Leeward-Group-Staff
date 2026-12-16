@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,28 +17,16 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body>
 
-<!-- Header/sidebar shell shared by every project-dashboard page
-     (project-shell.js). Keep this block in sync across projects.html,
-     project-files.html, project-timeline.html, project-to-do.html,
-     project-accounting.html, project-site-plans.html, project-contract.html
-     if you change it here. -->
-
 <header class="header">
 
     <div class="header-left">
 
-        <!-- Phone-only nav button (hidden above 820px via .menu-btn--mobile-only).
-             These project pages use the collapse tab instead of a hamburger on
-             desktop, but on a phone the sidebar is a hidden drawer, so without
-             this there's no way to reach the other project tabs. script.js
-             picks it up by id like every other page's #menuBtn. -->
         <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">☰</button>
 
         <div class="project-switcher" id="projectSwitcher">
@@ -96,7 +83,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -104,10 +90,6 @@
         <input type="text" id="sidebarSearchInput" class="sidebar-search-input" placeholder="Search this project…" autocomplete="off">
         <kbd class="sidebar-search-shortcut-hint" id="sidebarSearchShortcutHint">⌘F</kbd>
         <div class="sidebar-search-results hidden" id="sidebarSearchResults"></div>
-        <!-- Icon-only stand-in shown only once the sidebar collapses to its
-             68px rail (body.sidebar-collapsed in styles.css hides the input/
-             hint/results above but keeps this) — clicking it expands the
-             sidebar and focuses the real search input, same as ⌘F/Ctrl+F. -->
         <button type="button" class="sidebar-search-collapsed-btn" id="sidebarSearchCollapsedBtn" aria-label="Search this project" title="Search this project">
             <span class="sidebar-search-collapsed-icon" aria-hidden="true"></span>
         </button>
@@ -130,8 +112,6 @@
             <span class="nav-text">Form Logs</span>
         </a>
 
-        <!-- Bid Invites (beta): hidden until project-shell.js confirms the
-             vendors.send_bid_invites or projects.manage_bid_invites permission. -->
         <a href="#" class="nav-item" data-nav-page="/pages/project-bids.html" id="bidsNavItem" style="display:none;">
             <span class="companies-nav-icon"></span>
             <span class="nav-text">Bids</span>
@@ -167,15 +147,10 @@
 </aside>
 
 <main class="main-content">
-<!-- Project Overview — rebuilt 2026-11-16 to the "Project Overview" design
-     board. Rendered by js/project-overview.js from js/project-metrics.js;
-     every number comes from live data (timeline, invoices, VPOs, bids,
-     vendor records). -->
 <div class="pov">
 
     <div id="projectOverviewMessage" class="workbook-page-message" style="display:none;"></div>
 
-    <!-- Archived 1+ year → offload (IT / Super Admin only) — js/project-archive.js -->
     <div class="pov-archive" id="povArchiveBanner" hidden></div>
 
     <div class="pov-title" id="povTitle"><p class="pov-empty">Loading…</p></div>
@@ -189,7 +164,6 @@
             <div class="pov-tile pov-tile--loading"></div>
         </div>
 
-        <!-- Team checklist with Theo (js/project-checklist.js, 2026-11-27) -->
         <section class="pov-section pcl" id="povChecklist" hidden></section>
 
         <section class="pov-section">
@@ -213,8 +187,6 @@
             </div>
 
             <div class="pov-col-side">
-                <!-- Project notes + project contacts for vendors, one card
-                     (2026-12-10 / 2026-12-13 mockup, js/project-notes.js) -->
                 <section class="pov-section pinfo" aria-label="Project notes and contacts">
                     <div class="pinfo-block" id="povNotes">
                         <div class="pinfo-head">
@@ -256,10 +228,6 @@
 </div>
 </main>
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -300,9 +268,6 @@
 </div>
 
 
-<!-- Offload guide: save straight to the hard drive (js/project-archive.js).
-     Chrome / Edge write the folders onto the drive directly; other
-     browsers fall back to a zip download. -->
 <div class="popup-overlay hidden" id="povDriveOverlay">
     <div class="popup pov-guide">
         <div class="pov-guide-head">
@@ -390,7 +355,6 @@
     </div>
 </div>
 
-<!-- Project archive download progress (js/project-archive.js) -->
 <div class="popup-overlay hidden" id="povArchiveOverlay">
     <div class="popup">
         <h2>Project archive</h2>
@@ -403,7 +367,6 @@
     </div>
 </div>
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -439,10 +402,6 @@
 
 <script>
 
-/* ===========================
-   SIGN OUT
-=========================== */
-
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {
     signOutButton.addEventListener("click", function (event) {
@@ -454,12 +413,6 @@ if (signOutButton) {
         }
     });
 }
-
-/* ===========================
-   HEADER NAME / NAV ACCESS
-   (same pattern as every other page — project-shell.js owns the project
-   name/breadcrumb, this owns the signed-in staff member's own name)
-=========================== */
 
 const userNameElement = document.getElementById("headerUserName");
 const adminNavGroup = document.getElementById("adminNavGroup");
@@ -492,19 +445,12 @@ window.addEventListener("DOMContentLoaded", function () {
     if (profile) updateStaffName(profile);
 });
 
-/* ===========================
-   OVERVIEW CONTENT — js/project-overview.js renders the page once
-   project-shell.js has loaded the project (2026-11-16 rebuild; the old
-   widgets read project_timeline_items / project_events / project_activity
-   and hand-typed progress/spent fields, all retired).
-=========================== */
 window.addEventListener("project-shell:ready", (event) => {
     const { project, error } = event.detail;
     if (error) console.error("project-shell: failed to load project", error);
     window.ProjectOverview.render(project);
 });
 
-// COI Template panel removed from the Overview (2026-11-16, Coleby).
 </script>
 
 </body>

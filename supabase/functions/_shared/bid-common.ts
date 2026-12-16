@@ -1,16 +1,3 @@
-// Shared by the bid-invites, bid-reminders and Vendor Portal Edge Functions.
-// See sql/supabase-vendor-portal-setup.sql for the tables.
-//
-// Secrets (Supabase → Edge Functions → Secrets — project-wide, the COI
-// functions already set the first two):
-//   RESEND_API_KEY     required
-//   RESEND_FROM_EMAIL  the address emails come from. Must be on a domain
-//                      verified in Resend — Resend's sandbox address only
-//                      delivers to the Resend account owner, so vendors
-//                      won't get anything until a domain is verified.
-//   BID_FROM_EMAIL     optional — a different address just for bid emails,
-//                      e.g. "The Leeward Group <bids@theleewardgroup.us>"
-
 import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 export const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -22,7 +9,6 @@ const RESEND_API_URL = Deno.env.get("RESEND_API_URL") || "https://api.resend.com
 export const BUSINESS_TZ = "America/New_York";
 export const COMPANY_NAME = "The Leeward Group";
 
-// "COI Alerts <x@y.com>" → x@y.com, so bid emails can carry their own name.
 function fromAddress(): string {
   const configured = Deno.env.get("BID_FROM_EMAIL");
   if (configured) return configured;
@@ -48,8 +34,6 @@ export function serviceClient(): SupabaseClient {
   return createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 }
 
-// A client that acts as the staff member who called the function — so
-// has_permission() / RLS see their real auth.uid().
 export function userClient(authHeader: string): SupabaseClient {
   return createClient(SUPABASE_URL, ANON_KEY || SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
@@ -66,7 +50,6 @@ export function escapeHtml(value: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-// "Thu, Oct 30, 2026 at 2:00 PM" in Eastern time.
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -82,7 +65,6 @@ export function formatMoney(value: unknown): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2, minimumFractionDigits: 0 });
 }
 
-// YYYY-MM-DD in Eastern time.
 export function businessDate(d: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TZ }).format(d);
 }
@@ -91,7 +73,6 @@ export function isValidEmail(value: unknown): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || "").trim());
 }
 
-// Only http(s) origins — this ends up in every button link we email out.
 export function cleanAppUrl(value: unknown): string | null {
   try {
     const url = new URL(String(value || ""));
@@ -128,7 +109,7 @@ export async function sendEmail(email: OutgoingEmail): Promise<{ ok: boolean; er
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       let message = body;
-      try { message = JSON.parse(body).message || body; } catch { /* plain text */ }
+      try { message = JSON.parse(body).message || body; } catch {  }
       return { ok: false, error: `Email service error (${res.status}): ${message}`.slice(0, 500) };
     }
     return { ok: true };
@@ -137,13 +118,10 @@ export async function sendEmail(email: OutgoingEmail): Promise<{ ok: boolean; er
   }
 }
 
-// Resend's default limit is 2 emails a second.
 export function pause(ms = 550): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Who called this function, and are they allowed to? Returns the staff row
-// or an error Response to send back as-is.
 export async function requireStaffPermission(
   req: Request,
   permissionKey: string | string[],
@@ -163,7 +141,6 @@ export async function requireStaffPermission(
     .maybeSingle();
   if (!staff || staff.active === false) return { error: json({ ok: false, error: "This account can't do that." }, 403) };
 
-  // Any one of the keys is enough. No keys = any active staff member.
   const keys = Array.isArray(permissionKey) ? permissionKey : [permissionKey];
   const asUser = userClient(authHeader);
   let allowed = keys.length === 0;
@@ -177,8 +154,6 @@ export async function requireStaffPermission(
   return { staff };
 }
 
-// Signed download links for a package's plans/specs, good until a week
-// after bids are due (and at least two days from now).
 export async function signedFileLinks(
   admin: SupabaseClient,
   packageId: string,

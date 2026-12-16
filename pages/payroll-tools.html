@@ -3,7 +3,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,12 +17,6 @@
     <style>
         .restricted-wrap { max-width: 520px; margin: 60px auto; text-align: center; }
         .announcement-item { padding: 12px; border: 1px solid var(--border-color, #e2e2e2); border-radius: 8px; margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: flex-start; }
-        /* The text block and the Delete button are flex siblings in a row.
-           Without min-width: 0 a flex item won't shrink below its content's
-           natural width, so a long title/message just pushed the Delete
-           button off the edge on a phone-width screen instead of wrapping.
-           flex-wrap above plus this lets the button drop to its own line
-           once the text block can't shrink any further. */
         .announcement-item > div { min-width: 0; flex: 1 1 220px; }
         .announcement-item > button { flex: 0 0 auto; }
         .announcement-item h3 { margin: 0 0 4px; font-size: 1em; overflow-wrap: break-word; }
@@ -35,7 +28,6 @@
         .announcement-type-option input { margin: 0; }
         .announcement-type-hint { color: var(--text-soft); font-weight: 400; font-size: 0.85rem; }
     </style>
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -155,7 +147,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -438,9 +429,6 @@
           <div id="approvedQueueEmpty" class="empty-state" style="display:none;">Nothing waiting on Accounting right now.</div>
         </div>
 
-        <!-- Year-end forms (2026-12-07): upload each person's W-2 / 1099
-             PDF. Sending puts it in their My info, shows a banner on their
-             Time Clock until they open it, and notifies them. -->
         <div id="dashPanelYearEnd" class="dash-panel" style="display:none;">
           <div class="ye-bar">
             <label class="auth-field ye-year">Tax year <select id="yearEndYear"></select></label>
@@ -458,7 +446,6 @@
     </div>
   </main>
 
-  <!-- Add Employee popup -->
   <div class="popup-overlay hidden" id="addEmployeeOverlay">
     <div class="popup">
       <h2>Add Employee to Payroll</h2>
@@ -497,7 +484,6 @@
     </div>
   </div>
 
-  <!-- Employee detail / timesheet review popup -->
   <div class="popup-overlay hidden" id="employeeDetailOverlay">
     <div class="popup employee-detail-popup">
       <div class="workbook-preview-header">
@@ -582,7 +568,6 @@
     </div>
   </div>
 
-  <!-- View Calendar popup -->
   <div class="popup-overlay hidden" id="payPeriodCalendarOverlay">
     <div class="popup pay-period-calendar-popup">
       <div class="workbook-preview-header">
@@ -616,7 +601,6 @@
     </div>
   </div>
 
-  <!-- Make a New Pay Period popup -->
   <div class="popup-overlay hidden" id="newPayPeriodOverlay">
     <div class="popup">
       <h2>New Pay Period</h2>
@@ -639,10 +623,6 @@
     </div>
   </div>
 </div>
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -709,8 +689,6 @@
     <script src="/js/payroll-tools.js"></script>
 
 <script>
-// Announcements below are wired to Supabase. Pay period logic (View Calendar /
-// Make a New Pay Period / next payday) lives in payroll-tools.js.
 
 function escapeHtml(str) {
   const d = document.createElement('div');
@@ -718,7 +696,6 @@ function escapeHtml(str) {
   return d.innerHTML;
 }
 
-// ---- "Today is, ___!" heading ----
 function updateTodayHeading() {
   const heading = document.getElementById('todayHeading');
   if (!heading) return;
@@ -728,15 +705,6 @@ function updateTodayHeading() {
 }
 updateTodayHeading();
 
-// ---- Announcements to staff (Supabase) ----
-// Uses window.supabaseClient, exposed globally by supabase-auth.js.
-
-// Announcements are either Temporary (auto-deletes 24h after being sent, unless
-// the sender marks it Long-term) or Long-term (expires_at stays null — kept
-// until someone deletes it manually). There's no server-side cron for this —
-// every read here opportunistically deletes anything past its expires_at
-// first, so an expired temporary announcement disappears the next time
-// anyone loads a page that shows announcements.
 async function purgeExpiredAnnouncements() {
   const { error } = await supabaseClient
     .from('announcements')
@@ -787,10 +755,8 @@ async function sendAnnouncement() {
     return;
   }
 
-  // Broadcast a notification too, so it shows up in the bell for everyone, not just
-  // on the Staff Finance page's Announcements card.
   const { error: notifyError } = await supabaseClient.from('notifications').insert({
-    user_id: null, // null = everyone
+    user_id: null,
     title,
     message,
     type: 'announcement'
@@ -840,8 +806,6 @@ async function renderSentAnnouncements() {
   });
 }
 
-// Small badge so Accounting can tell at a glance whether a sent announcement
-// is temporary (and how long it has left) or long-term.
 function announcementTypeBadge(expiresAt) {
   if (!expiresAt) return `<span class="chip chip--muted">Long-term</span>`;
   const msLeft = new Date(expiresAt).getTime() - Date.now();
@@ -871,10 +835,6 @@ if (userNameElement) { userNameElement.textContent = name; }
     }
 }
 
-// Populates the pill at the bottom of the sidebar with the staff member's work group(s).
-// Reuses isSupabaseUserInGroup() so it stays in sync with whatever field/shape
-// supabase-auth.js actually stores groups in. Add more group names to KNOWN_GROUPS
-// below if staff_users supports groups beyond these three.
 const KNOWN_GROUPS = ['Super Admin', 'IT', 'Accounting', 'Office'];
 function updateGroupPill(profile) {
     const pill = document.getElementById('sidebarGroupPill');
@@ -884,8 +844,6 @@ function updateGroupPill(profile) {
     pill.textContent = matched.length ? matched.join(' · ') : 'Staff';
 }
 
-// This page's content is Accounting-only. The sidebar link is also hidden for everyone else
-// (see dashboard.html), but this check is what actually gates the page if someone opens the URL directly.
 function updateNavAccess(profile) {
     const isIT = window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, 'IT') : false;
     const isAccounting = window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, 'Accounting') : false;
@@ -893,7 +851,6 @@ function updateNavAccess(profile) {
     const isOffice = window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, 'Office') : false;
 
 
-    // Super Admin gets access to everything gated below, not just Payroll Tools.
     const shouldShowAdminNav = isIT || isSuperAdmin;
     if (adminNavGroup) adminNavGroup.style.display = shouldShowAdminNav ? 'block' : 'none';
 
@@ -930,8 +887,6 @@ window.addEventListener('DOMContentLoaded', function () {
         updateNavAccess(profile);
         updateGroupPill(profile);
     }
-    // Notifications are handled by the shared notifications.js
-    // (loaded via <script src> below), which self-initializes.
 });
 </script>
 </body>

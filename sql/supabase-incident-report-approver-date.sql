@@ -1,26 +1,8 @@
--- ============================================================================
--- Incident reports: the approver can fix the date (2026-12-03)
---
--- If the only thing wrong with a report is its date, the assigned approver
--- changes it and approves, instead of rejecting it back to the submitter.
---
--- Rules (enforced here, not just in the page):
---   - only the report's assigned approver, or Super Admin / IT
---   - only while the report is waiting for approval
---   - no future dates (New York time)
--- Every change is logged on the report's history as "date_changed" with
--- "old → new" in the note.
---
--- Safe to run more than once.
--- ============================================================================
-
--- 1. Allow the new history entry.
 alter table public.incident_report_events drop constraint if exists incident_report_events_event_type_check;
 alter table public.incident_report_events
   add constraint incident_report_events_event_type_check
   check (event_type in ('submitted', 'rejected', 'resubmitted', 'approved', 'date_changed'));
 
--- 2. Change the date.
 create or replace function public.set_incident_report_date(p_report_id uuid, p_date date)
 returns date
 language plpgsql

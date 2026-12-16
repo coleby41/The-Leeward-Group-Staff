@@ -1,21 +1,10 @@
-/* ==========================================================================
-   siri-setup.js — "Add to Siri" pill + setup sheet
-   --------------------------------------------------------------------------
-   Drop <span data-siri-pill></span> anywhere and include this script after
-   supabase-auth.js. Tapping the pill opens a sheet that:
-     1. makes the employee a personal Siri code (only its hash is stored in
-        siri_tokens; the function retires their old code on first use),
-     2. on "Set up", copies the code and opens the shared iCloud shortcut,
-        which asks them to paste it when they tap Add Shortcut.
-   ========================================================================== */
 (function () {
-    // Paste the iCloud link from Shortcuts › Share › Copy iCloud Link here.
     const SIRI_SHORTCUT_URL = "https://www.icloud.com/shortcuts/7ff1c8feccac4f9bab1739161a4bceb1";
 
     const SPARKLE = `<svg class="siri-pill__icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c.4 3.9 2.1 6.6 5 8 .6.3 1.3.5 2 .7-3.9.9-6.3 3.3-7 7.3-.7-4-3.1-6.4-7-7.3 3.9-.9 6.3-3.3 7-8.7zM19 15c.2 1.6.9 2.6 2.5 3-1.6.4-2.3 1.4-2.5 3-.2-1.6-.9-2.6-2.5-3 1.6-.4 2.3-1.4 2.5-3z"/></svg>`;
 
-    let code = null;          // plain code for this sheet session
-    let preparing = null;     // in-flight promise
+    let code = null;
+    let preparing = null;
 
     function profile() {
         return window.currentSupabaseProfile ||
@@ -27,7 +16,6 @@
         return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
     }
 
-    // Make + register a new code. Old codes keep working until this one is used.
     async function prepareCode() {
         const p = profile();
         if (!p?.id) throw new Error("Not signed in");
@@ -94,7 +82,6 @@
             .finally(() => { preparing = null; });
     }
 
-    // Runs straight from the tap so iOS allows the clipboard write + opening Shortcuts.
     function go() {
         if (!code) { open(); return; }
         const fallback = () => setStatus(`Copy this code: ${code}`);
@@ -104,7 +91,6 @@
         if (!w) window.location.href = SIRI_SHORTCUT_URL;
     }
 
-    // Siri Shortcuts setup only makes sense on iPhone — hide the pill everywhere else.
     const IS_IPHONE = /iPhone|iPod/.test(navigator.userAgent);
 
     function mountPills() {

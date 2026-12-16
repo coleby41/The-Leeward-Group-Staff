@@ -1,21 +1,3 @@
-/* ===========================================================
-   PROJECT TO-DO (project-to-do.html)
-
-   Notion-style checklist for a single project: a flat list of "big items"
-   (checkbox + title, own completed state) — click a title to open a side
-   panel with that item as the header and its checklist underneath. Every
-   checklist row can be assigned to a staff member and checked off
-   independently of the big item's own checkbox. New items are added via
-   the "+ New task" row at the bottom of the list (type + Enter).
-
-   Waits for the "project-shell:ready" event (project-shell.js) to know
-   which project we're on, then owns everything below the header/sidebar.
-
-   Tables: project_todo_items (big items, has its own `completed`),
-   project_todo_subitems (checklist rows, each with assigned_to /
-   assigned_to_name and its own `completed`).
-=========================================================== */
-
 (function () {
     "use strict";
 
@@ -23,12 +5,10 @@
     const TODO_SUBITEMS_TABLE = "project_todo_subitems";
 
     let currentProject = null;
-    let todoItems = [];              // project_todo_items rows for this project
-    let subitemsByItemId = {};       // { [todo_item_id]: subitem[] }
-    let staffDirectory = [];         // [{ id, full_name }] — active staff, for assignee pickers
-    let openPanelItem = null;        // the todo item currently shown in the side panel
-
-    /* ---------- helpers ---------- */
+    let todoItems = [];
+    let subitemsByItemId = {};
+    let staffDirectory = [];
+    let openPanelItem = null;
 
     function escapeHtmlTodo(str) {
         const d = document.createElement("div");
@@ -51,9 +31,6 @@
         return profile?.id || profile?.uid || null;
     }
 
-    // Same "Overdue / Due today / Due tomorrow / <date>" formatting as
-    // DashboardShared.formatDueLabel and staff-todo.js's local copy —
-    // duplicated here too since this page doesn't load either of those.
     function formatSubitemDueLabel(dueDateStr) {
         if (!dueDateStr) return { text: "No date", cls: "due-none" };
 
@@ -89,8 +66,6 @@
         el.className = `auth-message ${type || ""}`.trim();
     }
 
-    /* ---------- staff directory (assignee pickers) ---------- */
-
     async function loadStaffDirectory() {
         if (!window.supabaseClient) return;
         const { data, error } = await window.supabaseClient
@@ -119,8 +94,6 @@
         const match = staffDirectory.find(p => String(p.id) === String(id));
         return match ? (match.full_name || "Staff") : null;
     }
-
-    /* ---------- loading ---------- */
 
     async function loadTodoData(projectId) {
         const loadingEl = document.getElementById("todoLoadingState");
@@ -159,8 +132,6 @@
 
         renderTodoItemList();
     }
-
-    /* ---------- big item list ---------- */
 
     function renderTodoItemList() {
         const listEl = document.getElementById("todoItemList");
@@ -211,7 +182,7 @@
         if (error) {
             console.error("Failed to update item:", error);
             setTodoPageMessage("Couldn't update that item. Please try again.", "error");
-            renderTodoItemList(); // revert the checkbox to match server state
+            renderTodoItemList();
             return;
         }
 
@@ -219,11 +190,9 @@
         renderTodoItemList();
     }
 
-    /* ---------- side panel ---------- */
-
     function openTodoPanel(item) {
         openPanelItem = item;
-        renderTodoItemList(); // highlight this row as open
+        renderTodoItemList();
         setTodoPanelMessage("");
 
         const titleEl = document.getElementById("todoPanelTitle");
@@ -241,10 +210,9 @@
         const panel = document.getElementById("todoPanel");
         if (!panel) return;
         panel.classList.remove("hidden");
-        // Force layout, then add the open class so the slide-in transition runs.
         void panel.offsetWidth;
         panel.classList.add("is-open");
-        document.body.classList.add("todo-panel-open"); // pushes .main-content over
+        document.body.classList.add("todo-panel-open");
     }
 
     function closeTodoPanel() {
@@ -253,7 +221,7 @@
         panel.classList.remove("is-open");
         document.body.classList.remove("todo-panel-open");
         openPanelItem = null;
-        renderTodoItemList(); // drop the open-row highlight right away
+        renderTodoItemList();
         setTimeout(() => {
             panel.classList.add("hidden");
         }, 250);
@@ -296,9 +264,6 @@
             btn.addEventListener("click", () => deleteSubitem(btn.closest(".todo-subitem-row").dataset.subitemId));
         });
 
-        // Due date pill — click it to swap in a real <input type="date">
-        // right in its place (Notion-style click-to-edit property), instead
-        // of a date field sitting in every row all the time.
         container.querySelectorAll('[data-action="due-pill"]').forEach(pill => {
             pill.addEventListener("click", () => {
                 const wrap = pill.closest(".todo-subitem-due-wrap");
@@ -307,7 +272,7 @@
                 input.classList.remove("hidden");
                 input.focus();
                 if (typeof input.showPicker === "function") {
-                    try { input.showPicker(); } catch (_) { /* not supported in this browser/context — focus alone still lets it be typed into */ }
+                    try { input.showPicker(); } catch (_) {  }
                 }
             });
         });
@@ -315,17 +280,11 @@
         container.querySelectorAll('[data-action="due-input"]').forEach(input => {
             const subitemId = input.closest(".todo-subitem-row").dataset.subitemId;
             input.addEventListener("change", () => {
-                // Flagged so the blur handler below (which fires right
-                // after change, before this save has actually resolved)
-                // doesn't re-render with the stale value in between —
-                // setSubitemDueDate does its own re-render once saved.
                 input.dataset.savingDue = "1";
                 setSubitemDueDate(subitemId, input.value || null);
             });
             input.addEventListener("blur", () => {
                 if (input.dataset.savingDue === "1") return;
-                // No change made — just swap back to the pill instead of
-                // leaving a bare date input sitting in the row.
                 if (document.body.contains(input)) renderPanelChecklist();
             });
         });
@@ -397,7 +356,7 @@
         if (error) {
             console.error("Failed to update due date:", error);
             setTodoPanelMessage("Couldn't update that due date. Please try again.", "error");
-            renderPanelChecklist(); // revert the input back to a pill showing the last-saved date
+            renderPanelChecklist();
             return;
         }
 
@@ -492,11 +451,6 @@
         }
     }
 
-    /* ---------- new / delete big item ---------- */
-
-    // Inline "+ New task" row at the bottom of the list (Notion-style) —
-    // type a title, hit Enter, it's created and the input stays focused
-    // and empty so you can keep adding.
     async function createTodoItemInline() {
         if (!currentProject) return;
 
@@ -539,9 +493,6 @@
     let pendingDeleteItemId = null;
     let pendingDeleteItemName = "";
 
-    // Typing the item's own title to confirm (same pattern used for
-    // project deletion) -- cheap insurance against a one-click delete
-    // landing on the wrong item, which is otherwise unrecoverable.
     function deleteTodoItemConfirmNameMatches() {
         const typed = document.getElementById("deleteTodoItemConfirmNameInput").value;
         return pendingDeleteItemName.length > 0 && typed.trim() === pendingDeleteItemName;
@@ -607,17 +558,6 @@
         setTodoPageMessage("Item deleted.", "success");
     }
 
-    /* ---------- panel resize ----------
-       Drag #todoPanelResizeHandle (the strip along the panel's left edge)
-       to resize it. The panel is pinned to the right edge of the screen
-       (see .todo-panel in styles.css), so its width is just the distance
-       from the pointer to the right edge of the viewport. The width lives
-       in a CSS custom property (--todo-panel-width) that both .todo-panel
-       and body.todo-panel-open .main-content read, so the page content
-       keeps making room for exactly however wide the panel currently is —
-       not a fixed guess. Saved to localStorage so it's remembered next
-       time this panel is opened, on any project. */
-
     const TODO_PANEL_WIDTH_KEY = "todoPanelWidth";
     const TODO_PANEL_DEFAULT_WIDTH = 460;
     const TODO_PANEL_MIN_WIDTH = 340;
@@ -667,14 +607,11 @@
         }, { passive: true });
         window.addEventListener("touchend", stopDragging);
 
-        // Double-click the handle to snap back to the default width.
         handle.addEventListener("dblclick", () => {
             applyTodoPanelWidth(TODO_PANEL_DEFAULT_WIDTH);
             localStorage.setItem(TODO_PANEL_WIDTH_KEY, String(TODO_PANEL_DEFAULT_WIDTH));
         });
     }
-
-    /* ---------- init ---------- */
 
     window.addEventListener("project-shell:ready", async (event) => {
         const { project, error } = event.detail;
@@ -696,10 +633,6 @@
         await loadStaffDirectory();
         await loadTodoData(project.id);
 
-        // Sidebar search (project-shell.js) links To-Do results here as
-        // ?openItem=<id> — for a checklist-row match this is the *parent*
-        // big item's id (that's where the row actually lives/displays),
-        // so this always opens a real item's panel either way.
         const openItemId = new URLSearchParams(window.location.search).get("openItem");
         if (openItemId) {
             const item = todoItems.find(i => String(i.id) === openItemId);

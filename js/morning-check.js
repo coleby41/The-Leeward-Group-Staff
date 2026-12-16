@@ -1,26 +1,7 @@
-/* ===========================
-   MORNING CHECK — loaded on every signed-in page.
-
-   The first time each person opens the portal on a given day, send them to
-   /pages/good-morning.html (with ?next= so "Continue" brings them back to
-   wherever they were headed). After that, stay out of the way for the rest
-   of the day.
-
-   "Seen today" lives server-side in `morning_update_seen`
-   (sql/supabase-morning-update-setup.sql) so it's once per person, not per
-   browser. A localStorage copy of today's date short-circuits the check so
-   every later page load that day costs nothing.
-
-   Fails open: if the table doesn't exist yet or anything errors, the page
-   just loads normally.
-=========================== */
-
 (function () {
     const lastSegment = (window.location.pathname.split("/").pop() || "").replace(/\.html$/i, "");
-    // Never redirect from the login screen, the morning page itself, or root.
     if (["", "index", "login", "good-morning"].includes(lastSegment)) return;
 
-    // Today's date in the office's time zone, as YYYY-MM-DD.
     function officeToday() {
         return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
     }

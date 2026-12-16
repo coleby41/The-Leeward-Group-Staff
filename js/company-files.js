@@ -1,16 +1,3 @@
-/* ===========================================================
-   COMPANY FILES (2026-12-01) — pages/company-files.html
-   Company-wide files, laid out like a project's Files page.
-
-   Folders are fixed here. Files come from public.company_files
-   (sql/supabase-company-files-setup.sql), stored in the private
-   "company-files" bucket.
-
-   Nobody adds files here by hand: saved all-vendors COI reports land in
-   01 Company Insurance › COI Vendor Mass Report (js/coi-report.js).
-   Workgroup permissions: company_files.view (open the page, view,
-   download) and company_files.delete.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -34,10 +21,10 @@
     let expanded = COMPANY_FILE_FOLDERS[0].key;
     let selected = { folder: COMPANY_FILE_FOLDERS[0].key, subfolder: COMPANY_FILE_FOLDERS[0].subfolders[0].key };
     let pendingDelete = null;
-    let currentView = "list";      // "list" | "folders", same as Project Files
-    let browseCategory = null;     // Folders view: the category whose tiles are showing
+    let currentView = "list";
+    let browseCategory = null;
     const VIEW_KEY = "companyFilesView";
-    try { if (localStorage.getItem(VIEW_KEY) === "folders") currentView = "folders"; } catch (e) { /* ignore */ }
+    try { if (localStorage.getItem(VIEW_KEY) === "folders") currentView = "folders"; } catch (e) {  }
 
     function message(text, type) {
         const el = $("cfMessage");
@@ -121,8 +108,6 @@
         </div>` : "";
     }
 
-    /* ---------- Folders view (blue folder tiles) ---------- */
-
     function tile(key, label, count) {
         return `<button type="button" class="all-files-folder-tile" data-tile="${esc(key)}">
             <span class="all-files-folder-icon"></span>
@@ -145,7 +130,6 @@
             : COMPANY_FILE_FOLDERS.map(c => tile(c.key, `${c.number} — ${c.label}`, inFolder(c.key).length)).join("");
     }
 
-    // One file panel, placed in whichever view is showing.
     function placePanel() {
         const panel = $("cfMain");
         if (currentView === "list") {
@@ -161,7 +145,7 @@
 
     function switchView(view) {
         currentView = view;
-        try { localStorage.setItem(VIEW_KEY, view); } catch (e) { /* ignore */ }
+        try { localStorage.setItem(VIEW_KEY, view); } catch (e) {  }
         document.querySelectorAll("#cfViewToggle .all-files-view-toggle-btn").forEach(b => b.classList.toggle("is-active", b.dataset.view === view));
         $("cfListView").style.display = view === "list" ? "flex" : "none";
         $("cfFolderView").style.display = view === "folders" ? "block" : "none";
@@ -284,7 +268,7 @@
 
     async function start() {
         if (!db()) { setTimeout(start, 100); return; }
-        try { if (window.Permissions) await window.Permissions.initPermissions(); } catch (e) { /* fails open; the database still checks */ }
+        try { if (window.Permissions) await window.Permissions.initPermissions(); } catch (e) {  }
         $("cfLoading").style.display = "none";
         if (!can("company_files.view")) { $("cfNoAccess").style.display = ""; return; }
         const { data, error } = await db().from("company_files").select("*").order("created_at", { ascending: false });

@@ -1,33 +1,3 @@
-/* ===========================================================
-   CONTRACT BUILDER (project Accounts page) — Coleby, 2026-11-19
-
-   Accounts › vendor popup › Contract › "Generate contract" builds Leeward's
-   Master Subcontractor Agreement from this project and vendor:
-     - Subcontractor info, contacts and SSN/FID from the vendor record
-     - scope + amount from the awarded bid (scope can be changed; the amount
-       is the approved bid — typed in only when there's no bid invite)
-     - retainage %, point of contact and safety representative (vendor's
-       contacts) chosen here
-     - owner entity, county and lender from the project (onboarding)
-     - Exhibits: B Schedule of Values (upload), C plans cover (page 1 of a
-       PDF picked from Project Files), D1/D2 lien waivers (filled in), E the
-       vendor's proposal, F their W-9
-   Anything missing → "Not completed" and it can't be sent.
-   Sent → the vendor initials every page and signs in the Vendor Portal →
-   the project's Project Manager signs for Leeward here (openSign).
-
-   Server side: supabase/functions/contract-builder (prefill / save / send /
-   gc_sign). Popups are injected here; CSS is the cb- block in styles.css.
-   Previews open in the portal (window.FilePreview), never a new tab.
-
-   Exhibit E missing → "Request proposal" (2026-12-11): emails the point of
-   contact a sign-in link to upload it on their Vendor Portal project page
-   (falls back to the account holder). Pressing it again sends a reminder;
-   reminders are manual only. The upload becomes Exhibit E by itself.
-
-   window.ContractBuilder.open(projectId, vendor, onChange)
-   window.ContractBuilder.openSign(projectId, vendor, onChange)
-=========================================================== */
 (function () {
     "use strict";
 
@@ -36,7 +6,7 @@
     const CATEGORY = "contracts_procurement";
     const SUBFOLDER = "vendors";
 
-    let ctx = null;          // { projectId, vendor, onChange, data, fields, dirty, busy }
+    let ctx = null;
     let signCtx = null;
 
     const $ = id => document.getElementById(id);
@@ -51,13 +21,11 @@
         const { data, error } = await db().functions.invoke(FN, { body: { action, ...payload } });
         if (error) {
             let message = error.message, extra = {};
-            try { const body = await error.context?.json?.(); if (body?.error) { message = body.error; extra = body; } } catch { /* keep */ }
+            try { const body = await error.context?.json?.(); if (body?.error) { message = body.error; extra = body; } } catch {  }
             return { ok: false, error: message, ...extra };
         }
         return data || { ok: false, error: "No answer from the server." };
     }
-
-    /* ---------- markup ---------- */
 
     function inject() {
         if ($("cbOverlay")) return;
@@ -151,8 +119,6 @@
         if (!on) syncSend();
     }
 
-    /* ---------- open / close ---------- */
-
     async function open(projectId, vendor, onChange) {
         inject();
         ctx = { projectId, vendor, onChange, data: null, fields: {}, dirty: false, busy: false, status: null, missing: [] };
@@ -182,8 +148,6 @@
         ctx = null;
         if (changed) done?.();
     }
-
-    /* ---------- render ---------- */
 
     function fact(label, value, source, missing) {
         return `<div class="cb-field">
@@ -270,7 +234,6 @@
                         <div class="cb-sec-head"><h3>Exhibits</h3><span class="cb-src">Header + Int: lines on every page</span></div>
                         ${exhibitRow("A", "Leeward scopes of work", "Optional · on hold", chip("na", "Not used"), "", true)}
                         ${d.sov_po
-                            // Generated from the PO's schedule of values (2026-12-06): no upload.
                             ? exhibitRow("B", "Schedule of Values",
                                 `Generated from ${esc(d.sov_po.po_number)} · ${d.sov_po.accepted ? "accepted by the vendor" : "waiting for the vendor to accept it"}`,
                                 d.sov_po.accepted ? chip(true, "Ready") : chip(false, "Waiting on vendor"),
@@ -304,7 +267,6 @@
         syncSend();
     }
 
-    // "Requested Dec 11 · reminded 2× · last Dec 14 · sent to name@x.com"
     function proposalAskedSub(r) {
         if (!r) return "";
         const day = iso => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -335,14 +297,12 @@
         btn.textContent = ctx.data?.sent ? "Send new version" : "Send to vendor to sign";
     }
 
-    /* ---------- editing ---------- */
-
     function onField(e) {
         const el = e.target.closest("[data-f]");
         if (!el || !ctx) return;
         ctx.fields[el.dataset.f] = el.value;
         ctx.dirty = true;
-        $("cbSendBtn").disabled = true;            // re-check on save
+        $("cbSendBtn").disabled = true;
         $("cbSendBtn").title = "Save first";
     }
     function onChangeField(e) {
@@ -350,7 +310,7 @@
         if (!el || !ctx) return;
         ctx.fields[el.dataset.f] = el.value;
         ctx.dirty = true;
-        if (el.tagName === "SELECT") save({ quiet: true });   // pick → re-check right away
+        if (el.tagName === "SELECT") save({ quiet: true });
     }
 
     function onBodyClick(e) {
@@ -361,7 +321,6 @@
         if (vf) viewProjectFile(vf.dataset.viewFile);
     }
 
-    // Request proposal / Remind again (Exhibit E).
     async function requestProposal() {
         if (!ctx || ctx.busy) return;
         const again = Boolean(ctx.data.proposal_request);
@@ -439,7 +398,6 @@
         };
     }
 
-    // Saves the choices and builds the PDF. Returns the server's answer.
     async function save(opts = {}) {
         if (!ctx || ctx.busy) return null;
         setBusy(true, opts.quiet ? "Checking…" : "Saving…");
@@ -497,8 +455,6 @@
             if (ctx) setBusy(false);
         }
     }
-
-    /* ---------- Project Manager signs ---------- */
 
     let pad = null;
     function setupPad() {

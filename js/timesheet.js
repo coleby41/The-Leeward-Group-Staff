@@ -1,25 +1,3 @@
-// ============================================================
-// COMBINED DASHBOARD SCRIPT
-// Merged from two source files:
-//   - Timesheet / payroll schedule / announcements logic
-//   - Header profile / nav access / sign-out / notifications logic
-// Plus: My Documents (Supabase-backed upload/list/delete)
-// ============================================================
-
-// ---- UI only — no backend calls beyond what's already wired below. ----
-
-/* ===========================
-   ANNOUNCEMENTS FROM ACCOUNTING (Supabase)
-   Uses window.supabaseClient, exposed globally by supabase-auth.js.
-   Reads the same `announcements` table that payroll-tools.html writes to.
-=========================== */
-
-// Temporary announcements (see payroll-tools.html) carry an expires_at 24h
-// out; long-term ones have expires_at = null and never expire on their own.
-// There's no server-side cron for this — every reader opportunistically
-// deletes anything past its expires_at before selecting, so an expired
-// temporary announcement disappears the next time anyone loads a page that
-// shows announcements.
 async function getAnnouncements() {
   if (!window.supabaseClient) { console.error('Supabase client not ready yet'); return []; }
   const { error: purgeError } = await window.supabaseClient
@@ -36,7 +14,6 @@ async function getAnnouncements() {
   return data;
 }
 
-// Renders the announcements card. Call on load and whenever announcements might have changed.
 async function renderAnnouncements() {
   const items = await getAnnouncements();
   const wrap = document.getElementById('announcementsWrap');
@@ -57,33 +34,14 @@ async function renderAnnouncements() {
   });
 }
 
-/* ============================================================================
-   TIME CLOCK (Supabase) — redesign 2026-12-07
-   Tables: payroll_employees, timesheets, timesheet_entries, timesheet_events
-   (supabase-timesheet-workflow-setup.sql) + timesheet_punches
-   (supabase-timesheet-punches-setup.sql). Pay period helpers
-   (loadPayPeriods, getCurrentPayPeriod, ppParseDate, ppFormatLong) come from
-   pay-periods-shared.js.
-
-   Punches are stretches of time (kind 'work' or 'break', started_at,
-   ended_at = null while running). After any change, rollupDay() writes that
-   day's clock_in / clock_out / regular_hours / break_minutes into
-   timesheet_entries, so Manage Employees, Payroll Tools and the PDF keep
-   reading the same columns. Overtime, PTO and the note stay typed by the
-   employee in the day popup.
-
-   The timesheet row is created (status 'In Progress') the first time the
-   employee punches or saves a day.
-============================================================================ */
-
 let myPayrollEmployeeId = null;
-let myCurrentTimesheet = null; // row from `timesheets`, or null if not created yet this period
-let myEntriesByDate = {};      // 'YYYY-MM-DD' -> timesheet_entries row
-let myPunches = [];            // this timesheet's timesheet_punches rows
-let myOpenPunch = null;        // the running punch (may belong to an earlier timesheet)
+let myCurrentTimesheet = null;
+let myEntriesByDate = {};
+let myPunches = [];
+let myOpenPunch = null;
 let tcPeriod = null;
 let tcRange = 'period';
-let tcPunchesReady = true;     // false when timesheet_punches doesn't exist yet
+let tcPunchesReady = true;
 let tcTimer = null;
 let tcBusy = false;
 
@@ -102,8 +60,6 @@ function timesheetIsEditable() {
   return status === 'Not Started' || status === 'In Progress' || status === 'Needs Corrections';
 }
 
-/* ---------- small date/time helpers ---------- */
-
 function tcIso(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
@@ -111,7 +67,6 @@ function tcToday() { return tcIso(new Date()); }
 function tcFmtTime(d) {
   return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
-// 'HH:MM' or 'HH:MM:SS' -> "7:02 AM"
 function tcFmtClock(t) {
   if (!t) return '—';
   const [h, m] = t.split(':').map(Number);
@@ -120,7 +75,6 @@ function tcFmtClock(t) {
 function tcHHMM(d) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
-// minutes -> "3:41"
 function tcFmtDur(min) {
   const m = Math.max(0, Math.floor(min));
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
@@ -133,7 +87,6 @@ function tcRound2(n) { return Math.round(n * 100) / 100; }
 function tcDayLabel(iso, opts) {
   return ppParseDate(iso).toLocaleDateString(undefined, opts || { weekday: 'short', month: 'short', day: 'numeric' });
 }
-// date 'YYYY-MM-DD' + time 'HH:MM' -> Date (local)
 function tcAt(iso, hhmm) {
   const [y, mo, d] = iso.split('-').map(Number);
   const [h, mi] = hhmm.split(':').map(Number);
@@ -151,8 +104,6 @@ function dateRangeForPeriod(period) {
   return dates;
 }
 
-/* ---------- load ---------- */
-
 async function initMyTimesheet() {
   const wrap = document.getElementById('timesheetGridWrap');
   const noPayrollMsg = document.getElementById('timesheetNoPayrollMsg');
@@ -165,7 +116,7 @@ async function initMyTimesheet() {
 
   const profile = getAvailableProfile();
   const staffId = profile?.id || profile?.uid;
-  if (!staffId || !window.supabaseClient) return; // pollForProfile calls this again once ready
+  if (!staffId || !window.supabaseClient) return;
 
   await loadPayPeriods();
   tcPeriod = getCurrentPayPeriod();
@@ -223,7 +174,6 @@ async function reloadTimesheetData() {
     }
   }
 
-  // A shift left running can belong to an earlier pay period's timesheet.
   myOpenPunch = myPunches.find(p => !p.ended_at) || null;
   if (!myOpenPunch && tcPunchesReady) {
     const { data: myTs } = await window.supabaseClient
@@ -260,7 +210,6 @@ function renderTimesheetStatusChip() {
   chip.className = `status ${STATUS_LABEL_TO_CLASS[status] || 'ts-not-started'}`;
 }
 
-// The manager's latest rejection comment when the timesheet was sent back.
 async function renderCorrectionsBanner() {
   const banner = document.getElementById('timesheetCorrectionsBanner');
   if (!banner) return;
@@ -280,8 +229,6 @@ async function renderCorrectionsBanner() {
   banner.innerHTML = `<strong>Your manager sent this back for corrections.</strong>${note && note.comment ? escapeHtml(note.comment) : 'Fix your hours on the timecard and resubmit.'}`;
   banner.style.display = 'block';
 }
-
-/* ---------- roll a day's punches into timesheet_entries ---------- */
 
 async function rollupDay(dateIso, timesheetId) {
   const tsId = timesheetId || myCurrentTimesheet?.id;
@@ -309,8 +256,6 @@ async function rollupDay(dateIso, timesheetId) {
   }, { onConflict: 'timesheet_id,work_date' });
   if (upErr) console.error('Failed to roll up day:', upErr);
 }
-
-/* ---------- punch buttons ---------- */
 
 async function tcPunch(action) {
   if (tcBusy) return;
@@ -357,8 +302,6 @@ async function tcPunch(action) {
   }
 }
 
-/* ---------- render ---------- */
-
 function renderTimeClock() {
   renderTimesheetStatusChip();
   const dateEl = document.getElementById('tcDate');
@@ -376,7 +319,6 @@ function renderTimeClock() {
   renderTimecard();
 }
 
-// Parts that change with the clock (called every few seconds).
 function renderClockLive() {
   const now = new Date();
   const today = tcToday();
@@ -395,7 +337,6 @@ function renderClockLive() {
   if (statusEl) statusEl.dataset.state = state;
   if (statusText) statusText.textContent = state === 'out' ? 'Out' : state === 'break' ? 'On break' : 'In';
 
-  // Stale shift from an earlier day
   const stale = document.getElementById('tcStale');
   if (stale) {
     if (myOpenPunch && myOpenPunch.work_date !== today) {
@@ -406,7 +347,6 @@ function renderClockLive() {
     }
   }
 
-  // Ring
   const live = myOpenPunch && myOpenPunch.kind === 'work' ? tcMinutes(myOpenPunch, now) / 60 : 0;
   let reg = 0, ot = 0, pto = 0;
   if (tcRange === 'day') {
@@ -523,10 +463,8 @@ function renderTimecard() {
   }).join('');
 }
 
-/* ---------- day popup ---------- */
-
 let tcDayIso = null;
-let tcDraft = []; // [{ id, kind, start:'HH:MM', end:'HH:MM'|'', open, orig }]
+let tcDraft = [];
 
 function openDayPopup(iso) {
   if (!timesheetIsEditable()) return;
@@ -559,7 +497,6 @@ function loadDayDraft(iso) {
     end: p.ended_at ? tcHHMM(new Date(p.ended_at)) : '',
     orig: p
   }));
-  // Older typed entries (before punches) become one editable stretch.
   if (!segs.length && e.clock_in) {
     tcDraft.push({ id: null, kind: 'work', open: false, start: e.clock_in.slice(0, 5), end: (e.clock_out || '').slice(0, 5) });
   }
@@ -574,7 +511,7 @@ function draftMinutes(seg) {
   if (seg.open) return tcMinutes({ started_at: tcAt(tcDayIso, seg.start).toISOString() });
   if (!seg.end) return 0;
   let m = (tcAt(tcDayIso, seg.end) - tcAt(tcDayIso, seg.start)) / 60000;
-  if (m < 0) m += 24 * 60; // past midnight
+  if (m < 0) m += 24 * 60;
   return m;
 }
 
@@ -627,18 +564,16 @@ async function saveDayPopup() {
     const toTimes = (s) => {
       const start = tcAt(iso, s.start);
       let end = s.open ? null : tcAt(iso, s.end);
-      if (end && end < start) end = new Date(end.getTime() + 24 * 3600000); // past midnight
+      if (end && end < start) end = new Date(end.getTime() + 24 * 3600000);
       return { started_at: start.toISOString(), ended_at: end ? end.toISOString() : null };
     };
 
-    // Removed
     const keptIds = new Set(tcDraft.filter(s => s.id).map(s => s.id));
     const removed = myPunches.filter(p => p.work_date === iso && !keptIds.has(p.id)).map(p => p.id);
     if (removed.length) {
       const { error } = await window.supabaseClient.from('timesheet_punches').delete().in('id', removed);
       if (error) throw error;
     }
-    // Changed / new
     for (const s of tcDraft) {
       const times = toTimes(s);
       if (s.id) {
@@ -677,8 +612,6 @@ async function saveDayPopup() {
   }
 }
 
-/* ---------- forgotten punch-out ---------- */
-
 function openFixPopup() {
   if (!myOpenPunch) return;
   document.getElementById('tcFixText').textContent =
@@ -706,8 +639,6 @@ async function saveFixPopup() {
   window.showToast?.('Punch-out time saved.');
 }
 
-/* ---------- submit ---------- */
-
 async function submitTimesheet() {
   const msg = document.getElementById('timesheetMsg');
   const say = (text, cls) => { if (msg) { msg.textContent = text; msg.className = `auth-message ${cls}`; } window.showToast?.(text); };
@@ -734,8 +665,6 @@ async function submitTimesheet() {
     timesheet_id: ts.id, event_type: 'submitted', actor_id: actorId
   });
 
-  // No PDF here — it's only produced once Accounting finishes processing
-  // (payroll-pdf-stub.js / markTimesheetComplete() in payroll-tools.js).
   await window.supabaseClient.from('notifications').insert({
     user_id: actorId,
     title: 'Timesheet submitted',
@@ -757,8 +686,6 @@ async function submitTimesheet() {
   renderTimeClock();
 }
 
-/* ---------- page wiring ---------- */
-
 function tcSetTab(tab) {
   const page = document.getElementById('tcPage');
   if (!page) return;
@@ -775,8 +702,6 @@ document.addEventListener('click', (e) => {
   const t = e.target;
   const punch = t.closest('[data-punch]');
   if (punch) { tcPunch(punch.dataset.punch); return; }
-  // Page tabs only (the PTO / Unpaid buttons in the request popup share the
-  // .tc-tab look but have data-kind, not data-tab).
   const tab = t.closest('.tc-tab[data-tab]');
   if (tab) { tcSetTab(tab.dataset.tab); return; }
   const go = t.closest('[data-go-tab]');
@@ -838,23 +763,11 @@ window.addEventListener('DOMContentLoaded', () => {
   if (tab) tcSetTab(tab);
 });
 
-// Coming back to the tab after a while: refresh so a punch from another
-// device shows up.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && myPayrollEmployeeId && tcPeriod) {
     reloadTimesheetData().then(renderTimeClock);
   }
 });
-
-/* ============================================================================
-   TIME OFF + MY INFO (2026-12-07) — see sql/supabase-time-off-setup.sql
-   Time off: requests go to your manager (manage-employees.html approves via
-   decide_time_off()). Accounting types your PTO balance (Payroll Tools);
-   approved PTO comes off it and is written into your timecard.
-   My info: phone (staff_users via update_my_profile), address + emergency
-   contact (staff_personal_info), W-4 / direct deposit forms (uploaded to
-   My documents, Accounting is notified), year-end forms from Accounting.
-============================================================================ */
 
 let myPayrollRow = null;
 let myTimeOff = [];
@@ -1001,8 +914,6 @@ async function cancelRequest(id) {
   loadTimeOff();
 }
 
-/* ---------- My info ---------- */
-
 async function loadMyInfo() {
   const me = getAvailableProfile()?.id;
   if (!me || !window.supabaseClient) return;
@@ -1036,7 +947,6 @@ async function saveMyInfo(e) {
   msg.textContent = ''; window.showToast?.('Your info is saved.');
 }
 
-// W-4 / direct deposit: upload to My documents, tell Accounting.
 async function uploadPayrollForm(input) {
   const file = input.files[0];
   input.value = '';
@@ -1061,14 +971,8 @@ async function markFormViewed(id) {
   loadDocuments();
 }
 
-/* ===========================
-   MY DOCUMENTS (Supabase)
-   Table: staff_documents (RLS: user_id = auth.uid())
-   Bucket: staff-documents (private; path = {user_id}/{uuid}-{filename})
-=========================== */
-
 const ALLOWED_DOC_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/heic'];
-const MAX_DOC_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+const MAX_DOC_SIZE_BYTES = 10 * 1024 * 1024;
 const CATEGORY_LABELS = { w2: 'W-2 Tax Form', w4: 'W-4 Tax Form', '1099': '1099 Tax Form', other: 'Other Form', timesheet: 'Timesheet', direct_deposit: 'Direct deposit form' };
 
 async function loadDocuments() {
@@ -1139,7 +1043,6 @@ async function uploadDoc() {
 
   if (insertError) {
     console.error('Failed to save document record:', insertError);
-    // Clean up the orphaned storage file since the DB row failed
     await window.supabaseClient.storage.from('staff-documents').remove([filePath]);
     msg.textContent = 'Upload failed. Please try again.';
     msg.className = 'msg error';
@@ -1149,7 +1052,7 @@ async function uploadDoc() {
   fileInput.value = '';
   msg.textContent = 'Uploaded successfully.';
   msg.className = 'msg success';
-  window.showToast?.('Uploaded successfully.'); // shared bottom-right popup (js/toast.js)
+  window.showToast?.('Uploaded successfully.');
   loadDocuments();
 }
 
@@ -1182,7 +1085,6 @@ async function renderDocuments(docs) {
   const yearList = document.getElementById('tcYearEndList');
   list.innerHTML = '';
 
-  // Signed links (60s) for every file, made once.
   const urls = new Map();
   await Promise.all((docs || []).map(async (doc) => {
     const { data, error } = await window.supabaseClient.storage.from('staff-documents').createSignedUrl(doc.file_path, 60);
@@ -1192,7 +1094,6 @@ async function renderDocuments(docs) {
   const forms = (docs || []).filter(d => d.from_accounting);
   const mine = (docs || []).filter(d => !d.from_accounting);
 
-  // Year-end forms + the banner (newest unopened one)
   if (yearList) {
     yearList.innerHTML = forms.length ? forms.map(doc => `
       <div class="tc-info-row">
@@ -1213,7 +1114,6 @@ async function renderDocuments(docs) {
     } else banner.style.display = 'none';
   }
 
-  // Payroll form status lines
   const latest = (cat) => mine.find(d => d.category === cat);
   const st = (id, doc) => { const el = document.getElementById(id); if (el) el.textContent = doc ? `Sent to Accounting ${new Date(doc.uploaded_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}` : 'None on file'; };
   st('tcW4Status', latest('w4'));
@@ -1234,28 +1134,16 @@ async function renderDocuments(docs) {
   updateMetrics({ docCount: mine.length });
 }
 
-/* ===========================
-   METRICS (merges instead of overwriting, since hours/docs/pending
-   are updated independently by different loaders)
-=========================== */
-
-// The old metric cards are gone with the Time Clock redesign; document
-// loading still reports its count here, so keep this as a safe no-op.
 let metricsState = { docCount: 0 };
 function updateMetrics(partial = {}) {
   metricsState = { ...metricsState, ...partial };
 }
 
-// Shared HTML-escaping helper (used by draft/timesheet/document/announcement/notification renderers)
 function escapeHtml(str) {
   const d = document.createElement('div');
   d.textContent = str ?? '';
   return d.innerHTML;
 }
-
-/* ===========================
-   SIGN OUT
-=========================== */
 
 const signOutButton = document.getElementById('signOutButton');
 
@@ -1270,25 +1158,16 @@ if (signOutButton) {
   });
 }
 
-/* ===========================
-   ELEMENTS - header/profile
-=========================== */
-
 const userNameElement = document.getElementById('headerUserName');
 const welcomeHeading = document.getElementById('welcomeHeading');
 const adminNavGroup = document.getElementById('adminNavGroup');
 const brandInitials = document.getElementById('brandInitials');
-
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
 
 function updateStaffName(profile) {
   if (!profile) return;
 
   const name = profile.full_name || profile.username || 'Staff';
 
-  // Update only the text so the bell does not disappear
   if (userNameElement) {
     userNameElement.textContent = name;
   }
@@ -1314,10 +1193,6 @@ function updateStaffName(profile) {
   }
 }
 
-/* ===========================
-   NAV ACCESS
-=========================== */
-
 function updateNavAccess(profile) {
   const shouldShowAdminNav = window.isSupabaseUserInGroup
     ? (window.isSupabaseUserInGroup(profile, 'IT') || window.isSupabaseUserInGroup(profile, 'Super Admin'))
@@ -1329,7 +1204,6 @@ function updateNavAccess(profile) {
 
   const payrollToolsNavItem = document.getElementById('payrollToolsNavItem');
 
-  // Payroll Tools is visible to the Office and Accounting workgroups (plus Super Admin).
   const shouldShowPayrollTools = window.isSupabaseUserInGroup
     ? (
         window.isSupabaseUserInGroup(profile, 'Office') ||
@@ -1342,18 +1216,6 @@ function updateNavAccess(profile) {
     payrollToolsNavItem.style.display = shouldShowPayrollTools ? 'flex' : 'none';
   }
 }
-
-/* ===========================
-   LOAD PROFILE (with retry/poll)
-   window.currentSupabaseProfile is only populated by supabase-auth.js during
-   an active sign-in — on a normal page load/reload it's undefined, so the
-   fallback is whatever was cached in localStorage.staffProfile at sign-in
-   time. That fallback is normally enough by itself, but if auth-guard.js (or
-   anything else validating the session) writes/refreshes that value slightly
-   after this script's DOMContentLoaded check runs, a single check can still
-   miss it. To be safe regardless of that timing, we poll for a few seconds
-   instead of checking exactly once.
-=========================== */
 
 let profileInitDone = false;
 
@@ -1380,11 +1242,10 @@ function applyProfileIfAvailable() {
   return profile;
 }
 
-// Tries immediately, then retries every 200ms for up to ~5s (25 attempts).
 function pollForProfile(maxAttempts = 25, intervalMs = 200) {
   if (applyProfileIfAvailable()) {
-    loadDocuments();    // profile was already available — safe to load docs now
-    initMyTimesheet();  // ...and to load this employee's timesheet
+    loadDocuments();
+    initMyTimesheet();
     loadMyInfo();
     return;
   }
@@ -1396,8 +1257,8 @@ function pollForProfile(maxAttempts = 25, intervalMs = 200) {
     if (profile || attempts >= maxAttempts) {
       clearInterval(timer);
       if (profile) {
-        loadDocuments();    // profile just became available — load docs now
-        initMyTimesheet();  // ...and this employee's timesheet
+        loadDocuments();
+        initMyTimesheet();
         loadMyInfo();
       } else if (!profileInitDone) {
         console.warn('No staff profile found after waiting — name/nav may not reflect the signed-in user. Check that localStorage.staffProfile is being set (e.g. by auth-guard.js) on this page.');
@@ -1406,22 +1267,10 @@ function pollForProfile(maxAttempts = 25, intervalMs = 200) {
   }, intervalMs);
 }
 
-/* ===========================
-   NOTIFICATIONS
-   Now handled by the shared notifications.js (loaded via <script src> in
-   time sheet.html), which self-initializes and persists read state to
-   Supabase instead of localStorage. See notifications.js.
-=========================== */
-
-/* ===========================
-   PAGE INIT
-=========================== */
-
 window.addEventListener('DOMContentLoaded', function () {
-  pollForProfile();        // retries for a few seconds until the profile shows up; loads docs + timesheet once found
-  renderAnnouncements();   // shows any messages Accounting has sent
+  pollForProfile();
+  renderAnnouncements();
 });
-// Document "Open" buttons preview in the portal (never a new tab).
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-preview-url]');
   if (!btn || btn.dataset.previewUrl === '#') return;

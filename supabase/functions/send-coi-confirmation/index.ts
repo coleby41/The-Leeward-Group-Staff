@@ -1,14 +1,3 @@
-// Sends a one-time email when someone's recipient status changes for a COI
-// notification phase -- "added" (see the trigger in
-// sql/supabase-coi-notifications-confirmation-trigger-setup.sql) or
-// "removed" (same trigger, same file). Not called directly by the client --
-// the trigger calls this. Shares the RESEND_API_KEY / RESEND_FROM_EMAIL
-// secrets already set for send-coi-reminders -- Supabase function secrets
-// are project-wide, not per-function, so nothing extra needs to be
-// configured for this one.
-
-// Email design: "Email Redesign – All Emails" › COI reminders – added /
-// removed (renderStaffEmail, 2026-12-11).
 import { renderStaffEmail } from "../_shared/bid-email.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");

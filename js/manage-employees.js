@@ -1,27 +1,10 @@
-/* ============================================================================
-   manage-employees.js — Manager Portal (manage-employees.html)
-
-   Shows a manager only their direct reports (staff_users.manager_id === me)
-   who are also on payroll (have a payroll_employees row), lets them review
-   the current pay period's timesheet, approve (-> status 'Sent to
-   Accounting', which is also how it's recorded as "Approved by Manager" —
-   see supabase-timesheet-workflow-setup.sql for why those are one status),
-   reject with a required comment (-> status 'Needs Corrections', reopening
-   it for the employee to fix and resubmit), or leave a standalone comment.
-
-   Pay period helpers + ppOpenOverlay/ppCloseOverlay come from
-   pay-periods-shared.js, loaded before this file.
-
-   Uses window.supabaseClient, exposed globally by supabase-auth.js.
-============================================================================ */
-
 let managerProfile = null;
-let staffDirectory = [];            // every staff_users row (small app — fine to fetch in full)
+let staffDirectory = [];
 let staffDirectoryById = new Map();
-let myTeam = [];                    // payroll_employees rows for staff whose manager_id === me
-let teamTimesheets = [];            // current-period timesheets for myTeam
+let myTeam = [];
+let teamTimesheets = [];
 let activeReviewTimesheetId = null;
-let activeReviewEmployeeId = null;  // payroll_employees.id
+let activeReviewEmployeeId = null;
 
 function managerCan(permissionKey) {
   return window.Permissions ? window.Permissions.hasPermission(permissionKey) : true;
@@ -59,9 +42,6 @@ async function initManagerPortal(profile) {
 }
 
 async function loadStaffDirectory() {
-  // Reads go through staff_users_directory (a view that omits password_hash)
-  // now that the base table's RLS no longer grants anon a direct SELECT —
-  // see supabase-staff-users-rls-setup.sql.
   const { data, error } = await supabaseClient
     .from('staff_users_directory')
     .select('id, full_name, username, manager_id, role');
@@ -144,8 +124,6 @@ function renderTeamCards() {
   if (chip) chip.textContent = `${pendingCount} awaiting review`;
 }
 
-/* ------------------------------- Review popup ------------------------------- */
-
 async function openReviewModal(payrollEmployeeId) {
   activeReviewEmployeeId = payrollEmployeeId;
   const emp = myTeam.find(e => e.id === payrollEmployeeId);
@@ -217,7 +195,7 @@ async function renderReviewTimesheet(emp) {
     }
   }
 
-  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0) + Number(r.pto_hours || 0), 0); // PTO counts toward the total (Time Clock, 2026-12-07)
+  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0) + Number(r.pto_hours || 0), 0);
   if (totalEl) totalEl.textContent = `Status: ${ts.status} · Total hours: ${totalHours.toFixed(2)}`;
 
   if (actionsEl) {
@@ -288,9 +266,6 @@ async function approveTimesheet() {
     timesheet_id: activeReviewTimesheetId, event_type: 'approved', actor_id: actorId, comment: comment || null
   });
 
-  // TODO(Excel/PDF integration): once the payroll workbook is provided, this
-  // is a reasonable hook point to kick off populating it for Accounting.
-
   setReviewMessage('Approved — sent to Accounting.', 'success');
   await refreshTeamAfterAction();
 }
@@ -342,7 +317,7 @@ function setReviewMessage(text, type) {
   if (!msg) return;
   msg.textContent = text;
   msg.className = `auth-message ${type}`;
-  if (type === 'success') window.showToast?.(text); // shared bottom-right popup (js/toast.js)
+  if (type === 'success') window.showToast?.(text);
 }
 
 async function refreshTeamAfterAction() {
@@ -362,13 +337,6 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 
-/* ===========================
-   TIME OFF REQUESTS (2026-12-07)
-   Pending + upcoming requests from your direct reports. Approve / Decline
-   calls decide_time_off() (sql/supabase-time-off-setup.sql), which also
-   takes approved PTO off their balance, writes it into their timecard and
-   notifies them.
-=========================== */
 let teamTimeOff = [];
 
 async function loadTeamTimeOff() {

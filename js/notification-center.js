@@ -1,22 +1,10 @@
-/* ===========================
-   NOTIFICATION CENTER (pages/notifications.html)
-   Full history behind the bell's "See all" link. The bell dropdown only
-   shows the newest 4 UNREAD; this page shows everything (read + unread),
-   newest first, 25 at a time with "Load more".
-
-   Reuses helpers from js/notifications.js (loaded before this file):
-   getNotificationsStaffId(), notifyEscapeHtml(), loadNotifications().
-   Same anon-role + app-level user_id filtering as the rest of the app
-   (auth.uid() is always null here).
-=========================== */
-
 const NC_PAGE_SIZE = 25;
 
-let ncItems = [];          // everything loaded so far, newest first
-let ncReadIds = new Set(); // ids this staff member has read
+let ncItems = [];
+let ncReadIds = new Set();
 let ncOffset = 0;
 let ncHasMore = true;
-let ncFilter = "all";      // "all" | "unread"
+let ncFilter = "all";
 
 function ncFormatDate(iso) {
     if (!iso) return "";
@@ -123,7 +111,6 @@ async function ncMarkRead(ids) {
 
     ids.forEach(id => ncReadIds.add(id));
     ncRender();
-    // Keep the bell badge/dropdown in sync with what just changed here.
     if (typeof loadNotifications === "function") loadNotifications();
 }
 
@@ -143,8 +130,6 @@ function ncWire() {
         });
     });
 
-    // One delegated listener: "Mark read" buttons, and clicking a
-    // notification's link also counts as reading it.
     document.getElementById("ncList").addEventListener("click", function (e) {
         const btn = e.target.closest(".nc-mark-btn");
         if (btn) { ncMarkRead([btn.dataset.ncId]); return; }
@@ -153,7 +138,6 @@ function ncWire() {
     });
 }
 
-// Same profile-polling pattern as notifications.js / timesheet.js.
 function ncInit(attempts) {
     attempts = attempts || 0;
     if (window.supabaseClient && (getNotificationsStaffProfile() || attempts >= 25)) {

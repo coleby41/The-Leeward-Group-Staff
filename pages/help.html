@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -17,17 +16,11 @@
 
     <link rel="stylesheet" href="/css/styles.css">
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body class="changelog-page">
-
-<!-- Help center (2026-11-26): home for every how-to guide. Opened from
-     "Help center" in the profile menu (notification dropdown footer).
-     To add a guide: write pages/<topic>-help.html like bids-help.html,
-     then add it to GUIDES below (SOON lists planned guides as labels). -->
 
 <main class="changelog-main bl-guide bg-guide hc hc-full">
     <div class="hm-head">
@@ -70,7 +63,6 @@
 <script src="/js/help-buddies.js"></script>
 <script>
 (function () {
-    // Every guide and its sections. Search looks at the titles and the words in "text".
     var GUIDES = [
         {
             title: "Bids", url: "/pages/bids-help.html", color: "bg-c1",
@@ -237,7 +229,6 @@
     var startQ = new URLSearchParams(window.location.search).get("q");
     if (startQ) { input.value = startQ; search(); }
 
-    // Back goes to the page you came from (not another help page).
     var back = document.getElementById("hcBack");
     if (document.referrer && new URL(document.referrer).origin === window.location.origin && !/help/.test(document.referrer)) back.href = document.referrer;
 })();

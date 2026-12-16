@@ -1,33 +1,3 @@
-/* ===========================================================
-   INCIDENT REPORT — submission form (pages/incident-report.html)
-
-   Submitting is open to any signed-in staff member for now (per Coleby:
-   "right now just anyone, we'll work on this later" — narrowing this to a
-   workgroup is a follow-up, not something this file needs to guess at).
-
-   The approver is set PER PROJECT (2026-10-07, reversed from the original
-   single company-wide setting) via the "Form Settings" button above the
-   form's project picker — its Approval Settings tab reads/writes that
-   project's own row in incident_report_settings (now keyed by project_id,
-   see sql/supabase-form-settings-per-project.sql). Every report submitted
-   for a project is routed automatically to whoever is set for THAT
-   project (stamped by the set_incident_report_defaults() trigger — see
-   sql/supabase-incident-reports-setup.sql/supabase-form-settings-per-project.sql
-   — not by this file); if nobody has set one yet for the selected
-   project, submission is blocked with a clear message. Form Settings'
-   other tab, Word Template Settings, is the per-project BC/VPO Word
-   template upload (moved here from an inline control that used to live on
-   the BC/VPO popups in js/account-activity.js) — see js/bc-vpo-docs.js.
-
-   On submit: inserts a row into incident_reports (already
-   `pending_approval`, already assigned, by the time it comes back),
-   uploads any attached PDFs/photos to the private
-   incident-report-attachments bucket, and notifies the assigned approver
-   that a new report is waiting on them — see js/account-activity.js for
-   everything that happens after that (approving/rejecting, the final
-   merged PDF + filing).
-=========================================================== */
-
 (function () {
     "use strict";
 
@@ -38,16 +8,12 @@
 
     let allProjects = [];
     let allStaff = [];
-    // [{ id, file, name, kind }] for a new file picked this session, or
-    // [{ id, existing: true, path, name, kind }] for one already on the
-    // report being edited (see loadReportForEdit()) — rendered/removed the
-    // same way either way; only ones missing `existing` get uploaded.
     let pendingAttachments = [];
-    let currentDraftId = null;          // set while working on a saved draft (Save for later, 2026-12-03)
+    let currentDraftId = null;
     const DRAFTS_TABLE = "incident_report_drafts";
     let attachmentIdSeq = 0;
-    let currentApproverSetting = null; // { default_approver_id, default_approver_name } for whichever project is picked on the FORM itself (irProjectSelect) -- drives the no-approver banner/submit gate
-    let fsApproverSetting = null; // same shape, but for whichever project is picked INSIDE the Form Settings popup (irFsProjectSelect) -- independent of the form's own project picker, see 2026-10-07 "see all project settings" fix
+    let currentApproverSetting = null;
+    let fsApproverSetting = null;
 
     function incidentReportsCan(permissionKey) {
         return window.Permissions ? window.Permissions.hasPermission(permissionKey) : true;
@@ -61,10 +27,6 @@
         return incidentReportsCan("incident_reports.manage_template_settings");
     }
 
-    // Set once loadReportForEdit() finds a valid rejected report to edit —
-    // switches handleSubmit() from inserting a new report to updating this
-    // one in place and resubmitting it (see pages/account-activity.html's
-    // "Edit & Resubmit" button, which links here with ?edit=<id>).
     let editingReportId = null;
     let editingAssignedApproverId = null;
 
@@ -73,15 +35,6 @@
         d.textContent = str ?? "";
         return d.innerHTML;
     }
-
-    /* ---------- rich text editors (Reason for Report / Change In Scope) ----------
-
-       A small execCommand-based rich text editor (no external library) —
-       each ".ir-richtext" wrapper in pages/incident-report.html holds a
-       toolbar (Bold/Italic/Underline, a Paragraph/H1/H2/H3 style select,
-       lists, quote, link, undo/redo) over a contenteditable ".ir-richtext-body"
-       div. Both "Reason for Report" and "Change In Scope" use this same
-       markup/wiring — see initAllRichTextEditors() below. */
 
     function irUpdateRichTextEmptyState(body) {
         const isEmpty = !body.textContent.trim() && !body.querySelector("img");
@@ -94,14 +47,14 @@
             if (cmd === "bold" || cmd === "italic" || cmd === "underline" ||
                 cmd === "insertUnorderedList" || cmd === "insertOrderedList") {
                 let active = false;
-                try { active = document.queryCommandState(cmd); } catch { /* unsupported in this browser */ }
+                try { active = document.queryCommandState(cmd); } catch {  }
                 btn.classList.toggle("is-active", active);
             }
         });
         const blockSelect = toolbar.querySelector(".ir-rt-block");
         if (blockSelect) {
             let blockTag = "p";
-            try { blockTag = (document.queryCommandValue("formatBlock") || "p").toLowerCase(); } catch { /* unsupported */ }
+            try { blockTag = (document.queryCommandValue("formatBlock") || "p").toLowerCase(); } catch {  }
             blockSelect.value = ["p", "h1", "h2", "h3"].includes(blockTag) ? blockTag : "p";
         }
     }
@@ -111,8 +64,6 @@
         const body = wrapperEl.querySelector(".ir-richtext-body");
         if (!toolbar || !body) return;
 
-        // Keep the click from stealing focus/selection out of the body
-        // before execCommand runs against it.
         toolbar.addEventListener("mousedown", (event) => {
             if (event.target.closest(".ir-rt-btn")) event.preventDefault();
         });
@@ -153,12 +104,8 @@
 
     function initAllRichTextEditors() {
         if (typeof document.execCommand === "function") {
-            // Makes execCommand output semantic tags (<b>/<i>/<u>) instead of
-            // inline style="" attributes, so the saved HTML is clean and the
-            // PDF converter (js/incident-report-pdf.js) has simple tags to
-            // read back.
-            try { document.execCommand("styleWithCSS", false, false); } catch { /* unsupported */ }
-            try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch { /* unsupported */ }
+            try { document.execCommand("styleWithCSS", false, false); } catch {  }
+            try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch {  }
         }
         document.querySelectorAll(".ir-richtext").forEach(initRichTextEditor);
     }
@@ -173,10 +120,6 @@
         return el ? (el.textContent || "").trim() : "";
     }
 
-    // loadReportForEdit() uses this to pre-fill a saved value. Rows saved
-    // before this editor existed hold plain text with no markup at all --
-    // detected by the absence of "<" -- so those get wrapped in an escaped
-    // paragraph instead of being dumped in as literal (and broken) HTML.
     function irRichTextSetHtml(bodyId, value) {
         const el = document.getElementById(bodyId);
         if (!el) return;
@@ -185,8 +128,6 @@
         irUpdateRichTextEmptyState(el);
     }
 
-    // form.reset() doesn't touch contenteditable divs -- called explicitly
-    // after a successful new-report submit alongside the form reset.
     function irRichTextClear(bodyId) {
         const el = document.getElementById(bodyId);
         if (!el) return;
@@ -207,8 +148,6 @@
         return (profile && (profile.full_name || profile.username)) || "Staff";
     }
 
-    /* ---------- date ---------- */
-
     function todayDateParts() {
         const now = new Date();
         const y = now.getFullYear();
@@ -217,7 +156,6 @@
         return { iso: `${y}-${m}-${d}`, display: `${m}/${d}/${y}` };
     }
 
-    // The date starts on today and can be changed (2026-12-03). No future dates.
     function renderTodayDate() {
         const input = document.getElementById("irDateInput");
         if (!input) return;
@@ -241,15 +179,12 @@
         const row = document.querySelector(".ir-date-row--pick");
         const input = document.getElementById("irDateInput");
         if (!row || !input) return;
-        // Tapping anywhere on the box opens the calendar where the browser allows it.
         row.addEventListener("click", (e) => {
             if (e.target === input) return;
             try { input.showPicker(); } catch (_) { input.focus(); }
         });
         input.addEventListener("change", () => { if (!input.value || input.value > input.max) input.value = input.max; });
     }
-
-    /* ---------- projects dropdown ---------- */
 
     async function loadIrProjects() {
         const select = document.getElementById("irProjectSelect");
@@ -271,8 +206,6 @@
             allProjects.map(p => `<option value="${irEscapeHtml(p.id)}">${irEscapeHtml(p.name || "Untitled project")}</option>`).join("");
     }
 
-    /* ---------- currency input ---------- */
-
     function formatCurrencyDisplay(numberValue) {
         if (Number.isNaN(numberValue)) return "";
         return numberValue.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -285,12 +218,6 @@
         return Number.isNaN(num) ? null : num;
     }
 
-    // Building and Unit Number were widened to "list each one" in the
-    // original build, then tightened back to a single identifier so
-    // BC/VPO numbering has one unambiguous value to key off of. This is a
-    // best-effort heuristic (commas, "&", " and ", or the word "multiple")
-    // rather than a hard parser — good enough to catch the obvious cases
-    // without being clever about it.
     function looksLikeMultipleValues(text) {
         return /[,;/]|\band\b|&|\bmultiple\b/i.test(text);
     }
@@ -310,8 +237,6 @@
         });
     }
 
-    /* ---------- attachments ---------- */
-
     function guessKind(file) {
         if (file.type === "application/pdf") return "pdf";
         if (file.type.startsWith("image/")) return "image";
@@ -323,13 +248,6 @@
         if (!list) return;
         list.innerHTML = "";
 
-        // Attachments flagged hidden (via the "Hide from card" toggle on
-        // Account Activity's See more popup — see toggleAttachmentHidden()
-        // in js/account-activity.js) stay out of this list too, so
-        // resubmitting a report doesn't put the file back in front of you
-        // just because it's off the card. They're still kept internally in
-        // pendingAttachments and carried through on resubmit (see
-        // handleSubmit()'s existingKept) — "don't display it," not delete.
         pendingAttachments.filter(att => !att.hidden).forEach(att => {
             const row = document.createElement("div");
             row.className = "ir-attachment-row";
@@ -364,8 +282,6 @@
         });
     }
 
-    /* ---------- default approver setting (Super Admin / IT only) ---------- */
-
     async function loadIrStaff() {
         const { data, error } = await window.supabaseClient
             .from("staff_users")
@@ -392,21 +308,9 @@
         const projectId = document.getElementById("irProjectSelect")?.value;
         const hasApprover = !!(currentApproverSetting && currentApproverSetting.default_approver_id);
 
-        // Only nag about a missing approver once a project's actually
-        // picked -- on a blank/new form there's nothing to be missing yet.
         if (banner) banner.classList.toggle("hidden", !projectId || hasApprover);
         if (submitBtn) submitBtn.disabled = !hasApprover || !incidentReportsCan("incident_reports.submit");
     }
-
-    /* ---------- Form Settings popup: project picker ---------- */
-    //
-    // The popup picks its OWN project independently of the form's own
-    // irProjectSelect above -- per Coleby: "I should be able to see all the
-    // project settings regarding the form in that popup, I should not
-    // [have to] select it on the form." Opening Form Settings with a
-    // project already chosen on the form just starts the popup on that
-    // same project as a convenience; changing the popup's own picker never
-    // writes back to the form, and vice versa.
 
     function populateFsProjectSelect() {
         const select = document.getElementById("irFsProjectSelect");
@@ -414,9 +318,6 @@
         const previous = select.value;
         select.innerHTML = `<option value="">Select a project…</option>` +
             allProjects.map(p => `<option value="${irEscapeHtml(p.id)}">${irEscapeHtml(p.name || "Untitled project")}</option>`).join("");
-        // Keep whatever was already chosen inside the popup across reopens;
-        // only default to the form's own project the very first time (when
-        // the popup has never had a selection of its own yet).
         const formProjectId = document.getElementById("irProjectSelect")?.value || "";
         select.value = previous || formProjectId || "";
     }
@@ -438,8 +339,6 @@
         updateFormSettingsApprovalTab();
         updateFormSettingsTemplateTab();
     }
-
-    /* ---------- Form Settings popup: Approval Settings tab ---------- */
 
     function updateFormSettingsApprovalTab() {
         const lockedEl = document.getElementById("irFsApprovalLocked");
@@ -481,17 +380,6 @@
         if (messageEl) { messageEl.textContent = "Saving…"; messageEl.className = "auth-message"; }
 
         try {
-            // upsert, not update -- a project can land in this popup before
-            // it has an incident_report_settings row of its own yet (see
-            // sql/supabase-fix-form-settings-missing-row.sql). A plain
-            // .update() against a project_id with no row matches zero rows
-            // (RLS filters zero rows the same way a genuinely missing row
-            // does), and the follow-on .select().single() then throws a 406
-            // instead of actually saving anything -- that was this error.
-            // default_approver_name is resolved client-side and sent along
-            // too rather than relying only on the update-stamp trigger,
-            // since that trigger doesn't fire on the insert half of an
-            // upsert.
             const approverName = allStaff.find(s => String(s.id) === String(approverId))?.full_name || null;
             const { data, error } = await window.supabaseClient
                 .from(SETTINGS_TABLE)
@@ -502,10 +390,6 @@
 
             fsApproverSetting = data;
             updateFormSettingsApprovalTab();
-            // If the project being edited here is also the one currently
-            // selected on the form itself, keep that in sync too so its
-            // banner/submit button reflect the change immediately rather
-            // than only catching up on the next project-picker change.
             if (projectId === document.getElementById("irProjectSelect")?.value) {
                 currentApproverSetting = data;
                 updateApproverUi();
@@ -513,10 +397,6 @@
             if (messageEl) { messageEl.textContent = "Saved."; messageEl.className = "auth-message success"; }
         } catch (error) {
             console.error("Failed to save default approver:", error);
-            // 42501 = Postgres "insufficient_privilege" -- RLS blocked this
-            // because the signed-in user isn't IT/Super Admin at the
-            // database level, not a bug. Everything else is a genuine
-            // unexpected failure.
             const deniedByDb = error?.code === "42501";
             if (messageEl) {
                 messageEl.textContent = deniedByDb
@@ -528,8 +408,6 @@
             if (saveBtn) saveBtn.disabled = false;
         }
     }
-
-    /* ---------- Form Settings popup: Word Template Settings tab ---------- */
 
     const BC_VPO_LABEL = { bc: "Back Charge", vpo: "VPO" };
 
@@ -570,9 +448,6 @@
             try {
                 await window.BcVpoDocs.fileTemplateCopyIntoProjectFiles(kind, projectId, file, staffName);
             } catch (fileErr) {
-                // Non-fatal -- the real template upload above already
-                // succeeded and is what BC/VPO creation actually uses; this
-                // copy into Project Files is just for visibility.
                 console.warn(`Uploaded the ${kind} template, but couldn't also file a copy into Project Files:`, fileErr);
             }
             await refreshFormSettingsTemplateStatus(kind, projectId);
@@ -600,17 +475,12 @@
         refreshFormSettingsTemplateStatus("vpo", projectId);
     }
 
-    /* ---------- Form Settings popup: shell (button, tabs, open/close) ---------- */
-
     function updateFormSettingsButtonVisibility() {
         const btn = document.getElementById("irFormSettingsBtn");
         if (btn) btn.classList.toggle("hidden", !canManageApprovalSettings() && !canManageTemplateSettings());
     }
 
     function switchFormSettingsTab(tab) {
-        // Reuses the existing .dash-tab/.active tab-bar look (same classes
-        // as the Project Details/All Contacts tabs on Accounts) rather than
-        // introducing a new tab component just for this popup.
         document.getElementById("irFsApprovalTabBtn")?.classList.toggle("active", tab === "approval");
         document.getElementById("irFsTemplateTabBtn")?.classList.toggle("active", tab === "template");
         document.getElementById("irFsApprovalPane")?.classList.toggle("hidden", tab !== "approval");
@@ -647,12 +517,6 @@
         document.getElementById("irFsBcTemplateUploadInput")?.addEventListener("change", (event) => handleFormSettingsTemplateUpload("bc", event.target));
         document.getElementById("irFsVpoTemplateUploadInput")?.addEventListener("change", (event) => handleFormSettingsTemplateUpload("vpo", event.target));
 
-        // The form's own project picker still only drives the form's own
-        // no-approver banner/submit gate -- the popup's Approval/Template
-        // tabs are driven entirely by their own irFsProjectSelect above
-        // (setting .value programmatically, e.g. from loadReportForEdit(),
-        // does NOT fire this; that path reloads explicitly itself instead,
-        // see initIncidentReportPage() below).
         document.getElementById("irProjectSelect")?.addEventListener("change", async (event) => {
             await loadApproverSetting(event.target.value || null);
             updateApproverUi();
@@ -661,13 +525,9 @@
         updateFormSettingsButtonVisibility();
     }
 
-    /* ---------- notify the assigned approver that a report is waiting ---------- */
-
     async function notifyApproverNeedsReview(approverId, projectName) {
         if (!approverId) return;
         try {
-            // supabase-js returns { error } instead of throwing, so check it --
-            // otherwise a failed insert (e.g. RLS) never shows up anywhere.
             const { error } = await window.supabaseClient.from("notifications").insert({
                 user_id: approverId,
                 title: "Incident Report needs your approval",
@@ -682,13 +542,6 @@
         }
     }
 
-    /* ---------- edit & resubmit a rejected report ---------- */
-
-    // pages/account-activity.html's "Edit & Resubmit" button (only shown on
-    // a rejected report, to its original submitter) links here with
-    // ?edit=<id> — Coleby: "the person needs to edit that form and not make
-    // a new form." Pre-fills every field from the existing row and switches
-    // handleSubmit() into update-in-place mode.
     async function loadReportForEdit(reportId) {
         const messageEl = document.getElementById("irFormMessage");
         const staffId = getIrStaffId();
@@ -748,11 +601,6 @@
         const submitBtn = document.getElementById("irSubmitBtn");
         if (submitBtn) submitBtn.textContent = "Resubmit Incident Report";
     }
-
-    /* ---------- save for later (drafts, 2026-12-03) ----------
-       Drafts live in incident_report_drafts (sql/supabase-incident-report-drafts.sql),
-       not incident_reports, so saving one never logs "submitted" or notifies
-       the approver. Every staff member can see, continue and delete them. */
 
     function readFormFields() {
         return {
@@ -824,8 +672,6 @@
         const messageEl = document.getElementById("irFormMessage");
         const setMessage = (text, cls) => { if (messageEl) { messageEl.textContent = text; messageEl.className = `auth-message ${cls || ""}`.trim(); } };
         if (!incidentReportsCan("incident_reports.submit")) { setMessage("You don't have permission to do this.", "error"); return; }
-        // Don't save an empty form: at least one field or attachment first (2026-12-03).
-        // The date always has a value, so it doesn't count.
         const { report_date, ...typed } = readFormFields();
         const filled = Object.values(typed).some(v => String(v || "").trim()) || pendingAttachments.length > 0;
         if (!filled) { setMessage("Fill in at least one field before saving for later.", "error"); return; }
@@ -841,7 +687,6 @@
                 if (error) throw error;
                 currentDraftId = data.id;
             }
-            // New files go up under drafts/<id>/ and become "existing" from here on.
             const uploaded = await uploadPendingAttachments(`drafts/${currentDraftId}`);
             let i = 0;
             pendingAttachments = pendingAttachments.map(att => att.existing ? att : { ...att, existing: true, path: uploaded[i++].path, file: undefined });
@@ -868,8 +713,6 @@
         if (paths.length) await window.supabaseClient.storage.from(ATTACHMENTS_BUCKET).remove(paths).catch(() => {});
     }
 
-    // The popup that opens with the page when there are saved forms:
-    // "Create new IR form" or "Continue a saved form".
     function openStartPopup(drafts) {
         const overlay = document.getElementById("irStartOverlay");
         const list = document.getElementById("irDraftList");
@@ -910,16 +753,11 @@
         document.getElementById("irStartNewBtn")?.focus();
     }
 
-    /* ---------- submit ---------- */
-
     function setSubmitting(isSubmitting) {
         const btn = document.getElementById("irSubmitBtn");
         if (btn) { btn.disabled = isSubmitting; btn.textContent = isSubmitting ? "Submitting…" : (editingReportId ? "Resubmit Incident Report" : "Submit Incident Report"); }
     }
 
-    // Uploads only the NEW files in pendingAttachments (skips ones already
-    // on the report being edited — those just get carried over by path, see
-    // handleSubmit()) and returns their metadata.
     async function uploadPendingAttachments(reportId) {
         const toUpload = pendingAttachments.filter(att => !att.existing);
         const metadata = [];
@@ -941,9 +779,6 @@
         const messageEl = document.getElementById("irFormMessage");
         const setMessage = (text, cls) => { if (messageEl) { messageEl.textContent = text; messageEl.className = `auth-message ${cls || ""}`.trim(); } };
 
-        // editingReportId means this is really a resubmit of a rejected
-        // report -- that's gated by incident_reports.edit_own instead (see
-        // loadReportForEdit, which already refused to load it here otherwise).
         if (!editingReportId && !incidentReportsCan("incident_reports.submit")) {
             setMessage("You don't have permission to do this.", "error");
             return;
@@ -968,7 +803,6 @@
         if (!person) { setMessage("Please enter who's making this report.", "error"); return; }
         if (!reasonPlainText) { setMessage("Please enter a reason for this report.", "error"); return; }
         if (!whoCaused) { setMessage("Please enter who caused the issue.", "error"); return; }
-        // Supporting PDFs / photos are optional (2026-12-03).
 
         setSubmitting(true);
         setMessage("Submitting…", "");
@@ -978,15 +812,6 @@
             const staffName = getIrStaffName();
 
             if (editingReportId) {
-                // Resubmitting a rejected report: update the SAME row (Coleby:
-                // "the person needs to edit that form and not make a new
-                // form") — the enforce_incident_report_transitions() trigger
-                // flips it back to pending_approval, clears the old decision,
-                // and logs the "resubmitted" timeline event.
-                // Carries the `hidden` flag through on resubmit -- without
-                // this, resubmitting silently un-hid any attachment
-                // previously hidden from the card (see renderAttachmentsList()
-                // above and toggleAttachmentHidden() in account-activity.js).
                 const existingKept = pendingAttachments.filter(a => a.existing).map(a => ({ name: a.name, path: a.path, kind: a.kind, hidden: !!a.hidden }));
                 const newlyUploaded = await uploadPendingAttachments(editingReportId);
                 const mergedAttachments = existingKept.concat(newlyUploaded);
@@ -1013,7 +838,7 @@
                 await notifyApproverNeedsReview(editingAssignedApproverId, project?.name);
 
                 setMessage("Incident report resubmitted. Redirecting to your Account Activity page…", "success");
-                window.showToast?.("Incident report resubmitted."); // shared bottom-right popup (js/toast.js)
+                window.showToast?.("Incident report resubmitted.");
                 setTimeout(() => { window.location.href = "/pages/account-activity.html"; }, 1200);
                 return;
             }
@@ -1041,7 +866,6 @@
             if (insertError) throw insertError;
 
             if (pendingAttachments.length) {
-                // Files already saved with a draft keep their path; only new ones upload.
                 const kept = pendingAttachments.filter(a => a.existing).map(a => ({ name: a.name, path: a.path, kind: a.kind }));
                 const attachmentMetadata = kept.concat(await uploadPendingAttachments(inserted.id));
                 const { error: updateError } = await window.supabaseClient
@@ -1062,7 +886,7 @@
             }
 
             setMessage("Incident report submitted. Track its status on your Account Activity page.", "success");
-            window.showToast?.("Incident report submitted."); // shared bottom-right popup (js/toast.js)
+            window.showToast?.("Incident report submitted.");
             document.getElementById("incidentReportForm").reset();
             irRichTextClear("irReasonBody");
             irRichTextClear("irChangeInScopeBody");
@@ -1084,8 +908,6 @@
         }
     }
 
-    /* ---------- init ---------- */
-
     async function initIncidentReportPage(attempts) {
         attempts = attempts || 0;
         const clientReady = !!window.supabaseClient;
@@ -1098,7 +920,7 @@
         if (!clientReady) return;
 
         if (window.Permissions) {
-            try { await window.Permissions.initPermissions(); } catch { /* incidentReportsCan() fails open regardless */ }
+            try { await window.Permissions.initPermissions(); } catch {  }
         }
 
         renderTodayDate();
@@ -1121,7 +943,6 @@
             else if (drafts.length) openStartPopup(drafts);
         }
         document.getElementById("irSaveLaterBtn")?.addEventListener("click", saveForLater);
-        // Resubmitting a rejected report isn't a draft.
         if (editId) document.getElementById("irSaveLaterBtn")?.classList.add("hidden");
 
         await loadApproverSetting(document.getElementById("irProjectSelect")?.value || null);

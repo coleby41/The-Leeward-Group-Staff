@@ -1,18 +1,3 @@
-/* ============================================================================
-   calendar-page.js — the Staff Calendar (pages/calendar.html), 2026-11-20
-
-   Day / Week / Month / Agenda views of everything on your calendar:
-     My events        your portal events + invites (pending ones are dashed)
-     Assigned to me   events someone put on your calendar
-     Linked calendars Google / Outlook / iCloud (read-only, via the calendar function)
-     Tasks            your tasks + project to-dos
-     Deadlines        project timeline items ending
-     COI expirations  every vendor's COI expiry (bright red)
-
-   Saving, inviting, answers, busy checks and the private Google / Apple
-   link go through the staff-calendar Edge Function. Linked calendars use the
-   existing calendar function (ics_connect / sync / disconnect).
-============================================================================ */
 (function () {
   "use strict";
 
@@ -41,14 +26,8 @@
     me: null, view: "week", cursor: new Date(), items: [], settings: null,
     staff: [], accounts: [], calendars: [], projects: [], hidden: new Set(), invites: [], loadSeq: 0
   };
-  try { (JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]") || []).forEach((k) => state.hidden.add(k)); } catch (_) { /* none */ }
+  try { (JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]") || []).forEach((k) => state.hidden.add(k)); } catch (_) {  }
 
-  /* ---------------- server ---------------- */
-
-  // A phone that was asleep (or a page opened from a notification) can still
-  // be holding a sign-in token that has run out. Refresh it first when it's
-  // close to expiring, and if the server still says it expired, refresh and
-  // try once more before giving up (2026-12-02).
   async function freshToken(force) {
     const auth = sb().auth;
     let { data: { session } } = await auth.getSession();
@@ -84,9 +63,6 @@
   }
   const cal = (body) => callFn("staff-calendar", body);
 
-  /* ---------------- calendars (left panel) ---------------- */
-
-  // Colors can be changed per person in settings (calendar_settings.colors).
   const PALETTE = ["#085c98", "#2f6db0", "#0e8fb0", "#127a68", "#3f8f3a", "#a5661e", "#e0702b", "#e11d2a", "#b8336a", "#7a4fbf", "#5b5fc7", "#8a96a3", "#14263a"];
   function calendarList() {
     const own = (state.settings && state.settings.colors) || {};
@@ -104,7 +80,6 @@
     list.push({ key: "timeoff", name: "Time off", color: c("timeoff", COLORS.timeoff), def: COLORS.timeoff });
     return list;
   }
-  // Which left-panel calendar one of your own events sits on (2026-11-30).
   const calKeyOf = (ev) => (ev && ev.staff_id === state.me && ev.calendar_id && state.calendars.some((k) => k.id === ev.calendar_id)) ? `c:${ev.calendar_id}` : "mine";
   async function loadCalendars() {
     const { data, error } = await sb().from("staff_calendars").select("id, name, color, created_at").order("created_at");
@@ -139,9 +114,7 @@
       saveHidden(); renderCalendars(); render();
     }));
   }
-  function saveHidden() { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...state.hidden])); } catch (_) { /* fine */ } }
-
-  /* ---------------- range + data ---------------- */
+  function saveHidden() { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...state.hidden])); } catch (_) {  } }
 
   function weekStart(d) {
     const ws = state.settings?.week_start || 0;
@@ -164,7 +137,6 @@
     const startIso = new Date(from.getFullYear(), from.getMonth(), from.getDate()).toISOString();
     const endIso = addD(to, 1).toISOString();
     const me = state.me;
-    // Not done yet? Tasks, to-dos and deadlines from past days move to today.
     const todayKey = iso(new Date());
     const showsToday = f <= todayKey && todayKey <= t;
     const doneFrom = showsToday ? iso(addD(new Date(), -365)) : (f < todayKey ? todayKey : f);
@@ -180,7 +152,6 @@
       sb().from("project_todo_subitems").select("id, label, due_date, project_id, projects(name)").eq("assigned_to", me).eq("completed", false).gte("due_date", fromFor("todos")).lte("due_date", t),
       sb().from("projects").select("id, name").eq("status", "active"),
       sb().from("Companies").select("id, Name, COIExpiresOn, COIExempt").gte("COIExpiresOn", f).lte("COIExpiresOn", iso(addD(to, coiDays))),
-      // Timesheets + Time off (2026-12-07)
       sb().from("pay_periods").select("id, start_date, end_date").gte("end_date", f).lte("end_date", t),
       sb().from("timesheets").select("id, status, submitted_at, payroll_employees!inner(staff_id)").eq("payroll_employees.staff_id", me),
       sb().from("time_off_requests").select("id, staff_id, kind, start_date, end_date, hours, status").in("status", ["Pending", "Approved"]).lte("start_date", t).gte("end_date", f),
@@ -190,7 +161,6 @@
     const items = [];
     const raw = new Map(((await window.MyCalendar.load()).events || []).map((e) => [e.id, e]));
     if (seq !== state.loadSeq) return;
-    // Portal events. Ones you made can be dragged to a new day / time.
     portal.forEach((o) => {
       const ev = raw.get(o.id);
       items.push({
@@ -199,7 +169,6 @@
         drag: ev && ev.staff_id === me ? { type: "event", ev } : null
       });
     });
-    // Events you only assigned to other people (you're not going): shown faded.
     (assignedByMe.data || []).forEach((ev) => {
       window.MyCalendar.occurrenceDates(ev, f, t).forEach((date) => {
         const span = window.MyCalendar.daysBetween(ev.start_date, ev.end_date || ev.start_date);
@@ -209,13 +178,11 @@
         items.push({ key: `p:${ev.id}:${date}`, cal: calKeyOf(ev), eventId: ev.id, date, title: ev.title, sub: "You assigned this", start, end, allDay: ev.all_day, faded: true, drag: { type: "event", ev } });
       });
     });
-    // Linked calendars.
     (linked.data || []).forEach((e) => {
       const s = new Date(e.start_time), en = new Date(e.end_time || e.start_time);
       items.push({ key: `l:${e.id}`, cal: `linked:${e.account_id}`, title: e.title || "Busy", sub: e.location || "", start: s, end: en, allDay: !!e.all_day, readOnly: true });
     });
     const dayItem = (date, rest) => { const s = parseDay(date); return { ...rest, start: s, end: addD(s, 1), allDay: true }; };
-    // A past due date that isn't done shows on today instead, marked overdue.
     const dueItem = (date, rest, kind) => {
       if (date >= todayKey || !rolls[kind]) return dayItem(date, rest);
       const was = parseDay(date).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -234,15 +201,12 @@
     (coi.data || []).filter((c) => !c.COIExempt).forEach((c) => {
       const href = `/pages/vendor.html?id=${encodeURIComponent(c.id)}`;
       if (c.COIExpiresOn <= t) items.push(dayItem(c.COIExpiresOn, { key: `c:${c.id}`, cal: "coi", title: `COI expires · ${c.Name || "Vendor"}`, sub: "Certificate of insurance", href }));
-      // Heads-up N days before (Calendar settings › COI heads-up).
       if (coiDays) {
         const warn = iso(addD(parseDay(c.COIExpiresOn), -coiDays));
         const was = parseDay(c.COIExpiresOn).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
         if (warn >= f && warn <= t) items.push(dayItem(warn, { key: `cw:${c.id}`, cal: "coi", title: `COI expires in ${coiDays} days · ${c.Name || "Vendor"}`, sub: `Expires ${was}`, href, faded: true }));
       }
     });
-    // Timesheets: each pay period's due date (its last day) for people on
-    // payroll, and a check mark on the day you submitted.
     const onPayroll = !myTs.error && (myTs.data || []).length > 0;
     if (onPayroll) {
       const submittedFor = new Set((myTs.data || []).filter((x) => x.submitted_at).map((x) => x.id));
@@ -254,7 +218,6 @@
       const at = new Date(x.submitted_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
       items.push(dayItem(d, { key: `tss:${x.id}`, cal: "timesheets", title: `✓ Timesheet submitted ${at}`, sub: x.status, href: "/pages/timesheet.html?tab=timecard" }));
     });
-    // Time off: yours (pending = dashed) and your team's approved days.
     const names = new Map((people.data || []).map((p) => [p.id, p.full_name || p.username || "Someone"]));
     const reports = new Set((people.data || []).filter((p) => p.manager_id === me).map((p) => p.id));
     (timeOff.data || []).forEach((r) => {
@@ -275,7 +238,6 @@
     render();
   }
 
-  // Invites you haven't answered (upcoming).
   async function loadInvites() {
     const data = await window.MyCalendar.load();
     const today = iso(new Date());
@@ -298,8 +260,6 @@
     if (ev.all_day) return `${day} · All day`;
     return `${day} · ${window.MyCalendar.timeText(String(ev.start_time).slice(0, 5))}`;
   }
-
-  /* ---------------- views ---------------- */
 
   const visible = () => state.items.filter((i) => !state.hidden.has(i.cal));
 
@@ -346,7 +306,6 @@
     return i.start < e && (i.end > s || (i.end.getTime() === i.start.getTime() && i.start >= s));
   }
 
-  // Calendar settings › Show weekends.
   const showDay = (d) => state.settings?.show_weekends !== false || (d.getDay() !== 0 && d.getDay() !== 6);
 
   function monthHtml() {
@@ -388,7 +347,6 @@
       </section>`).join("")}</div>`;
   }
 
-  // Lay out the timed events of one day side by side when they overlap.
   function layoutDay(list) {
     const cols = [];
     const placed = list.map((i) => ({ i }));
@@ -398,7 +356,6 @@
       cols[c] = p.i.end.getTime();
       p.col = c;
     });
-    // Width: how many columns are in use while this one runs.
     placed.forEach((p) => {
       const overl = placed.filter((q) => q.i.start < p.i.end && q.i.end > p.i.start);
       p.cols = Math.max(...overl.map((q) => q.col)) + 1;
@@ -435,7 +392,6 @@
     </div>`;
   }
 
-  // Click an empty spot in the grid → new event at that time.
   function wireGridCreate(body) {
     body.querySelectorAll(".cal-col").forEach((col) => col.addEventListener("click", (e) => {
       if (e.target !== col) return;
@@ -445,12 +401,6 @@
     }));
   }
 
-
-  /* ---------------- drag and drop (2026-11-20) ----------------
-     Drag a task, to-do or an event you made onto another day (any view, or
-     a day in the mini month). In Day / Week, dropping an event in the grid
-     sets the time too (15-minute steps). Mouse: just drag. Phone: press and
-     hold, then drag. Repeating events open instead (they move as a series). */
 
   let pressing = null;
   let swallowClick = false;
@@ -524,7 +474,7 @@
     g.innerHTML = `<b>${esc(p.it.title)}</b><small></small>`;
     document.body.appendChild(g);
     p.ghost = g;
-    try { navigator.vibrate?.(12); } catch (_) { /* fine */ }
+    try { navigator.vibrate?.(12); } catch (_) {  }
     follow(p, p.x, p.y);
   }
 
@@ -591,8 +541,6 @@
     await afterChange();
   }
 
-  /* ---------------- mini month ---------------- */
-
   let miniShown = null;
   function renderMini() {
     const box = $("#calMini");
@@ -617,11 +565,9 @@
     box.querySelectorAll("[data-mday]").forEach((b) => b.addEventListener("click", () => { state.cursor = parseDay(b.dataset.mday); if (isPhone()) closePanel(); refresh(); }));
   }
 
-  /* ---------------- navigation ---------------- */
-
   function setView(v) {
     state.view = v;
-    try { localStorage.setItem(VIEW_KEY, v); } catch (_) { /* fine */ }
+    try { localStorage.setItem(VIEW_KEY, v); } catch (_) {  }
     refresh();
   }
   function step(n) {
@@ -636,8 +582,6 @@
     $("#calTitle").textContent = title();
     loadItems().catch((err) => { console.error(err); toast("Couldn't load your calendar.", "error"); });
   }
-
-  /* ---------------- popups ---------------- */
 
   function popup(html, cls = "") {
     closePopup();
@@ -728,7 +672,6 @@
       <p class="cal-msg" id="calEvMsg"></p>
       ${actions}`, "cal-pop--event");
 
-    // Your own reminders.
     box.querySelectorAll("#calRemPick [data-rem]").forEach((b) => b.addEventListener("click", async () => {
       b.classList.toggle("is-on");
       const list = [...box.querySelectorAll("#calRemPick .is-on")].map((x) => Number(x.dataset.rem));
@@ -768,7 +711,6 @@
     return Math.max(15, Math.round((e - s) / 60000));
   }
 
-  // Organizer: free times for everyone, one tap to move the event.
   async function showMove(ev, people, box, msgBox) {
     box.innerHTML = `<div class="cal-sec"><h3>Free for everyone</h3><p class="cal-soft cal-small">Looking…</p></div>`;
     try {
@@ -790,8 +732,6 @@
       }));
     } catch (err) { box.innerHTML = ""; msg(msgBox, err.message, "error"); }
   }
-
-  /* ---------------- event editor ---------------- */
 
   async function openEditor(ev, preset, people) {
     if (ev && !people) people = (await fetchEvent(ev.id)).people;
@@ -859,7 +799,6 @@
     box.querySelectorAll("#calRemEdit [data-rem]").forEach((b) => b.addEventListener("click", () => b.classList.toggle("is-on")));
     $("#calCancel", box).addEventListener("click", closePopup);
 
-    // People picker.
     let busy = {};
     const search = $("#calPersonSearch", box), results = $("#calPersonResults", box);
     function drawPeople() {
@@ -961,8 +900,6 @@
     setTimeout(() => f("title").focus(), 50);
   }
 
-  /* ---------------- Create menu + your own calendars (2026-11-30) ---------------- */
-
   function closeCreateMenu() { document.querySelectorAll(".cal-create-menu").forEach((m) => m.remove()); }
   function openCreateMenu(btn) {
     const open = document.querySelector(".cal-create-menu");
@@ -985,8 +922,6 @@
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCreateMenu(); });
 
-  // Phone: the same round bubble + option cards as the project Overview's
-  // camera button (styles.css "PROJECT PHOTOS"); shown on phones only.
   function buildPhoneCreate() {
     const icon = (d, size) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
     const fab = document.createElement("button");
@@ -1062,7 +997,6 @@
         : sb().from("staff_calendars").insert({ name, color }).select("id, name, color, created_at").single();
       const { data, error } = await q;
       if (error) { save.disabled = false; msg($("#calCalMsg", box), "Couldn't save the calendar. Has the calendar SQL (supabase-calendar-lists-setup.sql) been run?", "error"); return; }
-      // A color picked here replaces any older color override from Settings.
       if (state.settings?.colors?.[`c:${data.id}`]) {
         const colors = { ...state.settings.colors }; delete colors[`c:${data.id}`];
         const r = await sb().from("calendar_settings").upsert({ staff_id: state.me, colors, updated_at: new Date().toISOString() }, { onConflict: "staff_id" }).select().single();
@@ -1086,7 +1020,6 @@
     });
     setTimeout(() => form.elements.name.focus(), 50);
   }
-  // Two-tap delete: the button asks once, then deletes.
   function confirmDelete(k) {
     const b = document.getElementById("calCalDelete");
     if (b && b.dataset.sure === "1") return true;
@@ -1099,11 +1032,8 @@
     await Promise.all([loadItems(), loadInvites()]);
   }
 
-  /* ---------------- settings ---------------- */
-
   const feedUrl = (token) => `${(window.SUPABASE_CONFIG || {}).url}/functions/v1/staff-calendar?feed=${token}`;
 
-  // Settings is its own page: /pages/calendar-settings.html (2026-11-20).
   const SETTINGS_PAGE = "/pages/calendar-settings.html";
   const onSettingsPage = () => document.body.dataset.page === "calendar-settings";
 
@@ -1190,8 +1120,6 @@
         </div>
       </div>
       </div></div>`;
-    // Back: step back to the calendar you came from (so its own "← Back" still
-    // reaches the dashboard), otherwise swap this page for the calendar.
     $("#setBack", box).addEventListener("click", (e) => {
       e.preventDefault();
       const r = document.referrer;
@@ -1205,7 +1133,6 @@
       document.getElementById(a.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "start" });
     }));
 
-    // Linked calendars.
     box.querySelectorAll("[data-sync]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true; b.textContent = "Syncing…";
       try { await callFn("calendar", { action: "sync", account_id: b.dataset.sync }); toast("Synced."); await loadAccounts(); openSettings(); }
@@ -1229,7 +1156,6 @@
       } catch (err) { btn.disabled = false; btn.textContent = "Link calendar"; toast(err.message, "error"); }
     });
 
-    // Your private link.
     function drawFeed(st, token) {
       const box2 = $("#setFeed", box);
       if (token) {
@@ -1269,7 +1195,6 @@
     }
     drawFeed(status);
 
-    // Everything else saves as soon as it changes.
     const saved = $("#setSaved", box);
     const save = async (patch) => {
       saved.textContent = "Saving…";
@@ -1294,7 +1219,7 @@
         $("#setSummaryTime", box).hidden = !value;
         if (value && "Notification" in window && Notification.permission !== "granted") toast("Turn on phone notifications for the portal too (Notification settings).", "info");
       }
-      if (key === "default_view" && value !== "last") { try { localStorage.setItem(VIEW_KEY, value); } catch (_) { /* fine */ } }
+      if (key === "default_view" && value !== "last") { try { localStorage.setItem(VIEW_KEY, value); } catch (_) {  } }
       return save({ [key]: value });
     }));
     box.querySelectorAll("#setRem [data-rem]").forEach((b) => b.addEventListener("click", () => {
@@ -1306,7 +1231,6 @@
     if (focus) $({ share: "#setShare", defaults: "#setView", colors: "#setColors", notify: "#setNotify", overdue: "#setOverdue" }[focus] || "#setLinked", box)?.scrollIntoView({ block: "start" });
   }
 
-  // Settings › Colors: tap a swatch, it saves right away.
   function drawColors(box) {
     const ul = $("#setColorList", box);
     ul.innerHTML = calendarList().map((c) => `
@@ -1335,8 +1259,6 @@
     });
   }
 
-  /* ---------------- help ("?") ---------------- */
-
   async function openHelp() {
     const status = await cal({ action: "feed_status" }).catch(() => ({ on: false }));
     const pushOn = "Notification" in window && Notification.permission === "granted";
@@ -1364,8 +1286,6 @@
     box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => steps[Number(b.dataset.step)].go()));
   }
 
-  /* ---------------- start ---------------- */
-
   async function loadAccounts() {
     const { data } = await sb().from("calendar_connections_status").select("*").order("created_at");
     state.accounts = data || [];
@@ -1377,7 +1297,7 @@
 
   async function start() {
     for (let i = 0; i < 100 && !sb(); i++) await new Promise((r) => setTimeout(r, 100));
-    try { await window.supabaseInitialProfilePromise; } catch (_) { /* fall through */ }
+    try { await window.supabaseInitialProfilePromise; } catch (_) {  }
     const profile = window.currentSupabaseProfile || (() => { try { return JSON.parse(localStorage.getItem("staffProfile") || "null"); } catch { return null; } })();
     state.me = profile?.id || null;
     if (!sb() || !state.me) { ($("#calBody") || $("#calSettingsPage")).innerHTML = '<p class="cal-empty">Please sign in again.</p>'; return; }
@@ -1407,7 +1327,6 @@
     const params = new URLSearchParams(location.search);
     if (params.get("date") && /^\d{4}-\d{2}-\d{2}$/.test(params.get("date"))) state.cursor = parseDay(params.get("date"));
 
-    // Toolbar.
     $("#calToday").addEventListener("click", () => { state.cursor = new Date(); refresh(); });
     $("#calPrev").addEventListener("click", () => step(-1));
     $("#calNext").addEventListener("click", () => step(1));
@@ -1419,7 +1338,6 @@
     $("#calPanelScrim").addEventListener("click", closePanel);
     document.addEventListener("click", (e) => { const b = e.target.closest('[data-open="settings-linked"]'); if (b) openSettings("linked"); });
     $("#calBody").addEventListener("dblclick", (e) => { const c = e.target.closest(".cal-mcell"); if (c && !e.target.closest("[data-item]")) openEditor(null, { date: c.dataset.newday }); });
-    // Keyboard: t = today, j/k or arrows = move, n = new.
     document.addEventListener("keydown", (e) => {
       if (e.target.closest("input, textarea, select, [contenteditable]") || document.querySelector(".cal-pop-overlay") || e.metaKey || e.ctrlKey) return;
       if (e.key === "t") { state.cursor = new Date(); refresh(); }
@@ -1435,11 +1353,9 @@
     refresh();
     loadInvites().catch(() => {});
 
-    // Deep links: ?event=<id> (notifications, reminders) and ?new=1.
     if (params.has("settings")) { location.replace(SETTINGS_PAGE); return; }
     const id = params.get("event");
     if (id && /^[0-9a-f-]{36}$/i.test(id)) {
-      // Accept / Decline tapped on an invite notification (sw.js, 2026-12-02).
       const rsvp = params.get("rsvp");
       if (rsvp === "accepted" || rsvp === "declined") {
         history.replaceState(null, "", `${location.pathname}?event=${id}`);
@@ -1456,11 +1372,9 @@
       openEditor(null, { date: params.get("date") || iso(state.cursor) });
       history.replaceState(null, "", location.pathname);
     }
-    // Calendar first time: show the setup guide once.
     try {
       if (!localStorage.getItem("staffCalendar.helped") && !id && !params.get("new")) { localStorage.setItem("staffCalendar.helped", "1"); openHelp(); }
-    } catch (_) { /* fine */ }
-    // Back to the page after a while: catch new invites / changes.
+    } catch (_) {  }
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") afterChange().catch(() => {}); });
   }
 

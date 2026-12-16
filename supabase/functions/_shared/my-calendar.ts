@@ -1,16 +1,7 @@
-// My Calendar (2026-11-20) — each staff member's own events, made in the
-// portal (no Google / Outlook). Used by push-send (phone reminders).
-//
-// Events are stored as wall-clock dates/times in their time zone
-// (start_date, start_time, end_date, end_time, tz), so repeats keep the same
-// local time across daylight saving changes.
-// The browser copy of this logic is js/dashboard/my-calendar.js.
-
 // deno-lint-ignore no-explicit-any
 type Row = any;
 
 export const REPEATS = ["none", "daily", "weekly", "monthly", "yearly"] as const;
-// All-day events remind as if they start at 9:00 AM.
 export const ALL_DAY_REMINDER_TIME = "09:00";
 
 const DAY = 86400000;
@@ -19,14 +10,12 @@ const fromUtcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 export const addDays = (s: string, n: number) => fromUtcDay(toUtcDay(s) + n * DAY);
 export const daysBetween = (a: string, b: string) => Math.round((toUtcDay(b) - toUtcDay(a)) / DAY);
 
-// "2026-01-31" + 1 month -> null (no Feb 31st; that month is skipped)
 function addMonths(s: string, n: number): string | null {
   const [y, m, d] = s.split("-").map(Number);
   const t = new Date(Date.UTC(y, m - 1 + n, d));
   return t.getUTCDate() === d ? fromUtcDay(t.getTime()) : null;
 }
 
-// Start dates of every occurrence whose days overlap [from, to] (inclusive dates).
 export function occurrenceDates(ev: Row, from: string, to: string): string[] {
   const start = ev.start_date as string;
   const span = Math.max(0, daysBetween(start, ev.end_date || start));
@@ -54,7 +43,6 @@ export function occurrenceDates(ev: Row, from: string, to: string): string[] {
   return out;
 }
 
-// Minutes the time zone is ahead of UTC at that moment.
 function tzOffsetMs(at: Date, tz: string): number {
   const p = new Intl.DateTimeFormat("en-US", {
     timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
@@ -63,7 +51,6 @@ function tzOffsetMs(at: Date, tz: string): number {
   return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second")) - at.getTime();
 }
 
-// Wall-clock date + time in a time zone -> the real moment.
 export function zonedToUtc(date: string, time: string | null, tz: string): Date {
   const [y, m, d] = date.split("-").map(Number);
   const [h, mi] = String(time || "00:00").split(":").map(Number);
@@ -73,14 +60,12 @@ export function zonedToUtc(date: string, time: string | null, tz: string): Date 
   return new Date(guess);
 }
 
-// The day "now" is in that time zone, as YYYY-MM-DD.
 export function zonedToday(tz: string, at = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(at);
 }
 
 export interface Occurrence { event: Row; date: string; start: Date; end: Date }
 
-// Occurrences of events between two moments (by start).
 export function occurrencesBetween(events: Row[], fromAt: Date, toAt: Date): Occurrence[] {
   const out: Occurrence[] = [];
   for (const ev of events) {
@@ -96,7 +81,6 @@ export function occurrencesBetween(events: Row[], fromAt: Date, toAt: Date): Occ
   return out.sort((a, b) => a.start.getTime() - b.start.getTime());
 }
 
-// When a reminder "minutes before" fires for one occurrence.
 export function reminderAt(ev: Row, date: string, minutes: number): Date {
   const base = zonedToUtc(date, ev.all_day ? ALL_DAY_REMINDER_TIME : ev.start_time, ev.tz || "America/New_York");
   return new Date(base.getTime() - minutes * 60000);

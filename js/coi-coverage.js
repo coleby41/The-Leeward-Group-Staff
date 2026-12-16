@@ -1,35 +1,3 @@
-/* ===========================================================
-   COI COVERAGE (2026-11-30) — Project docs › coi-coverage-plan.md
-
-   Shared by Project › Accounts, the vendor page and the coverage report.
-
-   - Certificates: public.vendor_cois, one row per COI PDF, never deleted.
-     Dates are the Commercial General Liability policy dates printed on the
-     certificate (vendor enters them, Leeward verifies them).
-   - Work dates: public.vendor_project_work, work start / work complete for
-     each vendor on each project.
-   - Covered = every day the vendor was on site falls inside a VERIFIED
-     certificate's dates (start and end days count). Anything else is a gap.
-     Once work is complete, later expirations don't matter for that project.
-
-   Dates are plain "YYYY-MM-DD" strings everywhere here.
-
-   API: window.CoiCoverage
-     today()                              → "YYYY-MM-DD" (New York)
-     fmt(day)                             → "Mar 3, 2026"
-     coverage(certs, from, to)            → { covered, gaps: [{ from, to, days }] }
-     covering(certs, day)                 → the verified certificate covering that day, or null
-     onSite(work, rangeFrom, rangeTo)     → { from, to } the days on site inside a range, or null
-     projectStatus(certs, work, exempt)   → { key, label, tone, note } for one vendor on one project
-     loadProject(projectId)               → { certs: Map(companyId → [..]), work: Map(companyId → row) }
-     loadCompany(companyId)               → { certs: Map(projectId → [..]), work: Map(projectId → row) }
-     askDates(opts)                       → Promise<{ from, to } | null>     date popup
-     editWork(opts)                       → Promise<row | null>             work dates popup
-     sendBack(opts)                       → Promise<reason | null>          reason popup
-     verify(cert, from, to)               → Promise<{ error }>
-     reject(cert, reason)                 → Promise<{ error }>
-     saveWork(companyId, projectId, start, complete) → Promise<{ data, error }>
-=========================================================== */
 (function () {
     "use strict";
 
@@ -47,8 +15,6 @@
         return (p && (p.full_name || p.username)) || "Staff";
     }
 
-    /* ---------- dates ---------- */
-
     function today() {
         return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
     }
@@ -58,7 +24,7 @@
         d.setUTCDate(d.getUTCDate() + n);
         return d.toISOString().slice(0, 10);
     }
-    function daysBetween(a, b) {   // inclusive count of days from a to b
+    function daysBetween(a, b) {
         return Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000) + 1;
     }
     function fmt(day) {
@@ -66,13 +32,10 @@
         return new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
     }
 
-    /* ---------- coverage ---------- */
-
     function verified(certs) {
         return (certs || []).filter(c => c.status === "verified" && isDay(c.gl_effective_on) && isDay(c.gl_expires_on));
     }
 
-    // Days from `from` to `to` (inclusive) not inside any verified certificate.
     function coverage(certs, from, to) {
         const gaps = [];
         if (!isDay(from) || !isDay(to) || to < from) return { covered: true, gaps };
@@ -95,7 +58,6 @@
             .sort((a, b) => b.gl_expires_on.localeCompare(a.gl_expires_on))[0] || null;
     }
 
-    // The days a vendor was on site, cut to a date range (both optional).
     function onSite(work, rangeFrom, rangeTo) {
         if (!work || !isDay(work.work_started_on)) return null;
         let from = work.work_started_on;
@@ -109,8 +71,6 @@
         return (certs || []).slice().sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)))[0] || null;
     }
 
-    // Where one vendor stands on one project's COI.
-    //   tone: ok | warn | bad | missing | na   (same tones as the Accounts page badges)
     function projectStatus(certs, work, exempt) {
         if (exempt) return { key: "exempt", label: "Exempt", tone: "na", note: "" };
         const done = work && isDay(work.work_completed_on);
@@ -137,8 +97,6 @@
         return gaps.map(g => g.from === g.to ? fmt(g.from) : `${fmt(g.from)} – ${fmt(g.to)}`).join(", ");
     }
 
-    /* ---------- loading ---------- */
-
     function group(rows, key) {
         const m = new Map();
         (rows || []).forEach(r => { const k = String(r[key]); if (!m.has(k)) m.set(k, []); m.get(k).push(r); });
@@ -152,7 +110,6 @@
             db().from(CERTS).select(CERT_COLUMNS).eq(column, value).order("uploaded_at", { ascending: false }),
             db().from(WORK).select("*").eq(column, value),
         ]);
-        // Before sql/supabase-coi-coverage-setup.sql has run, both tables are missing.
         const ready = !c.error && !w.error;
         if (c.error) console.warn("vendor_cois:", c.error.message);
         if (w.error) console.warn("vendor_project_work:", w.error.message);
@@ -161,8 +118,6 @@
     }
     const loadProject = projectId => load("project_id", projectId, "company_id");
     const loadCompany = companyId => load("company_id", Number(companyId), "project_id");
-
-    /* ---------- saving ---------- */
 
     async function verify(cert, from, to) {
         const { error } = await db().from(CERTS).update({
@@ -179,10 +134,6 @@
         return { error };
     }
 
-    // Staff add a certificate by hand, e.g. an older COI that covered a gap.
-    // Files the PDF in the project's Contracts & Procurement › Vendors and adds
-    // it as verified (staff read the dates off it). It does NOT become the
-    // vendor's "current" COI for the project.
     async function addCertificate({ companyId, companyName, projectId, file, from, to }) {
         const safe = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
         const path = `${projectId}/contracts_procurement/coi/${Date.now()}-coi-${companyId}-${safe}`;
@@ -211,8 +162,6 @@
             updated_by_name: staffName(),
         }, { onConflict: "company_id,project_id" }).select().single();
     }
-
-    /* ---------- popups ---------- */
 
     function popup(html, onSubmit) {
         return new Promise(resolve => {
@@ -248,7 +197,6 @@
         });
     }
 
-    // General Liability dates for a certificate. opts: { title, intro, from, to, submit }
     function askDates(opts) {
         const o = opts || {};
         return popup(`
@@ -281,7 +229,6 @@
         });
     }
 
-    // Work start / work complete. opts: { companyId, projectId, title, work }
     function editWork(opts) {
         const w = opts.work || {};
         return popup(`
@@ -310,7 +257,6 @@
         });
     }
 
-    // Why a certificate is being sent back. opts: { name }
     function sendBack(opts) {
         return popup(`
             <h2>Send back this COI</h2>

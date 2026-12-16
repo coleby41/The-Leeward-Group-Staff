@@ -1,22 +1,3 @@
-/* ===========================================================
-   PROJECT PHOTOS (phones only, project Overview page)
-
-   A round camera button above the tab bar. Tapping it offers:
-     - Take project photos: a camera built into the portal, in a half-page
-       sheet. Shoot as many as you need, with a vertical +/- zoom control
-       next to the shutter (pinch on the viewfinder works too).
-     - Upload project photos: the phone's photo library (pick several).
-   Both end on a Review sheet; Upload saves every photo to this project's
-   09 Marketing › Photography folder (project_files + the
-   project-documents bucket, same as an upload on the Files page).
-
-   Zoom uses the camera's real zoom where the browser exposes it (Chrome on
-   Android, Safari on iOS 17+); otherwise it zooms digitally by cropping
-   the frame, so the control always works.
-
-   Loaded only on pages/projects.html. Needs project-fields.js (uploadFile)
-   and listens for project-shell.js's "project-shell:ready" event.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -30,13 +11,12 @@
     const ZOOM_STEP = 0.5;
 
     let project = null;
-    let photos = [];         // { file: File, url: objectURL }
-    let source = "camera";   // "camera" | "upload" — which way Review's "add more" button goes
-    let cameraMode = "photos"; // "photos" | "invoice" — invoice pages go to the invoice form, not Review
-    let invoiceResume = false; // true while the invoice form is hidden so more pages can be photographed
+    let photos = [];
+    let source = "camera";
+    let cameraMode = "photos";
+    let invoiceResume = false;
     let uploading = false;
 
-    // camera state
     let stream = null;
     let track = null;
     let zoom = 1;
@@ -45,7 +25,7 @@
     let hardwareZoom = false;
     let torchOn = false;
     let shotSeq = 0;
-    let pendingShots = 0;    // captures still being encoded (toBlob is async)
+    let pendingShots = 0;
 
     function waitForShots() {
         return new Promise(resolve => {
@@ -90,8 +70,6 @@
     function toast(message, type) {
         if (typeof window.showToast === "function") window.showToast(message, { type: type || "success" });
     }
-
-    /* ---------- markup ---------- */
 
     let fab, scrim, menu, sheet, libraryInput, fallbackInput, invoiceInput;
 
@@ -138,8 +116,6 @@
         libraryInput.multiple = true;
         libraryInput.hidden = true;
 
-        // Only used if the built-in camera can't start (permission denied,
-        // no camera API): falls back to the phone's own camera screen.
         fallbackInput = document.createElement("input");
         fallbackInput.type = "file";
         fallbackInput.accept = "image/*";
@@ -160,7 +136,6 @@
             else openMenu();
         });
         scrim.addEventListener("click", () => {
-            // The scrim only dismisses the small menu, never a sheet with photos in it.
             if (document.body.classList.contains("photo-menu-open")) closeMenu();
         });
         menu.addEventListener("click", (e) => {
@@ -211,7 +186,6 @@
             if (document.body.classList.contains("photo-menu-open")) closeMenu();
         });
 
-        // Leaving the page or switching apps: turn the camera off.
         document.addEventListener("visibilitychange", () => {
             if (document.hidden && stream) stopCamera();
             else if (!document.hidden && sheet.dataset.view === "camera" && !stream) startCamera();
@@ -221,8 +195,6 @@
             if (!isPhone()) closeEverything();
         });
     }
-
-    /* ---------- menu ---------- */
 
     function openMenu() {
         if (!isPhone()) return;
@@ -236,8 +208,6 @@
         fab.setAttribute("aria-expanded", "false");
         fab.setAttribute("aria-label", "Project photos");
     }
-
-    /* ---------- sheet ---------- */
 
     function showSheet(view) {
         sheet.dataset.view = view;
@@ -272,7 +242,6 @@
         if (action === "cancel") {
             if (uploading) return;
             if (cameraMode === "invoice" && invoiceResume) {
-                // Back to the invoice form without adding pages.
                 clearPhotos();
                 closeSheet();
                 invoiceResume = false;
@@ -311,8 +280,6 @@
         }
     }
 
-    /* ---------- photos ---------- */
-
     function addFiles(files) {
         files.filter(f => f && (/^image\//.test(f.type) || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name)))
             .forEach(file => photos.push({ file, url: URL.createObjectURL(file) }));
@@ -337,8 +304,6 @@
         const pad = n => String(n).padStart(2, "0");
         return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
     }
-
-    /* ---------- camera ---------- */
 
     function openCamera() {
         sheet.innerHTML =
@@ -389,17 +354,15 @@
                 : "Couldn't start the camera.");
             return;
         }
-        // The sheet may have been closed while the permission prompt was up.
         if (sheet.dataset.view !== "camera") { stopCamera(); return; }
 
         track = stream.getVideoTracks()[0] || null;
         const video = $(".photo-viewfinder video", sheet);
         video.srcObject = stream;
-        try { await video.play(); } catch (e) { /* autoplay attr covers it */ }
+        try { await video.play(); } catch (e) {  }
         if (msg) msg.hidden = true;
         $(".photo-shutter", sheet).disabled = false;
 
-        // Real zoom if the camera exposes it; else digital (crop) zoom.
         const caps = track && typeof track.getCapabilities === "function" ? track.getCapabilities() : {};
         if (caps && caps.zoom && typeof caps.zoom.max === "number" && caps.zoom.max > caps.zoom.min) {
             hardwareZoom = true;
@@ -483,7 +446,6 @@
         if (!video || !video.videoWidth || !stream) return;
         const vw = video.videoWidth;
         const vh = video.videoHeight;
-        // Digital zoom keeps the centre 1/zoom of the frame.
         const crop = hardwareZoom ? 1 : zoom;
         const sw = Math.round(vw / crop);
         const sh = Math.round(vh / crop);
@@ -520,8 +482,6 @@
         }
     }
 
-    /* ---------- invoices (form lives in js/project-invoices.js) ---------- */
-
     function finishInvoiceCamera() {
         const files = photos.map(p => p.file);
         clearPhotos();
@@ -553,8 +513,6 @@
             }
         });
     }
-
-    /* ---------- review ---------- */
 
     function openReview() {
         renderReview();
@@ -632,14 +590,11 @@
             toast(done === 1 ? "1 photo uploaded to Photography." : done + " photos uploaded to Photography.");
             return;
         }
-        // Keep only the ones that failed so a retry doesn't double-upload.
         photos = failed;
         renderReview(done
             ? done + " uploaded. " + failed.length + " didn't — tap Upload to try again."
             : "Couldn't upload. Check your connection and try again.");
     }
-
-    /* ---------- start ---------- */
 
     function init(detail) {
         if (!detail || !detail.project) return;

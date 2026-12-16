@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Staff Users page only. -->
     <style>
         .su-panel-head .vd-panel__actions { flex: 0 1 320px; min-width: 0; }
         .su-search { width: 100%; min-width: 0; padding-top: 8px; padding-bottom: 8px; }
@@ -32,7 +30,6 @@
         .su-chevron { color: var(--text-soft); font-size: 1.25rem; line-height: 1; }
         .su-empty td { text-align: center; color: var(--text-soft); padding: 28px 18px; }
 
-        /* Popup: two-up rows, light notes box to match the other fields. */
         .su-popup { width: min(94vw, 560px); max-height: 88vh; overflow-y: auto; }
         .su-popup .su-row { grid-template-columns: 1fr 1fr; }
         .su-popup .workbook-preview-header { margin-bottom: 18px; }
@@ -63,7 +60,6 @@
             clip: rect(0 0 0 0); white-space: nowrap;
         }
 
-        /* Phones: just the names; tap one to open the sheet. */
         @media (max-width: 768px) {
             .su-panel-head .vd-panel__actions { flex: 1 1 100%; }
             .su-table td:not(.vd-td-main):not(.is-right) { display: none; }
@@ -75,7 +71,6 @@
             .su-popup .su-row { grid-template-columns: 1fr; }
         }
     </style>
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -197,7 +192,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -370,15 +364,6 @@
 </aside>
 
 
-<!-- ===========================================================
-     IT TOOLS › VENDOR SETTINGS (Coleby, 2026-12-11)
-     Settings for the Vendor Portal. First one: a banner message vendors
-     see right under the portal's header -- text, colour, and which pages
-     (every page or chosen ones). Saved in vendor_portal_settings
-     (sql/supabase-vendor-portal-settings.sql); needs
-     vendors.manage_portal_settings (IT + Super Admin to start).
-     Script: js/vendor-settings.js. Styles: the vs- block in styles.css.
-=========================================================== -->
 <main class="main-content">
 
     <section class="hero-section">
@@ -447,10 +432,6 @@
 
 </main>
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -515,11 +496,6 @@
 <script>
 
 
-/* ===========================
-   SIGN OUT
-=========================== */
-
-
 const signOutButton =
     document.getElementById("signOutButton");
 
@@ -546,22 +522,12 @@ if (signOutButton) {
 }
 
 
-/* ===========================
-   ELEMENTS
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
 
 const brandInitials =
     document.getElementById("brandInitials");
-
-
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
 
 
 function updateStaffName(profile) {
@@ -628,9 +594,6 @@ window.addEventListener("DOMContentLoaded", function() {
     if (profile) {
         updateStaffName(profile);
     }
-    // Nav item visibility (including the adminNavGroup wrapper) is handled
-    // by nav-access.js; this page's content gate too
-    // (vendors.manage_portal_settings, PAGE_CONTENT_GATES).
 });
 
 

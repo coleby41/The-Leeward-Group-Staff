@@ -1,23 +1,3 @@
--- ============================================================================
--- supabase-acct-templates.sql  (2026-12-06)
---
--- Accounting templates, so staff don't build everything by hand:
---   kind 'sov_group'  draw steps for one trade, e.g. "Interior Paint":
---                     { steps: [{ description, pct, retainage_pct }], retention, note }
---                     (pct = share of the group's per-building price; 100 total)
---   kind 'budget'     a project budget's groups and lines:
---                     { groups: [{ name, cost_type, subs: [name], lines: [{ sub, description,
---                       total_budget, equity_budget, retainage_pct }] }] }
---   kind 'po_items'   items for a manual PO: { items: [{ description, qty, unit, unit_cost }],
---                     tax_pct, notes }
--- Made with "Save as template" on real work, and edited in Accounting ›
--- Templates (js/acct-templates.js).
---
--- Anyone on staff can use templates and save new ones. Changing or deleting
--- someone else's needs acct.templates (Accounting / Super Admin).
--- Safe to re-run. Run in Supabase -> SQL Editor.
--- ============================================================================
-
 create table if not exists public.acct_templates (
   id uuid primary key default gen_random_uuid(),
   kind text not null check (kind in ('sov_group', 'budget', 'po_items')),
@@ -71,8 +51,6 @@ drop trigger if exists acct_templates_touch on public.acct_templates;
 create trigger acct_templates_touch before update on public.acct_templates
   for each row execute function public.acct_templates_touch();
 
--- Starter SOV templates from Leeward's Exhibit B workbook (EMT Solutions,
--- The Groves at Hatcher Creek). Edit or delete them in Accounting › Templates.
 insert into public.acct_templates (kind, name, description, body, created_by_name) values
   ('sov_group', 'Turnkey Drywall', 'Breezeway and material with no retainage', '{"retention": true, "steps": [
      {"description": "Breezeway Sheetrock", "pct": 5, "retainage_pct": 0},
@@ -97,7 +75,3 @@ insert into public.acct_templates (kind, name, description, body, created_by_nam
   ('sov_group', 'Site Clean Up', 'Draw by invoice, no retention', '{"retention": false, "note": "Draw by Invoice - No retention", "steps": [
      {"description": "Site Clean Up", "pct": 100, "retainage_pct": 0}]}', 'Starter template')
 on conflict (kind, name) do nothing;
-
--- Sanity checks:
---   select kind, name from public.acct_templates order by kind, name;   -- 6 starter SOV templates
---   select key from public.permissions where key = 'acct.templates';     -- 1 row

@@ -1,29 +1,3 @@
-/* ===========================================================
-   VENDOR PAGE (pages/vendor.html?id=<Companies.id>)
-
-   Opened by clicking a vendor card on the Vendors page (it replaced the old
-   profile popup — Coleby, 2026-10-19). Two sections:
-
-     Company info  Company details (legal + friendly name, address,
-                   approval, tags by category), Tax information (W-9 +
-                   SSN/FID), Notes, Projects (where they've been awarded a
-                   bid or invoiced, with the vendor's COI — one COI per
-                   vendor, same expiration on every project).
-     Account info  Contacts, with who has a Vendor Portal login ("Vendor
-                   Dashboard User"; the "Account Holder" is the one who can
-                   add/remove their teammates in the portal). Save a contact
-                   — or all of them — to your phone (.vcf). Contacts that
-                   look like the same person are flagged so they can be
-                   merged (e.g. Leeward added someone, then the vendor gave
-                   them a portal login under a different email).
-
-   Editing the vendor itself (W-9/COI uploads, tags) still happens in the
-   Vendors page's Edit Vendor popup — the button here links to it
-   (vendors.html?edit=<id>).
-
-   Permissions (same keys the Vendors page uses): vendors.add_edit_vendor,
-   vendors.save_notes, vendors.manage_contacts.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -36,22 +10,20 @@
 
     let company = null;
     let contacts = [];
-    let logins = [];          // vendor_users for this company
-    let tags = [];            // this company's tags [{id, name, category_id}]
-    let categories = [];      // all tag categories
+    let logins = [];
+    let tags = [];
+    let categories = [];
     let projects = [];
     let projectCoiFiles = new Map();
-    let projectSources = new Map();  // project_id -> Set of sources (awarded / assigned / invoice)
-    let projectScopes = new Map();   // project_id -> Set of scope names (awarded bid packages + Manage Projects scope)
-    let assignments = [];     // vendor_project_assignments rows (Manage Projects)
-    let coi = { ready: false, certs: new Map(), work: new Map() };   // js/coi-coverage.js (2026-11-30)
-    let allProjects = null;   // active projects for the Manage Projects picker
+    let projectSources = new Map();
+    let projectScopes = new Map();
+    let assignments = [];
+    let coi = { ready: false, certs: new Map(), work: new Map() };
+    let allProjects = null;
     let projectBusy = false;
-    let duplicatePairs = [];  // [[contactA, contactB], ...]
+    let duplicatePairs = [];
     let revealTax = false;
     let mergePair = null;
-
-    /* ---------- helpers ---------- */
 
     function esc(str) {
         const d = document.createElement("div");
@@ -97,11 +69,8 @@
         if (typeof window.showToast === "function") window.showToast(text, type);
     }
 
-    /* ---------- approval (same rules as the Vendors page) ---------- */
-
     function coiState() {
         if (company.COIExempt) return { state: "exempt", label: "COI exempt" };
-        // The COI date is what counts (2026-10-21); the PDF is requested on award.
         if (!company.COIExpiresOn) return { state: "missing", label: "No COI date" };
         const left = daysUntil(company.COIExpiresOn);
         if (left !== null && left < 0) return { state: "expired", label: "COI expired" };
@@ -119,16 +88,12 @@
         if (blank(company.Zip)) missing.push("Zip");
         if (blank(company["SSN/FID"]) && !company.W9Exempt) missing.push("SSN / FID");
         if (!company.W9FilePath && !company.W9Exempt) missing.push("W9");
-        // The COI isn't part of approval anymore (2026-11-30): it's checked per
-        // project, when a vendor is awarded and while they're working.
         if (!categories.length) missing.push("Tags");
         categories.forEach(cat => {
             if (!tags.some(t => String(t.category_id) === String(cat.id))) missing.push(`${cat.name} tag`);
         });
         return missing;
     }
-
-    /* ---------- load ---------- */
 
     async function load(id) {
         const db = client();
@@ -144,7 +109,6 @@
         if (!co) return false;
         company = co;
         contacts = contactsRes.data || [];
-        // vendor_users only exists once sql/supabase-vendor-portal-setup.sql has run.
         logins = (loginsRes.error ? [] : loginsRes.data || []).filter(l => l.status === "active" || l.status === "pending");
         categories = catsRes.data || [];
         tags = (companyTagsRes.data || []).map(r => (Array.isArray(r.vendor_tags) ? r.vendor_tags[0] : r.vendor_tags)).filter(Boolean);
@@ -163,7 +127,6 @@
         const { data: asg, error: asgErr } = await db.from("vendor_project_assignments").select("*").eq("company_id", Number(id));
         assignments = asgErr ? [] : asg || [];
         coi = window.CoiCoverage ? await window.CoiCoverage.loadCompany(id) : { ready: false, certs: new Map(), work: new Map() };
-        // Each awarded project's COI PDF (filed in that project's Contracts & Procurement › Vendors).
         const fileIds = [...new Set([...projects.map(p => p.coi_file_id), ...[...coi.certs.values()].flat().map(c => c.file_id)].filter(Boolean))];
         projectCoiFiles = new Map();
         if (fileIds.length) {
@@ -179,14 +142,11 @@
             || null;
     }
 
-    /* ---------- render: header + company info ---------- */
-
     function renderHeader() {
         document.title = `The Leeward Group | ${company.FriendlyName || company.Name || "Vendor"}`;
         $("vdCrumbName").textContent = company.Name || "Vendor";
         $("vdName").textContent = company.Name || "Unnamed vendor";
 
-        // Gold "Portal Member(s)" pill when the vendor has an active Vendor Portal login (Coleby, 2026-10-29).
         document.getElementById("vdPortalPill")?.remove();
         const members = logins.filter(l => l.status === "active");
         if (members.length) {
@@ -197,7 +157,6 @@
             pill.title = `Vendor Portal logins: ${members.map(m => m.name || m.email).join(", ")}`;
             $("vdHeadStatus").before(pill);
         }
-        // "View as vendor" → Vendor Portal Preview (2026-11-12), vendors.view_as_vendor only.
         document.getElementById("vdPreviewLink")?.remove();
         if (members.length && window.Permissions && window.Permissions.hasPermission("vendors.view_as_vendor")) {
             const a = document.createElement("a");
@@ -241,7 +200,6 @@
             ["Approval", missing.length
                 ? `<span class="vd-status vd-status--bad">Not Approved</span><span class="vd-sub">Missing: ${esc(missing.join(", "))}</span>`
                 : `<span class="vd-status vd-status--ok">Approved</span>`],
-            // Purchase orders (2026-12-06): most vendors only bill against a PO.
             ["Billing", `${company.CanBillWithoutPO
                 ? `<span class="vd-status vd-status--ok">Can bill without a PO</span>`
                 : `<span>Bills against purchase orders only</span>`}${company.CanBillWithoutPOSetBy ? `<span class="vd-sub">Set by ${esc(company.CanBillWithoutPOSetBy)}${company.CanBillWithoutPOSetAt ? " · " + esc(dateOnly(String(company.CanBillWithoutPOSetAt).slice(0, 10))) : ""}</span>` : ""}${can("vendors.no_po")
@@ -281,22 +239,17 @@
         btn.classList.toggle("hidden", !can("vendors.save_notes"));
     }
 
-    // One company COI date (approval) + a COI PDF per awarded project.
     function projectCoi(p) {
         if (company.COIExempt) return { cls: "vd-status--ok", label: "COI exempt", file: null };
         const file = p.coi_file_id ? projectCoiFiles.get(String(p.coi_file_id)) : null;
-        // Either on file or not (Coleby, 2026-10-21).
         if (file) return { cls: "vd-status--ok", label: "COI on file", file, when: dateOnly(String(p.coi_received_at || "").slice(0, 10)) };
         if (p.source === "awarded" || p.source === "assigned") return { cls: "vd-status--bad", label: "COI not on file", file: null };
         return { cls: "", label: "", file: null };
     }
 
-    // The line under a project's name: the vendor's scope on it (Coleby,
-    // 2026-10-29 — replaces the old "Project COI PDF" text).
     function projectScopeLine(p, pc) {
         const k = String(p.project_id);
         const scopes = new Set();
-        // vendor_projects() returns one row per source; collect every scope for this project.
         projectScopes.get(k)?.forEach(sc => scopes.add(sc));
         const a = assignments.find(x => String(x.project_id) === k);
         if (a && a.scope) scopes.add(a.scope.trim());
@@ -307,7 +260,6 @@
         return text;
     }
 
-    // Projects card with certificates and work dates (2026-11-30).
     function renderProjectsNew() {
         const C = window.CoiCoverage;
         const all = [...coi.certs.values()].flat();
@@ -372,7 +324,6 @@
         $("vdProjects").innerHTML = head + (projects.length
             ? projects.map(p => {
                 const pc = projectCoi(p);
-                // Staff upload a project's COI right here (COIs are per project, unlike the W-9).
                 const canUpload = can("vendors.add_edit_vendor") && !company.COIExempt && p.source !== "invoice";
                 const upload = canUpload ? `<a href="#" data-act="upload-proj-coi" data-project="${esc(p.project_id)}">${pc.file ? "Replace" : "Upload COI"}</a>` : "";
                 const links = pc.file || upload
@@ -386,8 +337,6 @@
             }).join("")
             : `<p class="vd-empty">No projects yet — projects show here once this vendor is awarded a bid, has an invoice on a project, or is added with Manage Projects.</p>`);
     }
-
-    /* ---------- Manage Projects ---------- */
 
     function profile() {
         if (window.currentSupabaseProfile) return window.currentSupabaseProfile;
@@ -449,7 +398,7 @@
             const { data, error } = await client().functions.invoke("vendor-admin", { body: { action: "request_project_coi", company_id: Number(company.id), project_id: projectId } });
             if (error) {
                 let message = error.message || "The email didn't send.";
-                try { const payload = error.context && typeof error.context.json === "function" ? await error.context.json() : null; if (payload && payload.error) message = payload.error; } catch (e) { /* keep */ }
+                try { const payload = error.context && typeof error.context.json === "function" ? await error.context.json() : null; if (payload && payload.error) message = payload.error; } catch (e) {  }
                 return { error: message };
             }
             if (data && data.ok === false) return { error: data.error || "The email didn't send." };
@@ -480,7 +429,6 @@
             added_by: (me && (me.id || me.uid)) || null,
             added_by_name: (me && (me.full_name || me.username)) || "Staff",
         };
-        // A project removed earlier still has its (hidden) row — bring it back.
         const removed = assignments.find(x => String(x.project_id) === String(projectId) && x.hidden);
         const { error } = removed
             ? await client().from("vendor_project_assignments").update({ ...fields, hidden: false, created_at: new Date().toISOString() }).eq("id", removed.id)
@@ -495,7 +443,7 @@
         const coiDates = coiFile ? await askCoiDates() : null;
         if (coiFile && coiDates) {
             projectMessage("Uploading the COI…");
-            await load(company.id);   // picks up the new assignment row
+            await load(company.id);
             const up = await uploadProjectCoi(projectId, coiFile, coiDates);
             note = up.error ? `Added to ${projectName}, but the COI didn't upload: ${up.error}` : `Added to ${projectName} with the COI on file.`;
         } else if ($("vdProjectEmail").checked && !company.COIExempt) {
@@ -512,9 +460,6 @@
         toast(note.includes("didn't") ? note : `Added to ${projectName}`, note.includes("didn't") ? "error" : undefined);
     }
 
-    // Back-fill: staff upload a COI they already have for a project. Filed in the
-    // project's Files › Contracts & Procurement › COI (same as a vendor's
-    // upload) and marked On file on the assignment / awarded bid invite(s).
     async function uploadProjectCoi(projectId, file, dates) {
         if (!/\.pdf$/i.test(file.name)) return { error: "The COI has to be a PDF." };
         const db = client();
@@ -545,8 +490,6 @@
                 if (error) return { error: `${error.message} (updating the awarded bid needs Manage Bid Invites)` };
             }
         }
-        // The certificate's General Liability dates (2026-11-30). Staff typed
-        // them in from the PDF, so it counts as verified.
         if (coi.ready && dates && dates.from && dates.to) {
             const certPatch = {
                 gl_effective_on: dates.from, gl_expires_on: dates.to, source: "staff",
@@ -563,14 +506,11 @@
         return { ok: true };
     }
 
-    // The General Liability dates on a COI staff are about to upload.
-    // Resolves { from, to }, {} when certificates aren't set up yet, or null (cancelled).
     async function askCoiDates() {
         if (!coi.ready) return {};
         return window.CoiCoverage.askDates({ title: "Policy dates on this COI", submit: "Upload COI" });
     }
 
-    // Projects card › Upload COI: pick the PDF, file it on that project.
     function pickProjectCoi(projectId) {
         if (projectBusy) return;
         const name = projects.find(p => String(p.project_id) === String(projectId))?.project_name || "this project";
@@ -620,8 +560,6 @@
         if (btn.dataset.projAct === "remove") {
             if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Confirm remove"; return; }
             projectBusy = true; renderProjectsManager();
-            // Added by Leeward only → delete the row. From a bid or invoice → keep those
-            // records and just hide the project from this vendor.
             const sources = projectSources.get(String(projectId)) || new Set();
             const onlyAssigned = a && [...sources].every(s => s === "assigned");
             const me = profile();
@@ -664,15 +602,11 @@
         catch (err) { toast("Couldn't open that file. Try again.", "error"); }
     }
 
-    /* ---------- render: contacts ---------- */
-
     function findDuplicates() {
         const pairs = [];
         for (let i = 0; i < contacts.length; i++) {
             for (let j = i + 1; j < contacts.length; j++) {
                 const a = contacts[i], b = contacts[j];
-                // Only the name decides. Coworkers often share a company phone or
-                // email (office line, info@…), so those never flag a duplicate.
                 if (normName(a.Name) && normName(a.Name) === normName(b.Name)) pairs.push([a, b]);
             }
         }
@@ -698,7 +632,6 @@
         $("vdSaveAllBtn").classList.toggle("hidden", !contacts.length);
         $("vdContactsEmpty").classList.toggle("hidden", contacts.length > 0);
 
-        // The notice above the table.
         const bar = $("vdDupBar");
         if (duplicatePairs.length && canManage) {
             const [a, b] = duplicatePairs[0];
@@ -747,9 +680,6 @@
         renderContacts();
     }
 
-    /* ---------- documents ---------- */
-
-    // View opens in the portal (FilePreview); Download saves the file. Never a new tab.
     async function openDoc(kind, download) {
         const bucket = kind === "coi" ? COI_BUCKET : W9_BUCKET;
         const path = kind === "coi" ? company.COIFilePath : company.W9FilePath;
@@ -764,8 +694,6 @@
         try { window.FilePreview.download(await sign(true), name); }
         catch (err) { toast("Couldn't open that file. Try again.", "error"); }
     }
-
-    /* ---------- vCard (.vcf) ---------- */
 
     function vcfEscape(value) {
         return String(value || "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/([,;])/g, "\\$1");
@@ -809,8 +737,6 @@
         setTimeout(() => URL.revokeObjectURL(url), 2000);
     }
 
-    /* ---------- notes ---------- */
-
     function openNotesEditor() {
         $("vdNotesInput").value = company.Notes || "";
         $("vdNotesEditor").classList.remove("hidden");
@@ -842,8 +768,6 @@
         toast("Notes saved.");
     }
 
-    /* ---------- add / edit contact ---------- */
-
     function openContactForm(contact) {
         if (!can("vendors.manage_contacts")) return;
         const login = contact ? loginFor(contact) : null;
@@ -856,7 +780,6 @@
         $("vdContactWork").value = contact?.WorkPhone || "";
         $("vdContactMobile").value = contact?.MobilePhone || "";
         $("vdContactRole").value = contact?.Role || "";
-        // The portal login is tied to this email.
         const locked = Boolean(login && normEmail(login.email) === normEmail(contact?.Email));
         $("vdContactEmail").readOnly = locked;
         $("vdContactLoginNote").classList.toggle("hidden", !locked);
@@ -896,7 +819,6 @@
         const { error } = await query;
         $("vdContactSaveBtn").disabled = false;
         if (error) {
-            // Older databases don't have Email2 yet (sql/supabase-vendor-portal-setup.sql adds it).
             msg.textContent = /Email2/.test(error.message || "") ? "Run sql/supabase-vendor-portal-setup.sql to save a second email." : "Couldn't save this contact. Try again.";
             msg.className = "auth-message error";
             return;
@@ -925,8 +847,6 @@
         toast("Contact deleted.");
     }
 
-    /* ---------- merge duplicates ---------- */
-
     const MERGE_FIELDS = [
         { key: "Name", label: "Name" },
         { key: "Title", label: "Title" },
@@ -940,8 +860,6 @@
         const contact = contacts.find(c => String(c.id) === String(contactId));
         const pair = contact && pairFor(contact);
         if (!pair) return;
-        // Left: the record without a login (Leeward's); right: the one with
-        // the login (kept, so the login keeps working).
         let [a, b] = pair;
         if (loginFor(a) && !loginFor(b)) [a, b] = [b, a];
         mergePair = { left: a, right: b, choice: {} };
@@ -990,7 +908,7 @@
     async function confirmMerge() {
         if (!mergePair) return;
         const { left, right } = mergePair;
-        const keepRight = Boolean(loginFor(right)) || !loginFor(left); // keep the one with the login (default right)
+        const keepRight = Boolean(loginFor(right)) || !loginFor(left);
         const keep = keepRight ? right : left;
         const drop = keepRight ? left : right;
 
@@ -1001,7 +919,6 @@
             const value = side === "right" ? right[f.key] : left[f.key];
             picked[f.key] = (value || "").trim() || (keep[f.key] || "").trim() || (drop[f.key] || "").trim() || null;
         });
-        // Emails: the kept record's login email stays; anything else becomes Email2.
         const login = loginFor(keep);
         const allEmails = [keep.Email, keep.Email2, drop.Email, drop.Email2].map(e => (e || "").trim()).filter(Boolean);
         const primary = login ? (allEmails.find(e => normEmail(e) === normEmail(login.email)) || login.email) : (picked.Email || allEmails[0] || null);
@@ -1014,7 +931,6 @@
         try {
             const { error: updateError } = await client().from("Contacts").update(picked).eq("id", keep.id);
             if (updateError) throw updateError;
-            // A login pointing at the removed record moves to the kept one.
             const dropLogin = loginFor(drop);
             if (dropLogin && !login) {
                 const { error } = await client().from("vendor_users").update({ contact_id: keep.id }).eq("id", dropLogin.id);
@@ -1033,14 +949,11 @@
         toast("Contacts merged.");
     }
 
-    /* ---------- wiring ---------- */
-
     async function refresh() {
         await load(company.id);
         renderAll();
     }
 
-    // "Can bill without a PO" (2026-12-06) — Accounting / Super Admin only (vendors.no_po).
     async function toggleNoPo() {
         const on = !company.CanBillWithoutPO;
         if (!confirm(on ? `Let ${company.Name} send invoices without a purchase order? Use this for rentals, supply runs and utilities.` : `Turn off billing without a PO for ${company.Name}? They'll only be able to bill against purchase orders.`)) return;
@@ -1120,9 +1033,9 @@
         if (!window.supabaseClient) { setTimeout(window.initVendorDetailPage, 150); return; }
         const id = new URLSearchParams(window.location.search).get("id");
         if (!id || !/^\d+$/.test(id)) { showError("No vendor picked. Go back to Vendors and click one."); return; }
-        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) { /* ignore */ }
+        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) {  }
         if (window.Permissions) {
-            try { await window.Permissions.initPermissions(); } catch (e) { /* hasPermission fails open */ }
+            try { await window.Permissions.initPermissions(); } catch (e) {  }
         }
         try {
             const found = await load(id);

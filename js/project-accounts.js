@@ -1,39 +1,3 @@
-/* ===========================================================
-   PROJECT › ACCOUNTS (pages/project-accounts.html)
-   Redesign, Coleby 2026-10-31. Two tabs:
-
-   Vendors — locked until every cost code on the Bids page is awarded
-     (2026-11-27; Utility Accounts stays open). Every vendor tied to this project (awarded a bid, added in
-     Manage Projects, has an invoice here, or invited to bid), from the
-     project_vendors() SQL function. Each row shows:
-       Contract  this job only (project_vendor_contracts). Staff upload it
-                 here; the vendor signs it in the Vendor Portal. Staff can
-                 also upload an already-signed copy, or mark it not needed.
-       W-9       from the vendor record (Companies.W9FilePath) — same on
-                 every job.
-       COI       this job's COI PDF (bid_invites / vendor_project_assignments
-                 coi_file_id) plus the company's COI expiration date.
-     Invited-to-bid vendors are grayed out ("Pending award").
-     Clicking a row opens the vendor popup (#vendorDocsOverlay).
-
-   Utility Accounts — water, sewer, electric … (project_utility_accounts)
-     with account #, phone, service address, meter #, status and dates.
-
-   Release to vendor (2026-12-10): once Contract, W-9 and COI are done
-     ("Cleared for site"), staff open the project for the vendor in the
-     Vendor Portal (bid-invites "paperwork_release"). Vendors waiting on
-     Leeward can "Request an update" from the portal; that shows here.
-     Needs sql/supabase-vendor-update-requests.sql.
-
-   Contract Builder (2026-11-19, js/contract-builder.js): "Generate contract"
-     builds Leeward's subcontract from the project + vendor, sends it to the
-     Vendor Portal (vendor initials every page + signs), then the project's
-     Project Manager signs for Leeward here ("Sign for Leeward").
-
-   Needs sql/supabase-project-accounts-vendors-setup.sql and
-   sql/supabase-contract-builder-setup.sql.
-   Views open in the portal (window.FilePreview), never a new tab.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -64,20 +28,18 @@
     const SOURCE_LABELS = { awarded: "Awarded", assigned: "Manage Projects", invoice: "Invoice only", invited: "Invited to bid" };
 
     let currentProject = null;
-    let vendors = [];          // project_vendors() rows
-    let contracts = [];        // project_vendor_contracts rows for this project
-    let contractFiles = {};    // project_files rows by id (contract + signed copies)
-    let reviews = new Map();   // project_vendor_reviews by company_id (release + update requests)
+    let vendors = [];
+    let contracts = [];
+    let contractFiles = {};
+    let reviews = new Map();
     let utilityAccounts = [];
-    let openVendorId = null;   // company_id shown in the vendor popup
-    let iAmProjectManager = false; // can sign generated contracts for Leeward
+    let openVendorId = null;
+    let iAmProjectManager = false;
     let busy = false;
     let editingUtilityAccountId = null;
     let pendingDelete = null;
     let pendingDeleteName = "";
-    const revealed = new Set(); // utility account ids whose number is shown
-
-    /* ---------- helpers ---------- */
+    const revealed = new Set();
 
     const $ = id => document.getElementById(id);
 
@@ -125,7 +87,6 @@
         el.className = `auth-message ${type || ""}`.trim();
     }
 
-    // Dates: timestamps → local day; "YYYY-MM-DD" stays that day (no UTC shift).
     function fmtDay(value) {
         if (!value) return "";
         const s = String(value);
@@ -141,7 +102,6 @@
 
     const chevron = `<svg aria-hidden="true" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>`;
 
-    // A status badge. tone: ok | missing | warn | bad | na
     function badge(text, tone, withChevron) {
         const cls = {
             ok: "",
@@ -153,14 +113,10 @@
         return `<span class="doc-badge-trigger ${cls}">${esc(text)}${withChevron ? chevron : ""}</span>`;
     }
 
-    /* ---------- status for each document ---------- */
-
     function isPending(v) {
-        // Only invited to bid (no award, not added, no invoice) → grayed out.
         return v.sources.length === 1 && v.sources[0] === "invited";
     }
     function needsPaperwork(v) {
-        // Contract + COI are asked for once a vendor is actually working the job.
         return v.sources.includes("awarded") || v.sources.includes("assigned");
     }
     function contractFor(v) {
@@ -188,8 +144,6 @@
         return { text: "Missing", tone: "missing", meta: "Not on vendor record" };
     }
 
-    // COI for this project (2026-11-30): the certificates' General Liability
-    // dates against the vendor's work dates. See js/coi-coverage.js.
     function coiStatus(v) {
         if (coi.ready) {
             if (v.coi_exempt) return { text: "Exempt", tone: "na", meta: v.coi_exempt_by ? `Marked by ${v.coi_exempt_by}` : "" };
@@ -219,8 +173,6 @@
         return [contractStatus(v), w9Status(v), coiStatus(v)].some(s => s.tone === "missing" || s.tone === "bad" || s.tone === "warn");
     }
 
-    /* ---------- load ---------- */
-
     let coi = { ready: false, certs: new Map(), work: new Map() };
     const certsFor = v => coi.certs.get(String(v.company_id)) || [];
     const workFor = v => coi.work.get(String(v.company_id)) || null;
@@ -236,10 +188,8 @@
         }
         if (cRes.error) console.error("Failed to load contracts:", cRes.error);
         vendors = (vRes.data || []).map(v => ({ ...v, sources: v.sources || [] }));
-        // Vendor-wide contract exemption (vendor record, 2026-11-19).
         const ids = vendors.map(v => v.company_id);
         if (ids.length) {
-            // COIExemptBy exists once sql/supabase-coi-coverage-setup.sql has run.
             let { data: ex, error: exError } = await db().from("Companies").select("id, ContractExempt, COIExemptBy").in("id", ids);
             if (exError) ({ data: ex, error: exError } = await db().from("Companies").select("id, ContractExempt").in("id", ids));
             if (exError) console.warn("Couldn't load contract exemptions:", exError);
@@ -248,12 +198,9 @@
             vendors.forEach(v => { v.contract_exempt = exempt.has(String(v.company_id)); v.coi_exempt_by = exemptBy.get(String(v.company_id)) || null; });
         }
         contracts = cRes.data || [];
-        // Vendor Portal release + "Request an update" (2026-12-10). Staff
-        // without Bid Invites access can't read this; the page still works.
         const rv = await db().from("project_vendor_reviews").select("*").eq("project_id", currentProject.id);
         if (rv.error) console.warn("Couldn't load vendor releases:", rv.error.message);
         reviews = new Map((rv.data || []).map(r => [String(r.company_id), r]));
-        // Certificates + work dates (sql/supabase-coi-coverage-setup.sql, 2026-11-30).
         coi = window.CoiCoverage ? await window.CoiCoverage.loadProject(currentProject.id) : { ready: false, certs: new Map(), work: new Map() };
 
         const fileIds = [...new Set(contracts.flatMap(c => [c.file_id, c.signed_file_id, c.countersigned_file_id]).filter(Boolean))];
@@ -265,7 +212,6 @@
         }
     }
 
-    // Only the project's Project Manager signs generated contracts for Leeward.
     async function loadPmRole() {
         try {
             const { data: u } = await db().auth.getUser();
@@ -281,8 +227,6 @@
         if (error) console.error("Failed to load utility accounts:", error);
         utilityAccounts = data || [];
     }
-
-    /* ---------- Vendors tab ---------- */
 
     function filteredVendors() {
         const q = ($("vendorsSearchInput")?.value || "").trim().toLowerCase();
@@ -309,14 +253,6 @@
         return `<div class="pav-cell">${badge(status.text, status.tone, true)}${status.meta ? `<span class="pav-sub">${esc(status.meta)}</span>` : ""}</div>`;
     }
 
-    // "Cleared for Site" — worked out, never set by hand (Coleby, 2026-10-31).
-    // Yes only when all three are done for this project:
-    //   Contract  signed, marked "Not needed" on this vendor, or the vendor is
-    //             contract exempt (vendor record)
-    //   W-9       on the vendor record, or the vendor is W-9 exempt
-    //   COI       this project's COI PDF received and the company COI date
-    //             not expired, or the vendor is COI exempt
-    // Invited-to-bid (not awarded) vendors are never cleared.
     function siteClearance(v) {
         const missing = [];
         if (isPending(v)) return { yes: false, missing: ["Not awarded yet"] };
@@ -324,7 +260,6 @@
         const c = contractFor(v);
         if (!(c?.signed_file_id || c?.not_needed || v.contract_exempt)) missing.push("Contract");
         if (!(v.w9_file_path || v.w9_exempt)) missing.push("W-9");
-        // With certificates on (2026-11-30): a verified COI has to cover today.
         const coiOk = v.coi_exempt || (coi.ready
             ? Boolean(window.CoiCoverage.covering(certsFor(v), window.CoiCoverage.today()))
             : (v.coi_file_id && !(v.coi_expires_on && isPast(v.coi_expires_on))));
@@ -339,11 +274,8 @@
         return `<span class="pav-onsite ${s.yes ? "pav-onsite--yes" : ""}" title="${esc(tip)}">${s.yes ? "Yes" : "No"}</span>`;
     }
 
-    /* ---------- Vendor Portal release (2026-12-10) ---------- */
-
     const reviewFor = v => reviews.get(String(v.company_id)) || null;
     const isReleased = v => Boolean(reviewFor(v)?.approved_at);
-    // The vendor asked for an update since Leeward last decided anything.
     function updateRequested(v) {
         const r = reviewFor(v);
         if (!r?.update_requested_at || r.approved_at) return null;
@@ -394,7 +326,7 @@
             const { data, error } = await db().functions.invoke("bid-invites", { body: { action: "paperwork_release", project_id: currentProject.id, company_id: v.company_id } });
             let message = error?.message;
             if (error) {
-                try { const payload = await error.context?.json?.(); if (payload?.error) message = payload.error; } catch { /* keep */ }
+                try { const payload = await error.context?.json?.(); if (payload?.error) message = payload.error; } catch {  }
             } else if (data && data.ok === false) message = data.error;
             if (message) { setPopupMessage(`Couldn't release: ${message}`, "error"); renderVendorPopup(); return; }
             const old = reviewFor(v) || {};
@@ -438,8 +370,6 @@
         }).join("");
     }
 
-    /* ---------- vendor popup ---------- */
-
     function fileRow(file, label, actionsHtml) {
         return `<div class="pav-file">
             <span class="pav-file-name">${esc(label || file?.file_name || "")}${file?.created_at ? `<span class="pav-sub">Uploaded ${esc(fmtDay(file.created_at))}${file.uploaded_by_name ? ` · ${esc(file.uploaded_by_name)}` : ""}</span>` : ""}</span>
@@ -467,7 +397,6 @@
             body = `<p class="pav-note">Marked as not needed for this vendor.</p>
                 <div class="pav-btn-row"><button type="button" class="workbook-btn workbook-btn--preview" data-contract-action="needed">Contract is needed</button></div>`;
         } else if (c?.generated && (original || signed)) {
-            // Contract Builder contract.
             const full = c.countersigned_file_id ? contractFiles[c.countersigned_file_id] : null;
             const signedOn = c.signed_at ? new Date(c.signed_at).toLocaleString("en-US") : "";
             if (full) {
@@ -485,7 +414,6 @@
             }
             if (!full) body += `<div class="pav-btn-row"><button type="button" class="workbook-btn workbook-btn--preview" data-contract-generate>Edit &amp; send a new version</button></div>`;
         } else if (!original && !signed && window.ContractBuilder) {
-            // Nothing sent yet: build it (or upload one made elsewhere).
             const draft = c?.builder_status;
             const missingCount = (c?.builder_missing || []).length;
             body += `<div class="cb-actions">
@@ -508,7 +436,6 @@
         return accRow("contract", "Contract", st, body);
     }
 
-    // The upload form (a contract made outside the portal).
     function uploadForm(hasFile) {
         return `
                 <form class="pav-upload" id="contractUploadForm">
@@ -550,7 +477,6 @@
         return accRow("coi", "Insurance", st, body);
     }
 
-    // COI section with certificates and work dates (2026-11-30).
     function coiSectionNew(v) {
         const C = window.CoiCoverage;
         const st = coiStatus(v);
@@ -589,7 +515,6 @@
         else if (certs.length) body += certs.slice().sort((a, b) => String(b.gl_effective_on || "").localeCompare(String(a.gl_effective_on || ""))).map(certRow).join("") + (certs.length > 1 ? `<p class="pav-note">Every certificate is kept on file for audits.</p>` : "");
         else if (isPending(v)) body += `<p class="pav-note">Asked for once the vendor is awarded.</p>`;
         else body += `<p class="pav-note">${v.coi_requested_at ? `Asked ${fmtDay(v.coi_requested_at)} · not uploaded yet.` : "Not uploaded yet. The vendor uploads it in the Vendor Portal under My Projects."}</p>`;
-        // Add a certificate by hand, e.g. an older COI that covered a gap.
         if (canVerify && !v.coi_exempt && !isPending(v)) {
             body += `<div class="pav-add-cert">
                 ${cov && !cov.covered ? `<span class="pav-sub">Have a COI that covered ${esc(C.gapText(cov.gaps))}? Add it and the gap closes.</span>` : `<span class="pav-sub">Have another certificate for this project? Add it here.</span>`}
@@ -640,9 +565,7 @@
         setPopupMessage(kind === "add" ? "Certificate added." : kind === "work" ? "Work dates saved." : kind === "reject" ? "Sent back. The vendor sees your note in the Vendor Portal." : "COI verified.", "success");
     }
 
-    /* ---------- vendor popup: one row per item, click to open (2026-11-30) ---------- */
-
-    let openSection = null;   // "contract" | "w9" | "coi" | null
+    let openSection = null;
 
     const TONE_TEXT = { ok: "pav-acc-status--ok", warn: "pav-acc-status--warn", bad: "pav-acc-status--bad", missing: "", na: "" };
     function accMark(tone) {
@@ -664,7 +587,6 @@
             ${open ? `<div class="pav-acc-body">${body}</div>` : ""}
         </div>`;
     }
-    // Opens on the first item that needs something, or stays closed.
     function defaultSection(v) {
         const items = [["contract", contractStatus(v)], ["w9", w9Status(v)], ["coi", coiStatus(v)]];
         const need = items.find(([, st]) => ["bad", "warn", "missing"].includes(st.tone));
@@ -686,8 +608,6 @@
         $("vendorDocsBody").innerHTML = `${releaseSection(v)}<div class="pav-acc-list">${contractSection(v)}${w9Section(v)}${coiSection(v)}</div>`;
         $("contractUploadForm")?.addEventListener("submit", uploadContract);
     }
-
-    /* ---------- three-dots menu: what can be done for this vendor right now ---------- */
 
     let rowMenu = null;
     function closeRowMenu() {
@@ -724,7 +644,6 @@
         document.body.appendChild(el);
         const r = btn.getBoundingClientRect();
         const below = window.innerHeight - r.bottom > el.offsetHeight + 12;
-        // Fixed to the window (the page scrolls inside a container); any scroll closes it.
         el.style.top = `${below ? r.bottom + 6 : r.top - el.offsetHeight - 6}px`;
         el.style.left = `${Math.max(8, r.right - el.offsetWidth)}px`;
         btn.setAttribute("aria-expanded", "true");
@@ -761,8 +680,6 @@
         $("vendorDocsOverlay").classList.add("hidden");
         openVendorId = null;
     }
-
-    /* ---------- contract actions ---------- */
 
     async function upsertContract(companyId, patch) {
         const existing = contracts.find(c => String(c.company_id) === String(companyId));
@@ -801,7 +718,6 @@
             if (fileError) throw fileError;
             contractFiles[fileRowData.id] = fileRowData;
 
-            // An uploaded contract replaces any generated one (Contract Builder).
             const base = { file_id: fileRowData.id, not_needed: false, uploaded_by: getStaffId(), uploaded_by_name: getStaffName(),
                 generated: false, layout: null, builder_status: null, vendor_initials: null,
                 countersigned_file_id: null, countersigned_at: null, countersigner_name: null, countersigner_title: null,
@@ -836,8 +752,6 @@
         } finally { busy = false; }
     }
 
-    /* ---------- Contract Builder ---------- */
-
     async function refreshAfterContract() {
         await loadVendors();
         renderVendors();
@@ -860,8 +774,6 @@
         });
     }
 
-    /* ---------- request COI (bid-invites › request_coi) ---------- */
-
     async function requestCoi(inviteId) {
         if (busy) return;
         busy = true;
@@ -870,7 +782,7 @@
             const { data, error } = await db().functions.invoke("bid-invites", { body: { action: "request_coi", invite_id: inviteId } });
             let message = error?.message;
             if (error) {
-                try { const payload = await error.context?.json?.(); if (payload?.error) message = payload.error; } catch { /* keep */ }
+                try { const payload = await error.context?.json?.(); if (payload?.error) message = payload.error; } catch {  }
             } else if (data && data.ok === false) message = data.error;
             if (message) { setPopupMessage(`COI request didn't send: ${message}`, "error"); return; }
             await loadVendors();
@@ -879,8 +791,6 @@
             setPopupMessage("COI requested.", "success");
         } finally { busy = false; }
     }
-
-    /* ---------- view / download (in-portal preview) ---------- */
 
     async function signedUrl(kind, id, download) {
         if (kind === "w9") {
@@ -917,8 +827,6 @@
             getDownloadUrl: async () => (await signedUrl(kind, id, true)).url
         });
     }
-
-    /* ---------- Utility Accounts tab ---------- */
 
     const UTILITY_ICONS = {
         water: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
@@ -1048,8 +956,6 @@
         setPageMessage("Utility account saved.", "success");
     }
 
-    /* ---------- delete confirm (utility accounts) ---------- */
-
     function deleteReady() {
         const typed = $("deleteRecordConfirmNameInput").value.trim();
         return pendingDeleteName.length > 0 && typed === pendingDeleteName && $("deleteRecordConfirmUnderstandCheckbox").checked;
@@ -1085,19 +991,11 @@
         setPageMessage("Deleted.", "success");
     }
 
-    /* ---------- Vendors locked until every cost code is awarded (2026-11-27) ----------
-       Vendors (contracts, W-9s, COIs) unlocks once every cost code still
-       showing on the project's Bids page has been awarded, i.e. it's on a
-       bid package with status 'awarded'. Codes hidden on that project don't
-       count. Utility Accounts is never locked. If the bid tables aren't set
-       up yet, nothing is locked. */
-
-    let bidLock = null; // null = unlocked, else { total, awarded, left: [code labels] }
+    let bidLock = null;
 
     async function loadBidLock() {
         bidLock = null;
         try {
-            // Unlocked early with the password (sql/supabase-accounts-unlock-password.sql).
             const { data: early, error: earlyErr } = await db().from("project_accounts_unlocks")
                 .select("unlocked_at, unlocked_by_name").eq("project_id", currentProject.id).maybeSingle();
             if (!earlyErr && early) return;
@@ -1106,7 +1004,7 @@
                 db().from("bid_project_hidden_codes").select("cost_code").eq("project_id", currentProject.id),
                 db().from("bid_packages").select("cost_codes, status").eq("project_id", currentProject.id),
             ]);
-            if (codesRes.error || pkgRes.error) return; // bids not set up: don't lock
+            if (codesRes.error || pkgRes.error) return;
             const hidden = new Set((hiddenRes.data || []).map(r => r.cost_code));
             const visible = (codesRes.data || []).filter(c => !hidden.has(c.code));
             if (!visible.length) return;
@@ -1154,8 +1052,6 @@
         if (window.HelpBuddies) window.HelpBuddies.refresh();
     }
 
-    // Unlock early: the database checks the password (the page never has it)
-    // and opens Vendors on this project for everyone.
     function askUnlockPassword() {
         const overlay = document.createElement("div");
         overlay.className = "popup-overlay";
@@ -1205,8 +1101,6 @@
         });
         form.elements.pw.focus();
     }
-
-    /* ---------- tabs + wiring ---------- */
 
     function switchTab(key) {
         document.querySelectorAll("#accountsTabs .dash-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === key));
@@ -1309,8 +1203,6 @@
         });
     }
 
-    /* ---------- init ---------- */
-
     window.addEventListener("project-shell:ready", async (event) => {
         const { project, error } = event.detail;
         if (error || !project) {
@@ -1320,7 +1212,7 @@
         }
         currentProject = project;
         wire();
-        try { await window.Permissions?.initPermissions?.(); } catch { /* fails open */ }
+        try { await window.Permissions?.initPermissions?.(); } catch {  }
         await Promise.all([loadVendors(), loadUtilities(), loadPmRole(), loadBidLock()]);
         renderVendors();
         renderUtilities();

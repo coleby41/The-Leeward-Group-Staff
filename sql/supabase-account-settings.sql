@@ -1,20 +1,3 @@
--- Account Settings (Coleby, 2026-12-04) — pages/account-settings.html
---
---   1. Profile: profile picture, job title and mobile phone on staff_users,
---      changed only through update_my_profile() / set_my_avatar() (staff can't
---      update staff_users directly — that stays IT / Super Admin).
---   2. avatars bucket: public read (photos show in headers everywhere),
---      each person can only write inside their own folder (<staff id>/...).
---   3. account_settings: which kinds of notifications push to your phone,
---      quiet hours, start page, new sign-in alerts. push-send reads it.
---   4. Signed-in devices: read from Supabase Auth's own sessions. You can
---      see and sign out only your own. auth-guard.js asks my_session_ok()
---      on page load so a signed-out device goes to the login page.
---
--- Safe to run more than once.
-
--- 1. Profile ---------------------------------------------------------------------------
-
 alter table public.staff_users add column if not exists job_title text;
 alter table public.staff_users add column if not exists phone text;
 alter table public.staff_users add column if not exists avatar_path text;
@@ -43,7 +26,6 @@ $$;
 revoke all on function public.update_my_profile(text, text, text) from public, anon;
 grant execute on function public.update_my_profile(text, text, text) to authenticated;
 
--- p_path null = remove the photo. The path must be inside your own folder.
 create or replace function public.set_my_avatar(p_path text)
 returns void
 language plpgsql
@@ -63,8 +45,6 @@ revoke all on function public.set_my_avatar(text) from public, anon;
 grant execute on function public.set_my_avatar(text) to authenticated;
 
 
--- 2. avatars bucket ---------------------------------------------------------------------
-
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 select 'avatars', 'avatars', true, 2097152, array['image/jpeg', 'image/png', 'image/webp']
 where not exists (select 1 from storage.buckets where id = 'avatars');
@@ -83,15 +63,13 @@ create policy avatars_delete_own on storage.objects
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = public.current_staff_id()::text);
 
 
--- 3. account_settings ------------------------------------------------------------------
-
 create table if not exists public.account_settings (
   staff_id uuid primary key default public.current_staff_id() references public.staff_users(id) on delete cascade,
-  push_off text[] not null default '{}',          -- kinds NOT pushed to the phone (the bell still gets them)
+  push_off text[] not null default '{}',
   quiet_on boolean not null default false,
   quiet_start time not null default '21:00',
   quiet_end time not null default '07:00',
-  start_page text not null default 'dashboard',   -- dashboard | projects | calendar | my-tasks
+  start_page text not null default 'dashboard',
   new_signin_alert boolean not null default true,
   updated_at timestamptz not null default now()
 );
@@ -106,9 +84,6 @@ create policy account_settings_own on public.account_settings
   with check (staff_id = public.current_staff_id());
 
 
--- 4. Signed-in devices -----------------------------------------------------------------
-
--- This browser's session id comes from its sign-in token.
 create or replace function public.my_session_id()
 returns uuid
 language sql
@@ -133,7 +108,6 @@ $$;
 revoke all on function public.my_sessions() from public, anon;
 grant execute on function public.my_sessions() to authenticated;
 
--- Sign out one of your other devices (not this one: use Sign out for that).
 create or replace function public.sign_out_my_session(p_session_id uuid)
 returns void
 language sql
@@ -162,7 +136,6 @@ $$;
 revoke all on function public.sign_out_my_other_sessions() from public, anon;
 grant execute on function public.sign_out_my_other_sessions() to authenticated;
 
--- false = this device was signed out from another device.
 create or replace function public.my_session_ok()
 returns boolean
 language sql

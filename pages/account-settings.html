@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -19,7 +18,6 @@
     <link rel="stylesheet" href="/css/calendar.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -141,11 +139,9 @@
 
 
 <main class="main-content expanded cal-page">
-    <!-- Account settings (js/account-settings.js fills this in), 2026-12-04 -->
     <section id="acctPage" class="cal-settings-page acct-page"><p class="cal-soft">Loading your settings…</p></section>
 </main>
 
-<!-- Crop your photo -->
 <div class="popup-overlay hidden" id="acctCropOverlay">
     <div class="popup popup--corporate acct-crop-popup" role="dialog" aria-modal="true" aria-labelledby="acctCropTitle">
         <div class="aa-files-popup-header">
@@ -173,10 +169,6 @@
 <input type="file" id="acctPhotoInput" accept="image/jpeg,image/png,image/webp,image/heic,image/*" hidden>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -216,7 +208,6 @@
     </div>
 </div>
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>

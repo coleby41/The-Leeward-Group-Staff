@@ -1,46 +1,24 @@
-/**
- * idle-timeout.js
- * ----------------
- * Signs the user out after 5 minutes of inactivity — except on phones (and
- * the installed home-screen app), and on any device where they ticked
- * "Remember this device" on the login page (localStorage "rememberDevice"
- * = "1", set by js/login.js). Those stay signed in until they sign out
- * themselves.
- *
- * Inactivity is measured from a "last activity" timestamp in localStorage
- * (shared by every open tab), not from a timer that started when the page
- * loaded. Phones pause timers while the app is in the background and fire
- * them all at once when it comes back, which used to sign people out the
- * moment they reopened the app; now it only signs out if they really were
- * away longer than the limit.
- */
-
 (function () {
   "use strict";
 
-  // ---------- CONFIG ----------
   const CONFIG = {
-    idleTimeoutMs: 5 * 60 * 1000,   // sign out after 5 minutes idle
-    warningBeforeMs: 30 * 1000,     // show a warning 30 seconds before
+    idleTimeoutMs: 5 * 60 * 1000,
+    warningBeforeMs: 30 * 1000,
     loginPage: "/index.html",
   };
   const REMEMBER_KEY = "rememberDevice";
   const LAST_ACTIVITY_KEY = "lastActivityAt";
-  // -----------------------------
 
   function isRemembered() {
     try { return localStorage.getItem(REMEMBER_KEY) === "1"; } catch (e) { return false; }
   }
 
-  // Phones (and the installed home-screen app) never time out — staff stay
-  // signed in on their phone until they sign out themselves.
   function isPhone() {
     const mq = q => window.matchMedia && window.matchMedia(q).matches;
     return mq("(display-mode: standalone)") || window.navigator.standalone === true ||
       (mq("(pointer: coarse)") && Math.min(screen.width, screen.height) <= 820);
   }
 
-  // A remembered device, or a phone, never times out.
   if (isRemembered() || isPhone()) return;
 
   let idleTimer = null;
@@ -58,7 +36,7 @@
   }
 
   function writeLastActivity(t) {
-    try { localStorage.setItem(LAST_ACTIVITY_KEY, String(t)); } catch (e) { /* private mode */ }
+    try { localStorage.setItem(LAST_ACTIVITY_KEY, String(t)); } catch (e) {  }
   }
 
   async function goToLogin() {
@@ -87,8 +65,6 @@
     if (warningEl) { warningEl.remove(); warningEl = null; }
   }
 
-  // Schedule the warning + sign-out from the shared last-activity time, so
-  // activity in another tab keeps this one alive too.
   function schedule() {
     clearTimeout(idleTimer);
     clearTimeout(warningTimer);
@@ -102,8 +78,6 @@
     idleTimer = setTimeout(check, remaining);
   }
 
-  // Timer fired (possibly late, after the phone woke the app): only sign out
-  // if the user has truly been idle that long.
   function check() {
     if (isRemembered()) { clearWarning(); return; }
     const idleFor = now() - (readLastActivity() || now());
@@ -115,7 +89,6 @@
   function onActivity() {
     const t = now();
     clearWarning();
-    // Throttle the localStorage write (mousemove fires constantly).
     if (t - lastWrite > 5000) { lastWrite = t; writeLastActivity(t); schedule(); }
   }
 
@@ -123,20 +96,16 @@
     document.addEventListener(event, onActivity, { passive: true });
   });
 
-  // Coming back to the tab/app: decide from the real idle time.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") check();
   });
   window.addEventListener("pageshow", check);
 
-  // Another tab was active: re-plan from its timestamp.
   window.addEventListener("storage", (e) => {
     if (e.key === LAST_ACTIVITY_KEY) { clearWarning(); schedule(); }
     if (e.key === REMEMBER_KEY && isRemembered()) { clearTimeout(idleTimer); clearTimeout(warningTimer); clearWarning(); }
   });
 
-  // Page load: if the last activity is older than the limit (app reopened
-  // after a long time), sign out now; otherwise this load counts as activity.
   const last = readLastActivity();
   if (last && now() - last >= CONFIG.idleTimeoutMs) {
     goToLogin();

@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -144,7 +142,6 @@
 
 
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -517,7 +514,6 @@
 </main>
 
 
-<!-- Add / edit contact -->
 <div class="popup-overlay hidden" id="vdContactOverlay">
     <div class="popup workbook-popup" role="dialog" aria-modal="true" aria-labelledby="vdContactTitle">
         <div class="workbook-preview-header">
@@ -550,7 +546,6 @@
 </div>
 
 
-<!-- Manage Projects: add this vendor to projects without a Bid Invite -->
 <div class="popup-overlay hidden" id="vdProjectsOverlay">
     <div class="popup workbook-popup bid-invite-popup" role="dialog" aria-modal="true" aria-labelledby="vdProjectsTitle">
         <div class="workbook-preview-header">
@@ -589,7 +584,6 @@
 </div>
 
 
-<!-- Merge duplicate contacts -->
 <div class="popup-overlay hidden" id="vdMergeOverlay">
     <div class="popup workbook-popup bid-invite-popup" role="dialog" aria-modal="true" aria-labelledby="vdMergeTitle">
         <div class="workbook-preview-header">
@@ -614,10 +608,6 @@
 <script src="/js/sheet-swipe.js"></script>
 <script src="/js/install-app.js"></script>
 <script src="/js/supabase-config.js"></script>
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -675,10 +665,6 @@
 <script src="/js/vendor-detail.js"></script>
 
 <script>
-/* ===========================
-   SIGN OUT
-=========================== */
-
 
 const signOutButton =
     document.getElementById("signOutButton");
@@ -709,11 +695,6 @@ if (signOutButton) {
 
 
 
-/* ===========================
-   ELEMENTS
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
@@ -729,11 +710,6 @@ const brandInitials =
 
 
 
-
-
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
 
 
 function updateStaffName(profile) {
@@ -839,11 +815,6 @@ function updateStaffName(profile) {
 
 
 
-/* ===========================
-   NAV ACCESS
-=========================== */
-
-
 function updateNavAccess(profile) {
 
 
@@ -903,11 +874,6 @@ function updateNavAccess(profile) {
 
 
 
-
-
-/* ===========================
-   LOAD PROFILE
-=========================== */
 
 
 const storedProfile =

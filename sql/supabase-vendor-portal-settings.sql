@@ -1,16 +1,3 @@
--- Vendor Portal settings (Coleby, 2026-12-11). Staff portal › IT Tools ›
--- Vendor settings (pages/vendor-settings.html). First setting: a banner
--- message shown under the Vendor Portal's header -- its text, colour, and
--- which pages it shows on (every page, or chosen ones).
---
---   vendor_portal_settings: one row per setting, value is JSON.
---     key 'banner' -> { enabled, text, color, pages: "all" | ["home", "projects", ...] }
---   Staff with vendors.manage_portal_settings read and change it (IT and
---   Super Admin to start). Vendors never read the table: the portal asks
---   vendor-auth { action: "banner" }, which returns only the banner.
---
--- Safe to re-run. Run in Supabase -> SQL Editor.
-
 create table if not exists public.vendor_portal_settings (
   key text primary key,
   value jsonb not null default '{}'::jsonb,
@@ -44,5 +31,4 @@ insert into public.vendor_portal_settings (key, value)
 values ('banner', '{"enabled": false, "text": "", "color": "#1A5F9E", "pages": "all"}'::jsonb)
 on conflict (key) do nothing;
 
--- Sanity check
 select key, value, updated_at, updated_by_name from public.vendor_portal_settings;

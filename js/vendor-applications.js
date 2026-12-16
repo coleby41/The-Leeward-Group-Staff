@@ -1,18 +1,3 @@
-/* ===========================================================
-   VENDOR APPLICATIONS (pages/vendors.html › More Actions)
-
-   Companies that filled out the Vendor Portal's "New Vendor Portal Access
-   Request" form (vendor_applications, status 'pending'). Approving runs the
-   vendor-admin Edge Function, which creates the vendor (Companies) and its
-   contact, turns on the applicant's portal login as the account holder,
-   and emails them a sign-in link. Rejecting emails them (with the reason,
-   if one is given).
-
-   Needs vendors.approve_applications (sql/supabase-vendor-portal-setup.sql)
-   — the menu item stays hidden without it, and the database refuses too.
-   ?applications=1 (the link in the "New vendor application" notification)
-   opens this popup straight away.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -38,12 +23,11 @@
         return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
     }
 
-    let companies = [];          // existing vendors, for "merge into"
-    const mergeChoice = new Map(); // application id -> company id ("" = new vendor)
+    let companies = [];
+    const mergeChoice = new Map();
     const normName = v => String(v || "").toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
     const vendorId = id => `V-${String(id).padStart(4, "0")}`;
 
-    // A vendor already on file with the same name (legal or friendly). Name only.
     function nameMatch(app) {
         const names = [app.legal_name, app.friendly_name].map(normName).filter(Boolean);
         return companies.find(c => [c.Name, c.FriendlyName].map(normName).some(n => n && names.includes(n))) || null;
@@ -88,7 +72,7 @@
                 try {
                     const payload = error.context && typeof error.context.json === "function" ? await error.context.json() : null;
                     if (payload && payload.error) message = payload.error;
-                } catch (e) { /* keep the generic message */ }
+                } catch (e) {  }
                 return { error: message };
             }
             if (data && data.ok === false) return { error: data.error || "Something went wrong." };
@@ -97,8 +81,6 @@
             return { error: err && err.message ? err.message : "The vendor service didn't respond." };
         }
     }
-
-    /* ---------- load + render ---------- */
 
     async function load() {
         const { data, error } = await client()
@@ -154,7 +136,6 @@
         $("vendorAppDetailName").textContent = app.legal_name;
         const rows = [
             ["Friendly name", esc(app.friendly_name || "—")],
-            // Two-section request (2026-12-11): company details, where checks go, account holder.
             ...(app.business_type ? [["Business type", esc(BUSINESS_TYPES[app.business_type] || app.business_type)]] : []),
             ...(app.company_phone || app.company_email ? [["Company", esc([app.company_phone, app.company_email].filter(Boolean).join(" · "))]] : []),
             ...(app.website ? [["Website", esc(app.website)]] : []),
@@ -170,7 +151,6 @@
             ...(app.coi_expires_on ? [["COI expires", esc(new Date(`${app.coi_expires_on}T00:00:00`).toLocaleDateString("en-US"))]] : []),
             ["Language", app.language === "es" ? "Spanish" : "English"],
             ["Applied", esc(new Date(app.created_at).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }))],
-            // Terms of Use accepted on submit (2026-11-11); older applications have none.
             ["Terms of Use", app.terms_accepted_at
                 ? esc(`Accepted (version ${app.terms_version || "?"}) on ${new Date(app.terms_accepted_at).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}${app.terms_accepted_ip ? ` · IP ${app.terms_accepted_ip}` : ""}`)
                 : "Not recorded"],
@@ -183,7 +163,6 @@
     }
 
     async function viewW9(app) {
-        // In the portal's preview, never a new tab.
         window.FilePreview.open({
             name: `${app.legal_name || "Applicant"} - W-9.pdf`,
             kind: "pdf",
@@ -194,8 +173,6 @@
             },
         });
     }
-
-    /* ---------- open / close ---------- */
 
     async function open() {
         if (!can()) return;
@@ -232,8 +209,6 @@
         setMessage("");
     }
 
-    /* ---------- approve / reject ---------- */
-
     function setBusy(on) {
         busy = on;
         $("vendorAppApproveBtn").disabled = on;
@@ -255,9 +230,8 @@
         window.showToast?.(data.emailed ? `${done} — sign-in link sent` : `${done}, but the email didn't send`);
         if (!data.emailed) console.warn("Approval email failed:", data.email_error);
         await afterReview();
-        // New vendor: refresh the vendor list underneath.
         if (typeof window.initCompaniesPage === "function" && typeof loadCompanies === "function") {
-            try { await loadAllContacts(); await loadCompanies(); } catch (e) { /* the list refreshes on reload */ }
+            try { await loadAllContacts(); await loadCompanies(); } catch (e) {  }
         }
     }
 
@@ -266,7 +240,6 @@
         if (!app || busy) return;
         const box = $("vendorAppRejectBox");
         if (box.classList.contains("hidden")) {
-            // First click opens the reason box; the second click confirms.
             box.classList.remove("hidden");
             $("vendorAppRejectBtn").textContent = "Reject & Email Applicant";
             $("vendorAppApproveBtn").classList.add("hidden");
@@ -290,15 +263,12 @@
         render();
     }
 
-    /* ---------- wiring ---------- */
-
     async function start() {
         if (!window.supabaseClient) { setTimeout(start, 150); return; }
-        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) { /* ignore */ }
+        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) {  }
         if (window.Permissions) {
-            try { await window.Permissions.initPermissions(); } catch (e) { /* hasPermission fails open */ }
+            try { await window.Permissions.initPermissions(); } catch (e) {  }
         }
-        // More Actions › Vendor Portal Preview (2026-11-12): vendors.view_as_vendor only.
         const preview = $("vendorPreviewLink");
         if (preview) {
             const ok = Boolean(window.Permissions && window.Permissions.hasPermission("vendors.view_as_vendor"));
@@ -337,7 +307,6 @@
         });
         $("vendorAppRejectBtn").addEventListener("click", reject);
 
-        // Count on the menu item.
         if (await load()) updateCount();
 
         if (new URLSearchParams(window.location.search).get("applications") === "1") {

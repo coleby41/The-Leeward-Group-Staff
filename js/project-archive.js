@@ -1,27 +1,10 @@
-/* ===========================================================
-   PROJECT ARCHIVE OFFLOAD (pages/projects.html) — 2026-11-17
-
-   When a project has been archived for a year, IT and Super Admin see a
-   banner on its Overview: "ready to offload". Download project archive
-   builds ONE zip with everything in the project, to save on a hard drive:
-     Files/<01 Acquisition…>/<subfolder>/…  every Project Files file
-     Records/*.pdf                           the project's records, one PDF each
-     Archive summary.pdf                     what's inside + when
-   After the download, "I saved it" marks the project offloaded (nothing is
-   deleted — it stays in the portal).
-
-   The nightly notification to IT is sql/supabase-project-archive-offload.sql.
-=========================================================== */
 (function () {
     "use strict";
 
     const JSZIP_URL = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js";
     const YEAR_MS = 365 * 86400000;
-    // One WD My Passport Ultra 2TB (USB-C) per project — Coleby, 2026-11-17
     const DRIVE_URL = "https://a.co/d/09HtRtIx";
 
-    // Every kind of record → Records/<label>.pdf (Coleby: PDFs, no CSVs).
-    // cols: [column, heading, format]. Formats: date, money, yesno, pct, text.
     const RECORDS = [
         { table: "schedule_phases", label: "Timeline phases", cols: [["name", "Phase"], ["phase_type", "Type"], ["description", "Description"]] },
         { table: "schedule_tasks", label: "Timeline", landscape: true, cols: [["name", "Task"], ["item_type", "Type"], ["start_date", "Start", "date"], ["end_date", "End", "date"], ["plan_end_date", "Planned end", "date"], ["status", "Status"], ["progress_percent", "Done", "pct"], ["assigned_user_name", "Assigned to"], ["contractor_name", "Contractor"]] },
@@ -39,7 +22,6 @@
         { table: "project_todo_items", label: "To-do items", cols: [["title", "Item"], ["created_by_name", "Added by"], ["created_at", "Added", "date"]] },
         { table: "project_members", label: "Project team", cols: [["staff_name", "Name"], ["role", "Role"], ["can_view_financials", "Sees financials", "yesno"]] },
         { table: "project_files", label: "File list", landscape: true, cols: [["folder", "Folder"], ["file_name", "File"], ["uploaded_by_name", "Uploaded by"], ["created_at", "Uploaded", "date"]] }
-        // (form submissions are filed into Project Files, so they come along with Files/)
     ];
 
     let project = null;
@@ -69,8 +51,6 @@
         });
     }
 
-    /* ---------- banner ---------- */
-
     function render() {
         const el = document.getElementById("povArchiveBanner");
         if (!el) return;
@@ -91,8 +71,6 @@
                    <button type="button" class="auth-button pov-btn" data-arch="download">${typeof window.showDirectoryPicker === "function" ? "Save to hard drive" : "Download project archive"}</button>
                </div>`;
     }
-
-    /* ---------- the zip ---------- */
 
     const PDFMAKE = "https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/pdfmake.min.js";
     const PDFMAKE_FONTS = "https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/vfs_fonts.js";
@@ -115,7 +93,7 @@
         if (kind === "money") return (Number(v) || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
         if (kind === "yesno") return v ? "Yes" : "No";
         if (kind === "pct") return `${Number(v) || 0}%`;
-        if (typeof v === "string") return v.replace(/_/g, (m, i, str) => (/^[a-z_]+$/.test(str) ? " " : m)); // not_started → not started
+        if (typeof v === "string") return v.replace(/_/g, (m, i, str) => (/^[a-z_]+$/.test(str) ? " " : m));
         return String(v);
     }
 
@@ -192,13 +170,10 @@
         if (el) el.textContent = text;
     }
 
-    // Gathers everything and hands each file to put(path, data) — a zip, or
-    // the hard drive itself (writeToDrive). Returns counts for the summary.
     async function collect(put) {
         const sb = window.supabaseClient;
         const problems = [];
 
-        // Records → Records/<label>.pdf
         const counts = [];
         setProgress("Exporting project info…");
         await put("Records/Project info.pdf", await projectInfoPdf(project));
@@ -238,7 +213,6 @@
             }
         }
 
-        // Files
         const { rows: files } = await fetchAll("project_files", "project_id", project.id);
         const used = new Set();
         let done = 0, bytes = 0;
@@ -249,7 +223,6 @@
                 const { data, error } = await sb.storage.from(f.bucket || "project-documents").download(f.storage_path);
                 if (error || !data) throw error || new Error("not found");
                 let path = `${folderFor(f)}/${safeName(f.file_name)}`;
-                // two files with the same name in one folder → "name (2).pdf"
                 for (let n = 2; used.has(path.toLowerCase()); n++) path = path.replace(/(\.[^./]+)?$/, ` (${n})$1`);
                 used.add(path.toLowerCase());
                 await put(path, data);
@@ -262,7 +235,7 @@
             try {
                 const res = await fetch(project.cover_photo_url);
                 if (res.ok) await put(`Files/Cover photo${(project.cover_photo_url.match(/\.[a-z0-9]+(?=$|\?)/i) || [".jpg"])[0]}`, await res.blob());
-            } catch (e) { /* cover photo is optional */ }
+            } catch (e) {  }
         }
 
         const p = profile();
@@ -290,12 +263,6 @@
             meta => setProgress(`Zipping… ${Math.round(meta.percent)}%`));
         return { ...res, blob };
     }
-
-    /* ---------- straight to the hard drive (Chrome / Edge) ----------
-       The File System Access API lets the page write into a folder the
-       person picks — the hard drive. Each file is written as soon as it
-       downloads, so nothing big is held in memory and there's no zip to
-       move afterwards. Safari / Firefox don't have it → zip fallback. */
 
     const canWriteToDrive = () => typeof window.showDirectoryPicker === "function";
     let driveHandle = null;
@@ -392,8 +359,6 @@
         });
         document.getElementById("povArchiveClose").addEventListener("click", () => document.getElementById("povArchiveOverlay").classList.add("hidden"));
         document.getElementById("povArchiveConfirm").addEventListener("click", markOffloaded);
-        // Step-by-step guide → pick the drive → write straight to it
-        // (zip download instead on browsers without folder access).
         const guide = document.getElementById("povDriveOverlay");
         let step = 0;
         const steps = () => [...guide.querySelectorAll("[data-guide-step]")];
@@ -422,7 +387,7 @@
             if (canWriteToDrive()) {
                 try { await pickDrive(); }
                 catch (e) {
-                    if (e && e.name === "AbortError") return; // closed the picker
+                    if (e && e.name === "AbortError") return;
                     document.getElementById("povGuideMsg").textContent = "That folder can't be used. Pick the hard drive itself, or a folder on it.";
                     return;
                 }
@@ -434,7 +399,6 @@
 
     window.addEventListener("project-shell:ready", e => {
         project = e.detail && e.detail.project;
-        // profile may arrive a beat after the project — retry briefly
         let tries = 0;
         (function tick() { render(); if (!profile() && tries++ < 25) setTimeout(tick, 200); })();
     });

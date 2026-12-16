@@ -1,23 +1,3 @@
-/* ===========================
-   SIDEBAR "NEEDS YOUR APPROVAL" BADGE — shared, every page that carries the
-   sidebar (see #accountActivityNavItem / #accountActivityNavBadge).
-
-   Shows a small red count badge on the Account Activity nav link whenever
-   the signed-in staff member is the assigned approver on one or more
-   incident reports still sitting in pending_approval — so it's visible
-   from anywhere in the app, not just after opening Account Activity itself.
-   Coleby: "can we add a notfcation to the side bar when there is a form
-   that needs aproving?"
-
-   Same "poll briefly for the profile/client to be ready" pattern used
-   elsewhere in this app (notifications.js, nav-access.js). This app
-   doesn't use Supabase Realtime anywhere, so there's no live push here
-   either -- this checks once on load, then again every
-   NAV_APPROVALS_POLL_MS while the page stays open, which is enough for a
-   sidebar count (the same report also refreshes instantly whenever you
-   land on Account Activity itself, which loads its own copy of this data).
-=========================== */
-
 const NAV_APPROVALS_POLL_MS = 60000;
 
 function navApprovalsGetProfile() {
@@ -54,9 +34,6 @@ async function loadNavApprovalsBadge() {
         .eq("status", "pending_approval");
 
     if (error) {
-        // incident_reports most likely doesn't exist yet on this install
-        // (the SQL migration hasn't been run) -- fail quiet and just leave
-        // the badge hidden, same fail-open spirit as nav-access.js.
         console.warn("nav-approvals-badge: couldn't load pending-approval count:", error);
         return;
     }

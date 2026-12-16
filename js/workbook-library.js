@@ -1,15 +1,8 @@
-/* ===========================
-   EXCEL WORKBOOK LIBRARY
-   Requires: window.supabaseClient (supabase-auth.js), XLSX (SheetJS)
-=========================== */
-
 const WORKBOOKS_BUCKET = "workbooks";
 const WORKBOOKS_TABLE = "workbooks";
 
 let workbookRecords = [];
 let editingWorkbookRecord = null;
-
-/* ---------- helpers ---------- */
 
 function escapeHtml(str) {
     const d = document.createElement("div");
@@ -45,12 +38,6 @@ function fileExtension(fileName) {
     return parts.length > 1 ? parts.pop().toLowerCase() : "";
 }
 
-// Supabase Storage rejects object keys containing spaces, unicode, or other
-// "unsafe" characters (e.g. Mac screenshot names like
-// "Screenshot 2026-07-27 at 2.54.57 PM.png", which include a narrow
-// no-break space before "PM") with a 400 "Invalid key" error. Build storage
-// paths from a sanitized version of the filename; the original filename is
-// kept separately (workbooks.file_name) for display/download.
 function sanitizeForStorageKey(fileName) {
     const lastDot = fileName.lastIndexOf(".");
     const base = lastDot > 0 ? fileName.slice(0, lastDot) : fileName;
@@ -58,10 +45,10 @@ function sanitizeForStorageKey(fileName) {
 
     const safeBase = base
         .normalize("NFKD")
-        .replace(/[̀-ͯ]/g, "")    // strip accents (post-normalize diacritic marks)
-        .replace(/[^\w.-]+/g, "-")          // anything not a-z/0-9/_/./- becomes "-"
-        .replace(/-+/g, "-")                // collapse repeated dashes
-        .replace(/^-+|-+$/g, "")            // trim leading/trailing dashes
+        .replace(/[̀-ͯ]/g, "")
+        .replace(/[^\w.-]+/g, "-")
+        .replace(/-+/g, "-")
+        .replace(/^-+|-+$/g, "")
         || "file";
 
     const safeExt = ext.replace(/[^\w]+/g, "").toLowerCase();
@@ -75,7 +62,7 @@ function workbooksCan(permissionKey) {
 
 async function applyWorkbookPermissionsToUI() {
     if (window.Permissions) {
-        try { await window.Permissions.initPermissions(); } catch { /* hasPermission() fails open regardless */ }
+        try { await window.Permissions.initPermissions(); } catch {  }
     }
     const addBtn = document.getElementById("addWorkbookBtn");
     if (addBtn) addBtn.classList.toggle("hidden", !workbooksCan("workbooks.add"));
@@ -91,8 +78,6 @@ function showPageMessage(text, type) {
         setTimeout(() => { el.style.display = "none"; }, 4000);
     }
 }
-
-/* ---------- loading + rendering ---------- */
 
 async function loadWorkbooks() {
     const loadingEl = document.getElementById("workbookLoadingState");
@@ -159,11 +144,6 @@ function buildWorkbookCard(record) {
     card.className = "workbook-card";
     card.dataset.id = record.id;
 
-    // record.cover_url is optional now (Add Workbook no longer requires a
-    // cover image) -- when there isn't one, leave the inline style off
-    // entirely rather than emitting background-image:url(''), and
-    // .workbook-cover's own background-color + the gradient overlay below
-    // still give the card a presentable plain cover.
     const coverStyle = record.cover_url ? ` style="background-image:url('${escapeHtml(record.cover_url)}')"` : "";
 
     card.innerHTML = `
@@ -198,8 +178,6 @@ function buildWorkbookCard(record) {
     return card;
 }
 
-/* ---------- upload / edit modal ---------- */
-
 function openUploadModal() {
     openWorkbookModal(null);
 }
@@ -209,11 +187,6 @@ function openEditWorkbookModal(record) {
 }
 
 function openWorkbookModal(record) {
-    // Defense in depth -- the entry points (addWorkbookBtn, the per-card edit
-    // button) are already hidden by applyWorkbookPermissionsToUI()/
-    // buildWorkbookCard() when the relevant permission is missing, so this
-    // silently no-ops rather than trying to show an error against a modal
-    // that isn't open yet.
     if (!workbooksCan(record ? "workbooks.edit" : "workbooks.add")) return;
 
     const overlay = document.getElementById("uploadModalOverlay");
@@ -254,10 +227,6 @@ function openWorkbookModal(record) {
         if (subtitleEl) subtitleEl.textContent = "Upload the Excel file. A cover image is optional — everything else is filled in automatically.";
         if (idInput) idInput.value = "";
         if (uploaderInput) uploaderInput.value = getCurrentStaffName();
-        // Cover image is optional even when adding -- only the Excel file
-        // itself is required. See handleUploadSubmit's missingRequiredField
-        // check and the cover-upload block below it for the other half of
-        // this.
         if (coverInput) coverInput.required = false;
         if (fileInput) fileInput.required = true;
         if (coverExistingNote) coverExistingNote.style.display = "none";
@@ -275,11 +244,6 @@ function closeUploadModal() {
     document.body.classList.remove("popup-active");
 }
 
-/* ---------- delete ---------- */
-
-// Typing the workbook's own title to confirm (same pattern used for project
-// deletion) -- cheap insurance against a one-click delete landing on the
-// wrong workbook, which is otherwise unrecoverable.
 function deleteWorkbookConfirmNameMatches() {
     const expected = (editingWorkbookRecord && editingWorkbookRecord.title) || "";
     const typed = document.getElementById("deleteWorkbookConfirmNameInput").value;
@@ -473,11 +437,6 @@ async function handleUploadSubmit(event) {
             payload.cover_path = coverPath;
             payload.cover_url = window.supabaseClient.storage.from(WORKBOOKS_BUCKET).getPublicUrl(coverPath).data.publicUrl;
         }
-        // No "else" branch when adding without a cover file -- cover image
-        // is optional now, so payload.cover_path/cover_url are simply left
-        // unset and the workbook card falls back to its plain gradient
-        // cover (see buildWorkbookCard). Editing without a new cover file
-        // already left the existing cover untouched the same way.
 
         if (workbookFile) {
             const filePath = `files/${id}-${sanitizeForStorageKey(workbookFile.name)}`;
@@ -543,8 +502,6 @@ function handleCoverInputChange(event) {
     img.src = URL.createObjectURL(file);
     wrap.style.display = "block";
 }
-
-/* ---------- preview modal (SheetJS) ---------- */
 
 async function openPreviewModal(record) {
     const overlay = document.getElementById("previewModalOverlay");
@@ -620,8 +577,6 @@ function closePreviewModal() {
     document.getElementById("previewModalOverlay")?.classList.add("hidden");
     document.body.classList.remove("popup-active");
 }
-
-/* ---------- wire up ---------- */
 
 window.addEventListener("DOMContentLoaded", function () {
     loadWorkbooks();

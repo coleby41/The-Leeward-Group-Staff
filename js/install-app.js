@@ -1,28 +1,7 @@
-/* ===========================
-   INSTALL APP BUTTON (phones only)
-
-   Any element with a `data-install-app` attribute becomes an "Install the
-   app" button. It only shows on phone-width screens, and only when the
-   portal isn't already running as the installed home-screen app.
-
-   - Android / Chrome: the browser's own install prompt (one tap). Chrome
-     only offers it once the site qualifies (manifest.webmanifest + icons),
-     so the button stays hidden until the `beforeinstallprompt` event says
-     it can be installed.
-   - iPhone / iPad: Apple doesn't let websites install themselves, so the
-     button opens a short "Share -> Add to Home Screen" guide instead.
-
-   Loaded on login.html and every page with the sidebar. js/mobile-app.js
-   adds the same button to the More menu via window.LeewardInstall.
-
-   The Dashboard also gets a closable banner at the top (see
-   updateBanner()). Once closed it stays closed on that device
-   (localStorage), so it never nags.
-=========================== */
 (function () {
     "use strict";
 
-    var deferredPrompt = null; // Android/Chrome's saved install prompt
+    var deferredPrompt = null;
     var installed = false;
 
     var ua = navigator.userAgent || "";
@@ -41,16 +20,12 @@
         return !!deferredPrompt || isIOS;
     }
 
-    // Get the App page (pages/get-app.html): its button is
-    // data-install-app="any" and also works on computers (Edge/Chrome
-    // one-click install), not just phones.
     function availableAnyWidth() {
         if (installed || isStandalone()) return false;
         return !!deferredPrompt || isIOS;
     }
 
     function refresh() {
-        // Hides "Get the App" links (.get-app-link) inside the installed app.
         document.documentElement.classList.toggle("is-installed-app", installed || isStandalone());
         var show = available();
         var showAny = availableAnyWidth();
@@ -60,8 +35,6 @@
         updateBanner(show);
         document.dispatchEvent(new CustomEvent("leeward-install:change"));
     }
-
-    /* ---------- Dashboard banner ---------- */
 
     var BANNER_DISMISSED_KEY = "installBannerDismissed";
     var banner = null;
@@ -110,7 +83,7 @@
     }
 
     window.addEventListener("beforeinstallprompt", function (event) {
-        event.preventDefault(); // keep it for our button instead of Chrome's mini-bar
+        event.preventDefault();
         deferredPrompt = event;
         refresh();
     });
@@ -126,19 +99,17 @@
     async function install() {
         if (deferredPrompt) {
             var prompt = deferredPrompt;
-            deferredPrompt = null; // a prompt can only be used once
+            deferredPrompt = null;
             prompt.prompt();
             try {
                 var choice = await prompt.userChoice;
                 if (choice && choice.outcome === "accepted") installed = true;
-            } catch (e) { /* dismissed */ }
+            } catch (e) {  }
             refresh();
             return;
         }
         if (isIOS) openIosGuide();
     }
-
-    /* ---------- iPhone guide ---------- */
 
     var SHARE_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
     var ADD_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>';
@@ -172,7 +143,6 @@
             });
             document.body.appendChild(guide);
         }
-        // Next frame, so the slide-up transition runs.
         requestAnimationFrame(function () { guide.classList.add("is-open"); });
         document.body.classList.add("install-guide-open");
     }

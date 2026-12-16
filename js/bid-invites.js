@@ -1,41 +1,3 @@
-/* ===========================================================
-   BID INVITES (beta) — Vendors page wizard
-   More Actions › Generate A Invite Bid
-
-   First page: two cards (same look as Generate A Report) —
-           "Start A New Invite Bid" runs the 3 steps below;
-           "Continue With An Invite" shows a card for every invite that was
-           started but not sent yet (bid_packages.status = 'draft') and
-           reopens it where it was left.
-           "Save Draft" (steps 1–3) saves the invite as a draft. A draft has
-           no bid_invites rows — the picked vendors are kept in
-           bid_packages.draft_vendors — so vendors, reminders and the
-           project's Bid Invites tab never see it.
-           An invite belongs to a project (one bid_packages row); the
-           vendors are just who it's sent to (bid_invites rows).
-
-   Step 1  Bid details: project, package name, trade tag, scope, dates,
-           contact person (who vendors' questions go to), plans & specs (picked
-           from the project's files or uploaded — uploads are saved to the
-           project in 05 Contracts & Procurement › Bids).
-   Step 2  Pick vendors: the trade tag pre-selects matching vendors. Only
-           Approved vendors (same rule as the vendor cards' Status chip,
-           missingVendorRequirements() in companies.js) with a contact
-           email can be picked.
-   Step 3  Review & send: the real email (rendered by the bid-invites Edge
-           Function), reminder settings, Send.
-
-   Saving: bid_packages + bid_package_files + bid_invites rows (see
-   sql/supabase-bid-invites-setup.sql), then the bid-invites Edge
-   Function emails each vendor. Responses, logged bids and awarding live
-   on the project's Bid Invites tab (pages/project-bid-invites.html).
-
-   Opens automatically with ?invite=1&project=<id> (the "+ New Invite"
-   button on a project's Bid Invites tab links here that way).
-
-   Uses companies.js's already-loaded vendor data (allCompanies, tags,
-   contacts) and its approval rule, so it always agrees with the cards.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -51,17 +13,15 @@
 
     let step = 1;
     let projects = [];
-    let projectFiles = [];          // this project's project_files rows (for the picker)
-    let chosenFiles = [];           // [{ kind: "project", file }, { kind: "upload", file: File, key }]
-    let tagFilters = [];            // vendor_tags ids
-    let selected = new Map();       // company id (string) -> contact id (string)
-    let autoSelectedForTag = null;  // so going back/forward doesn't re-tick vendors you un-ticked
+    let projectFiles = [];
+    let chosenFiles = [];
+    let tagFilters = [];
+    let selected = new Map();
+    let autoSelectedForTag = null;
     let sending = false;
     let doneProjectId = null;
-    let draftId = null;             // bid_packages id when this invite has been saved as a draft
-    let drafts = [];                // draft bid_packages rows for the Continue cards
-
-    /* ---------- small helpers ---------- */
+    let draftId = null;
+    let drafts = [];
 
     function esc(str) {
         const d = document.createElement("div");
@@ -113,7 +73,6 @@
         return [project.site_address, cityState, project.site_zip].filter(Boolean).join(" ").trim();
     }
 
-    // "2026-10-30" + "14:00" in the browser's time zone → ISO string.
     function toIso(dateStr, timeStr) {
         if (!dateStr) return null;
         const d = new Date(`${dateStr}T${timeStr || "00:00"}`);
@@ -126,8 +85,6 @@
         return Number.isNaN(d.getTime()) ? null : d.toISOString();
     }
 
-    // Calls the bid-invites Edge Function and always comes back with
-    // { data } or { error: "readable message" }.
     async function callBidFunction(body) {
         try {
             const { data, error } = await client().functions.invoke("bid-invites", { body });
@@ -136,7 +93,7 @@
                 try {
                     const payload = error.context && typeof error.context.json === "function" ? await error.context.json() : null;
                     if (payload && payload.error) message = payload.error;
-                } catch (e) { /* keep the generic message */ }
+                } catch (e) {  }
                 return { error: message };
             }
             if (data && data.ok === false) return { error: data.error || "Something went wrong." };
@@ -146,21 +103,15 @@
         }
     }
 
-    /* ---------- open / close ---------- */
-
-    /* ---------- What vendors price (Bid Leveling, 2026-11-24) ----------
-       cost codes (bid_cost_codes) x building types / sections (bid_areas of
-       the chosen project). Saved on the package as cost_codes + area_ids.
-       Nothing picked = the old single-total invite. */
-    let costCodes = null;          // bid_cost_codes rows, loaded once (null = table missing)
-    let projectAreas = [];         // bid_areas for the chosen project
+    let costCodes = null;
+    let projectAreas = [];
     let pickedCodes = new Set();
     let pickedAreas = new Set();
 
     async function loadCostCodes() {
         if (costCodes) return;
         const { data, error } = await client().from("bid_cost_codes").select("code, description, division_code, division_name, sort_order").eq("active", true).order("sort_order");
-        if (error) { costCodes = []; $("bidPriceLines").classList.add("hidden"); return; } // SQL not run yet
+        if (error) { costCodes = []; $("bidPriceLines").classList.add("hidden"); return; }
         costCodes = data || [];
         $("bidPriceLines").classList.remove("hidden");
         renderCodes();
@@ -232,7 +183,6 @@
         $("bidRemindNoResponse").checked = true;
         $("bidRemindBeforeDue").checked = true;
 
-        // Contact person: whoever sent the last invite from this browser, else you.
         let saved = null;
         try { saved = JSON.parse(localStorage.getItem(CONTACT_STORAGE_KEY) || "null"); } catch (e) { saved = null; }
         $("bidContactName").value = (saved && saved.name) || staffName();
@@ -248,7 +198,6 @@
         resetForm();
         $("bidInviteOverlay").classList.remove("hidden");
         document.body.classList.add("popup-active");
-        // The project tab's "+ New Invite" link skips the first page.
         showStep(preselectProjectId ? 1 : "start");
 
         await Promise.all([loadProjects(), ensureVendorData(), loadCostCodes()]);
@@ -260,8 +209,6 @@
             onProjectChange();
         }
     }
-
-    /* ---------- first page + Continue With An Invite (drafts) ---------- */
 
     function startNew() {
         resetForm();
@@ -281,7 +228,6 @@
         return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
     }
 
-    // ISO -> values for <input type="date">, "time" and "datetime-local" (local time).
     function isoToLocalParts(iso) {
         if (!iso) return { date: "", time: "", local: "" };
         const d = new Date(iso);
@@ -337,7 +283,6 @@
         }).join("");
     }
 
-    // Delete takes two clicks (no browser confirm dialog).
     async function deleteDraft(btn) {
         if (btn.dataset.armed !== "1") {
             btn.dataset.armed = "1";
@@ -346,7 +291,6 @@
             return;
         }
         const id = btn.dataset.deleteDraft;
-        // Files stay in the project; only the draft (and its file links) goes.
         const { error } = await client().from("bid_packages").delete().eq("id", id).eq("status", "draft");
         if (error) { setMessage(`Couldn't delete the draft: ${error.message}`, "error"); return; }
         drafts = drafts.filter(d => String(d.id) !== String(id));
@@ -369,7 +313,7 @@
 
         draftId = pkg.id;
         $("bidProjectSelect").value = String(pkg.project_id);
-        await onProjectChange(); // loads the project's files for the picker
+        await onProjectChange();
         chosenFiles = (filesRes.data || []).filter(r => r.project_files).map(r => ({ kind: "project", file: r.project_files }));
 
         $("bidPackageName").value = pkg.name || "";
@@ -396,13 +340,11 @@
         $("bidRemindNoResponse").checked = pkg.remind_no_response !== false;
         $("bidRemindBeforeDue").checked = pkg.remind_before_due !== false;
 
-        // Picked vendors — skip any that were deleted since.
         selected = new Map();
         (Array.isArray(pkg.draft_vendors) ? pkg.draft_vendors : []).forEach(v => {
             const id = String(v.company_id);
             if (vendors().some(c => String(c.id) === id)) selected.set(id, String(v.contact_id || ""));
         });
-        // Don't re-tick vendors for the trade tag; the draft already has its picks.
         autoSelectedForTag = $("bidTradeTag").value;
 
         renderFiles();
@@ -417,8 +359,6 @@
     }
 
     async function ensureVendorData() {
-        // companies.js loads these on page start; if the wizard is opened
-        // before that finished, wait for it rather than loading twice.
         for (let i = 0; i < 50 && (!vendors().length || !categories().length); i++) {
             await new Promise(r => setTimeout(r, 120));
         }
@@ -426,12 +366,9 @@
 
     async function loadProjects() {
         const select = $("bidProjectSelect");
-        // Read the projects table itself (like the Incident Report form does):
-        // the projects_overview view doesn't include project_code.
         const query = cols => client().from("projects").select(cols).order("name", { ascending: true });
         let { data, error } = await query("id, name, project_code, site_address, site_city, site_state, site_zip, is_active");
         if (error && error.code === "42703") {
-            // Older database without project_code — still list the projects.
             ({ data, error } = await query("id, name, site_address, site_city, site_state, site_zip, is_active"));
         }
         if (error) {
@@ -460,9 +397,6 @@
         return projects.find(p => String(p.id) === String(id)) || null;
     }
 
-    // Step 1's COI Template box (js/coi-template.js, 2026-11-10): post it now so
-    // the project is ready when this invite is awarded. A fresh element per
-    // project so each mount has its own listeners.
     function renderWizardTemplate(project) {
         const slot = $("bidCoiTemplateSlot");
         if (!slot) return;
@@ -483,8 +417,7 @@
     async function onProjectChange() {
         const project = currentProject();
         renderWizardTemplate(project);
-        loadAreas(project); // background
-        // Files picked from the previous project don't belong to this one.
+        loadAreas(project);
         chosenFiles = chosenFiles.filter(f => f.kind === "upload");
         renderFiles();
         $("bidFilePicker").classList.add("hidden");
@@ -503,8 +436,6 @@
         if (String($("bidProjectSelect").value) === String(project.id)) projectFiles = data || [];
         renderFilePicker();
     }
-
-    /* ---------- step 1: files ---------- */
 
     function folderLabel(file) {
         const PF = window.ProjectFields;
@@ -550,8 +481,6 @@
             </label>`).join("");
     }
 
-    /* ---------- step 2: vendors ---------- */
-
     function tagName(tagId) {
         const tag = tags().find(t => String(t.id) === String(tagId));
         return tag ? tag.name : "Tag";
@@ -569,7 +498,6 @@
         $("bidAddTagSelect").innerHTML = `<option value="">+ Filter by tag</option>${groups}`;
     }
 
-    // Approved + has an email contact = can be invited.
     function vendorState(company) {
         const missing = vendorMissing(company);
         if (missing.length) return { ok: false, label: "Not Approved", detail: `Missing: ${missing.join(", ")}` };
@@ -581,12 +509,11 @@
         const q = $("bidVendorSearch").value.trim().toLowerCase();
         return vendors().filter(company => {
             const id = String(company.id);
-            if (selected.has(id)) return true; // never hide something that's ticked
+            if (selected.has(id)) return true;
             const companyTagIds = vendorTags(company.id).map(t => String(t.id));
             const tagOk = !tagFilters.length || tagFilters.some(t => companyTagIds.includes(t));
             if (q) {
                 const hay = [company.Name, ...vendorTags(company.id).map(t => t.name), ...vendorContacts(company.id).map(c => `${c.Name || ""} ${c.Email || ""}`)].join(" ").toLowerCase();
-                // A search looks across every vendor, not just the tag filter.
                 return hay.includes(q);
             }
             return tagOk;
@@ -646,8 +573,6 @@
 
     function enterVendorStep() {
         const trade = $("bidTradeTag").value;
-        // First time here with this trade tag: filter by it and tick every
-        // vendor that can be invited.
         if (autoSelectedForTag !== trade) {
             autoSelectedForTag = trade;
             if (trade) {
@@ -663,8 +588,6 @@
         renderTagFilters();
         renderVendors();
     }
-
-    /* ---------- step 3: review ---------- */
 
     function draft() {
         const project = currentProject();
@@ -727,8 +650,6 @@
         if (data.subject) $("bidPreviewSubject").textContent = data.subject;
         frame.srcdoc = data.html;
     }
-
-    /* ---------- validation + navigation ---------- */
 
     function validateStep1() {
         const d = draft();
@@ -805,11 +726,9 @@
         else if (step === 3) { showStep(2); renderTagFilters(); renderVendors(); }
     }
 
-    /* ---------- send ---------- */
-
     async function uploadNewFiles(project) {
         const uploads = chosenFiles.filter(f => f.kind === "upload");
-        const created = []; // { projectFileId, path }
+        const created = [];
         for (const f of uploads) {
             const path = await window.ProjectFields.uploadFile(project.id, f.file, null, { pathSegments: [BIDS_CATEGORY, BIDS_SUBFOLDER] });
             const { data, error } = await client().from("project_files").insert({
@@ -868,8 +787,6 @@
             ...draft(),
             trade_tag_id: tradeTagId,
             trade_tag_name: tradeTagId ? tagName(tradeTagId) : null,
-            // What vendors price (Bid Leveling). Null = one total, the old way.
-            // Only sent once supabase-bid-leveling-setup.sql has added the columns.
             ...(costCodes && costCodes.length ? {
                 cost_codes: pickedCodes.size && pickedAreas.size ? Array.from(pickedCodes) : null,
                 area_ids: pickedCodes.size && pickedAreas.size ? Array.from(pickedAreas) : null,
@@ -877,15 +794,12 @@
             remind_no_response: $("bidRemindNoResponse").checked,
             remind_before_due: $("bidRemindBeforeDue").checked,
             status,
-            // Drafts keep the picked vendors here; sent invites use bid_invites rows.
             draft_vendors: status === "draft"
                 ? Array.from(selected.entries()).map(([company_id, contact_id]) => ({ company_id, contact_id }))
                 : null,
         };
     }
 
-    // Writes the bid_packages row (insert, or update the draft) and its file
-    // links. Fills `out` as it goes so a failure can be cleaned up.
     async function savePackage(status, project, out) {
         out.uploaded = await uploadNewFiles(project);
         const row = packageRow(status);
@@ -937,7 +851,6 @@
             return;
         }
         draftId = out.id;
-        // Uploaded files now live in the project — treat them as project files from here on.
         const uploads = chosenFiles.filter(f => f.kind === "upload");
         chosenFiles = chosenFiles.filter(f => f.kind === "project").concat(
             uploads.map((f, i) => ({ kind: "project", file: { id: out.uploaded[i].projectFileId, file_name: f.file.name, category: BIDS_CATEGORY, subfolder: BIDS_SUBFOLDER } }))
@@ -968,7 +881,6 @@
         let packageId = null;
         const out = {};
         try {
-            // A draft becomes a real (open) invite; otherwise a new one is made.
             await savePackage("open", project, out);
             packageId = out.id;
 
@@ -985,7 +897,6 @@
             if (out.inserted) {
                 await cleanup(out.id, out.uploaded || []);
             } else {
-                // Was a draft: put it back as a draft, drop only this attempt's uploads.
                 if (draftId) await client().from("bid_packages").update({ status: "draft", draft_vendors: packageRow("draft").draft_vendors }).eq("id", draftId).then(() => {}, () => {});
                 await cleanup(null, out.uploaded || []);
             }
@@ -998,15 +909,13 @@
 
         try {
             localStorage.setItem(CONTACT_STORAGE_KEY, JSON.stringify({ name: d.contact_name, email: d.contact_email, phone: d.contact_phone }));
-        } catch (e) { /* best effort */ }
+        } catch (e) {  }
 
         setMessage(`Emailing ${invites.length} vendor${invites.length === 1 ? "" : "s"}…`, "");
         const { data, error } = await callBidFunction({ action: "send", package_id: packageId });
         sending = false;
         finishSend(project.id, d.name, data, error);
     }
-
-    /* ---------- wiring ---------- */
 
     function wire() {
         const openBtn = $("inviteBidBtn");
@@ -1107,7 +1016,6 @@
             } else if (contactFor && selected.has(contactFor)) {
                 selected.set(contactFor, e.target.value);
             } else if (contactFor) {
-                // Picking a contact on an unticked row ticks it.
                 selected.set(contactFor, e.target.value);
                 renderVendors();
             }
@@ -1130,23 +1038,18 @@
 
     async function applyPermission() {
         if (window.Permissions) {
-            try { await window.Permissions.initPermissions(); } catch (e) { /* hasPermission fails open */ }
+            try { await window.Permissions.initPermissions(); } catch (e) {  }
         }
         const allowed = can(SEND_PERMISSION);
-        // The menu item was removed 2026-11-27 (invites go out from the
-        // project's Bids tab now); keep it hidden.
 
-        // Deep link from a project's Bid Invites tab: ?invite=1&project=<id>
         const params = new URLSearchParams(window.location.search);
         if (allowed && params.get("invite") === "1") {
             const projectId = params.get("project");
-            // Old links: send them to the project's Bids tab instead.
             if (projectId) { window.location.replace(`/pages/project-bids.html?id=${encodeURIComponent(projectId)}`); return; }
             history.replaceState(null, "", window.location.pathname);
         }
     }
 
-    // Permissions load after the profile does; wait for both like the rest of the page.
     function start() {
         if (!window.supabaseClient) { setTimeout(start, 150); return; }
         const profileReady = window.supabaseInitialProfilePromise || Promise.resolve();

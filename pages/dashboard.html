@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css?v=20261119c">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -144,7 +142,6 @@
 
 
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -448,13 +445,6 @@
 
 <main class="main-content hm-main">
 
-    <!-- ===========================================================
-         HOME — redesigned 2026-11-18 ("Leeward Portal Redesign" › Home).
-         Greeting, one liquid-glass "today" bar, then plain lists (no cards).
-         The lists are still filled by the same js/dashboard/*.js files —
-         every element id they look for is unchanged.
-    ============================================================ -->
-
     <div class="hm-head">
         <div>
             <p class="hm-date" id="homeDate">&nbsp;</p>
@@ -558,7 +548,6 @@
 </main>
 
 
-<!-- Forecast — same Open-Meteo data and spot as the Home weather (js/dashboard/home-weather.js), 2026-11-18 -->
 <div class="popup-overlay hidden hm-blur-overlay" id="weatherForecastSheet">
     <div class="popup hm-forecast" role="dialog" aria-modal="true" aria-labelledby="wfTitle">
         <span class="hm-sheen" aria-hidden="true"></span>
@@ -612,7 +601,6 @@
     </div>
 </div>
 
-<!-- New task — phone-only bottom sheet (js/dashboard/home-tasks.js), 2026-11-18 -->
 <div class="popup-overlay hidden hm-blur-overlay" id="homeTaskSheet">
     <div class="popup hm-task-sheet" role="dialog" aria-modal="true" aria-labelledby="homeTaskSheetTitle">
         <button type="button" class="sheet-close" id="homeTaskSheetClose" aria-label="Close">&times;</button>
@@ -642,7 +630,6 @@
                 <button type="button" class="hm-chip" data-due="week">Next week</button>
                 <span class="hm-chip hm-chip--date" data-due="custom">
                     <span id="homeTaskSheetDateLabel">Custom date</span>
-                    <!-- The real date field sits invisibly on top of the button, so a tap opens the phone's own calendar. -->
                     <input type="date" id="homeTaskSheetDate" aria-label="Custom due date">
                 </span>
             </div>
@@ -661,10 +648,6 @@
 
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -705,7 +688,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="/js/paint-cache.js"></script>
@@ -727,8 +709,6 @@
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
 
-<!-- New dashboard card scripts — none of the files above were modified.
-     dashboard-shared.js must load first; the rest can be in any order. -->
 <script src="/js/dashboard/dashboard.js"></script>
 <script src="/js/dashboard/home-tasks.js"></script>
 <script src="/js/dashboard/quicklinks.js"></script>
@@ -742,11 +722,6 @@
 
 
 <script>
-
-
-/* ===========================
-   SIGN OUT -- MOVED TO ITS OWN FILE
-=========================== */
 
 
 const signOutButton =
@@ -778,11 +753,6 @@ if (signOutButton) {
 
 
 
-/* ===========================
-   ELEMENTS -
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
@@ -804,11 +774,6 @@ const brandInitials =
 
 
 
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
-
-
 function updateStaffName(profile) {
 
 
@@ -824,9 +789,6 @@ function updateStaffName(profile) {
 
 
 
-    // Update only the text
-    // so the bell does not disappear
-
     if (userNameElement) {
 
         userNameElement.textContent = name;
@@ -839,7 +801,6 @@ function updateStaffName(profile) {
 
     if (welcomeHeading) {
 
-        // Home redesign 2026-11-18: time-of-day greeting, first name.
         const hour = new Date().getHours();
         const part = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
         welcomeHeading.textContent =
@@ -929,11 +890,6 @@ function updateStaffName(profile) {
 
 
 
-/* ===========================
-   NAV ACCESS
-=========================== */
-
-
 function updateNavAccess(profile) {
 
 
@@ -964,8 +920,6 @@ function updateNavAccess(profile) {
         document.getElementById("payrollToolsNavItem");
 
 
-    // Payroll Tools is visible to the Office and Accounting
-    // workgroups only (see permissions matrix).
     const shouldShowPayrollTools =
         window.isSupabaseUserInGroup
 
@@ -995,11 +949,6 @@ function updateNavAccess(profile) {
 
 
 
-
-
-/* ===========================
-   LOAD PROFILE
-=========================== */
 
 
 const storedProfile =
@@ -1060,10 +1009,6 @@ window.addEventListener("DOMContentLoaded", function() {
 
 
     }
-
-
-    // Notifications are now handled by the shared notifications.js
-    // (loaded via <script src> below), which self-initializes.
 
 
 });

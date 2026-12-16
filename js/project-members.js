@@ -1,25 +1,3 @@
-/* ===========================
-   PROJECT MEMBERS (pages/project-home.html)
-   Right-click a project card -> "Project Members" popup. Add staff to that
-   one project, set their per-project role, toggle financial visibility, or
-   remove them. Reads/writes public.project_members (see
-   sql/supabase-auth-rearchitecture-schema.sql) -- that table existed since
-   the security re-architecture but nothing in the app ever managed it.
-
-   project_members.user_id is the AUTH user id (auth.users), not
-   staff_users.id, so staff are matched up via staff_users.auth_user_id.
-   Staff without an auth_user_id (never migrated to Supabase Auth) can't be
-   added and are left out of the picker.
-
-   Who can edit: Super Admin, IT, or anyone who is a project_admin on THIS
-   project. Everyone else can open it read-only. This is a UI gate only --
-   the project_members RLS policies are open to every signed-in staff member
-   (supabase-flatten-project-permissions-to-all-staff.sql), same as every
-   other project table right now.
-
-   Popup markup is injected here (not in project-home.html) so this whole
-   feature lives in one file. Self-initializing; loaded after projects-page.js.
-=========================== */
 (function () {
     const PM_ROLES = [
         { key: "project_admin",   label: "Project Admin",   desc: "Full control, including managing members" },
@@ -31,8 +9,8 @@
     const roleLabel = key => (PM_ROLES.find(r => r.key === key) || {}).label || key;
 
     let pmProjectId = null;
-    let pmMembers = [];      // project_members rows for the open project
-    let pmStaff = [];        // active staff_users with an auth_user_id
+    let pmMembers = [];
+    let pmStaff = [];
     let pmCanEdit = false;
 
     function esc(str) {
@@ -52,8 +30,6 @@
         if (!w.length) return "?";
         return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : w[0].slice(0, 2)).toUpperCase();
     }
-
-    /* ---------- markup ---------- */
 
     function ensurePopup() {
         if (document.getElementById("projectMembersOverlay")) return;
@@ -109,7 +85,6 @@
             if (e.key === "Escape" && !overlay.classList.contains("hidden")) closePopup();
         });
 
-        // One delegated listener for every row control.
         document.getElementById("pmList").addEventListener("change", e => {
             const row = e.target.closest("[data-member-id]");
             if (!row) return;
@@ -129,8 +104,6 @@
         el.classList.toggle("error", !!isError);
     }
 
-    /* ---------- open / close ---------- */
-
     async function openPopup(projectId, projectName) {
         ensurePopup();
         pmProjectId = projectId;
@@ -149,8 +122,6 @@
         document.body.classList.remove("popup-active");
         pmProjectId = null;
     }
-
-    /* ---------- data ---------- */
 
     async function loadData() {
         const client = window.supabaseClient;
@@ -176,7 +147,6 @@
         pmMembers = membersRes.data || [];
         pmStaff = (staffRes.data || []).filter(s => s.auth_user_id && s.active !== false);
 
-        // Edit rights: Super Admin / IT org-wide, or project_admin on this project.
         const profile = getProfile();
         const inGroup = g => window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, g) : false;
         const myMembership = pmMembers.find(m => m.user_id === profile?.auth_user_id);
@@ -185,8 +155,6 @@
         render();
         loadSettings();
     }
-
-    /* ---------- project settings: who can edit/delete invoices ---------- */
 
     let pmInvoiceRoles = null;
 
@@ -249,7 +217,6 @@
         document.getElementById("pmReadOnlyNote").classList.toggle("hidden", pmCanEdit);
         document.getElementById("pmAddRow").classList.toggle("hidden", !pmCanEdit);
 
-        // Picker: everyone not already on the project.
         const memberIds = new Set(pmMembers.map(m => m.user_id));
         const available = pmStaff.filter(s => !memberIds.has(s.auth_user_id));
         const addStaff = document.getElementById("pmAddStaff");
@@ -260,7 +227,6 @@
         addStaff.disabled = !available.length;
         document.getElementById("pmAddBtn").disabled = !available.length;
 
-        // Sort: by role order, then name.
         const order = Object.fromEntries(PM_ROLES.map((r, i) => [r.key, i]));
         const rows = pmMembers.map(m => ({ m, s: staffForAuthId(m.user_id) }))
             .sort((a, b) => (order[a.m.role] ?? 99) - (order[b.m.role] ?? 99)
@@ -302,7 +268,6 @@
             project_id: pmProjectId,
             user_id: userId,
             role,
-            // Accounting gets financials by default, same as the original backfill.
             can_view_financials: role === "accounting" || role === "project_admin",
             created_by: getProfile()?.id || null,
         });
@@ -314,8 +279,6 @@
         if (role === "project_manager") await syncPmName();
     }
 
-    // projects.project_manager_name (shown on the cards and Overview) follows
-    // whoever has the Project Manager role here (2026-11-27).
     async function syncPmName() {
         const pm = pmMembers.find(m => m.role === "project_manager");
         const s = pm && staffForAuthId(pm.user_id);
@@ -347,10 +310,6 @@
         if (m && m.role === "project_manager") await syncPmName();
     }
 
-    /* ---------- right-click on a project card ---------- */
-
-    // Delegated on the grid, since renderProjectCards() rebuilds the cards
-    // on every filter/page change.
     function wireGrid() {
         const grid = document.getElementById("projectsGrid");
         if (!grid) return;
@@ -363,8 +322,6 @@
         });
     }
 
-    // Click the project manager's name on a card to see the team (2026-11-27).
-    // Capture phase, so the card doesn't open the project.
     function wireNameClick() {
         const grid = document.getElementById("projectsGrid");
         if (!grid) return;
@@ -380,18 +337,15 @@
         grid.addEventListener("keydown", e => {
             if ((e.key === "Enter" || e.key === " ") && e.target.closest(".pg-pm")) { e.preventDefault(); e.stopPropagation(); e.target.closest(".pg-pm").click(); }
         }, true);
-        // Make the names focusable buttons as cards are (re)drawn.
         new MutationObserver(() => grid.querySelectorAll(".pg-pm:not([data-team])").forEach(el => {
             el.dataset.team = "1"; el.setAttribute("role", "button"); el.tabIndex = 0; el.title = "See who's on this project";
         })).observe(grid, { childList: true, subtree: true });
     }
 
-    // "You only see projects you're on" banner (2026-11-27). 20 seconds, every
-    // visit, for anyone who doesn't see every project (not Super Admin / IT).
     async function showAccessBanner() {
         const main = document.querySelector("main.main-content");
         if (!main) return;
-        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) { /* ignore */ }
+        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) {  }
         const profile = getProfile();
         const inGroup = g => window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, g) : false;
         const blocked = new URLSearchParams(location.search).get("noaccess") === "1";

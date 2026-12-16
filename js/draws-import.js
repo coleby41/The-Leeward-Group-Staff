@@ -1,25 +1,3 @@
-/* ===========================================================
-   DRAWS — import a project's budget from the AIA draw workbook (2026-11-16)
-
-   Reads the Leeward AIA template's "Continuation Sheet" (same layout as
-   Wrightsboro Business Park BLDGS 1-4): column B description, C total
-   budget, D equity budget, E/F equity contributed, J/K loan drawn,
-   L stored, M completed, P retainage.
-
-   The top "PROJECT COST SUMMARY" block repeats the detail pages below it,
-   so these rows are skipped to avoid counting things twice:
-     - rows that say "(See detail …)"
-     - summary hard-cost rows whose total matches a detail block's TOTALS row
-     - "… Contingency" and "… Reclassified …" rows ("… Contingency
-       Remaining" is the real line)
-     - Total / Subtotal / TOTALS rows
-   If the sheet's TOTAL PROJECT COSTS has a typed-in adjustment that isn't
-   on any line (Wrightsboro: "+7795"), it becomes its own line so the
-   budget still matches.
-
-   window.DrawsImport.parse(file) → { groups, lines, grandTotal, linesTotal, adjustment, completed }
-   window.DrawsImport.save(projectId, parsed, { throughDraw, periodTo })
-=========================================================== */
 (function () {
     "use strict";
 
@@ -61,7 +39,7 @@
             J: r ? r[COL.J] : null, K: r ? r[COL.K] : null, L: r ? r[COL.L] : null, M: r ? r[COL.M] : null, P: r ? r[COL.P] : null
         })).slice(headerRow + 1);
 
-        const detailTotals = []; // [{ i, C }] TOTALS rows after the summary block
+        const detailTotals = [];
         let grandRow = rows.find(r => /^total project costs/i.test(r.desc));
         const grandIndex = grandRow ? grandRow.i : Infinity;
         rows.forEach(r => { if (r.i > grandIndex && TOTAL_RE.test(r.desc) && isNum(r.C)) detailTotals.push(r); });
@@ -101,12 +79,10 @@
                         group = g === g.toUpperCase() ? titleCase(g) : g;
                         sub = "";
                     }
-                    // anything else with no budget is a zero line — skip
                 }
                 continue;
             }
 
-            // a line with a budget number
             if (area === "summary") {
                 if (/see detail/i.test(r.desc)) continue;
                 if (costType === "hard" && detailTotals.some(t => Math.abs(num(t.C) - num(r.C)) < 0.005)) continue;
@@ -141,8 +117,6 @@
                 group: "Other", sub: "", costType: "soft",
                 description: "Workbook total adjustment",
                 total_budget: adjustment,
-                // Wrightsboro adds the same amount to the equity total (D49), so
-                // the adjustment is equity and the loan budget stays put.
                 equity_budget: grandRow && isNum(grandRow.D)
                     ? r2(Math.max(0, Math.min(adjustment, num(grandRow.D) - lines.reduce((s, l) => s + l.equity_budget, 0))))
                     : 0,
@@ -163,12 +137,11 @@
         };
     }
 
-    // Write sections, lines and the opening-balance draw.
     async function save(projectId, parsed, { throughDraw, periodTo }) {
         const sb = window.supabaseClient;
         const D = window.Draws;
         const lines = parsed.lines.filter(l => l.include);
-        const sectionIds = new Map(); // "group" or "group|sub" → id
+        const sectionIds = new Map();
         let order = 0;
 
         for (const g of parsed.groups) {

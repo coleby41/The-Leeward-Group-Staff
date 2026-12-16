@@ -1,30 +1,6 @@
--- ============================================================================
--- My Calendar (Coleby, 2026-11-20)
---
--- Each staff member's own events, made right in the portal on Home ›
--- "Calender For You" (no Google / Outlook needed). Private: only you see
--- yours. Events can repeat (daily / weekly / monthly / yearly, optional end
--- date) and have phone reminders (none, at start, 5/15/30 min, 1 hr, 1 day,
--- 1 week before — pick any). Reminders go to your phone only (push), not
--- the notification center.
---
---   1. my_calendar_events         the events (wall-clock date/time + time zone,
---                                 so repeats keep their local time across DST)
---   2. my_calendar_reminders_sent one row per reminder sent (never twice)
---   3. pg_cron: every minute, push-send › reminders. Uses the Vault secret
---      'coi_reminders_service_role_key' (from the COI setup).
---
--- Needs supabase-push-notifications-setup.sql (push_subscriptions) first,
--- and push-send deployed. Safe to re-run.
--- (2026-11-20: the iPhone widget was removed; this drops its table if an
---  earlier run made it.)
--- ============================================================================
-
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
-
--- 1. Events --------------------------------------------------------------------
 
 create table if not exists public.my_calendar_events (
   id uuid primary key default gen_random_uuid(),
@@ -34,13 +10,13 @@ create table if not exists public.my_calendar_events (
   notes text,
   all_day boolean not null default false,
   start_date date not null,
-  start_time time,                         -- null when all day
+  start_time time,
   end_date date not null,
-  end_time time,                           -- null when all day
+  end_time time,
   tz text not null default 'America/New_York',
   repeat text not null default 'none',
-  repeat_until date,                       -- null = repeats forever
-  reminders integer[] not null default '{}',   -- minutes before: 0 = at start, 1440 = 1 day ...
+  repeat_until date,
+  reminders integer[] not null default '{}',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -78,8 +54,6 @@ create trigger my_calendar_events_touch before update on public.my_calendar_even
   for each row execute function public.touch_my_calendar_events();
 
 
--- 2. Reminders sent (server only) ------------------------------------------------
-
 create table if not exists public.my_calendar_reminders_sent (
   event_id uuid not null references public.my_calendar_events(id) on delete cascade,
   occurrence_date date not null,
@@ -92,12 +66,8 @@ revoke all on public.my_calendar_reminders_sent from anon, authenticated;
 grant all on public.my_calendar_reminders_sent to service_role;
 
 
--- 3. (Removed) iPhone widget links ------------------------------------------------
-
 drop table if exists public.my_calendar_widget_tokens;
 
-
--- 4. Every minute: send due reminders ----------------------------------------------
 
 select cron.unschedule('my-calendar-reminders')
  where exists (select 1 from cron.job where jobname = 'my-calendar-reminders');
@@ -117,7 +87,6 @@ select cron.schedule(
   $$
 );
 
--- Old "sent" rows aren't needed after a month.
 select cron.unschedule('my-calendar-reminders-cleanup')
  where exists (select 1 from cron.job where jobname = 'my-calendar-reminders-cleanup');
 select cron.schedule(
@@ -126,12 +95,3 @@ select cron.schedule(
   $$ delete from public.my_calendar_reminders_sent where sent_at < now() - interval '30 days'; $$
 );
 
-
--- ============================================================================
--- Sanity checks -- run after the above:
---   select jobname, schedule from cron.job where jobname like 'my-calendar%';     -- 2 rows
---   select count(*) from public.my_calendar_events;                                -- your events
---   -- after adding an event with a reminder due in a couple of minutes:
---   select * from public.my_calendar_reminders_sent order by sent_at desc limit 5;
---   select status_code, content from net._http_response order by id desc limit 3;
--- ============================================================================

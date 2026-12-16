@@ -1,23 +1,3 @@
-/* ===========================================================
-   PROJECT INVOICES (shared)
-
-   Everything about a project invoice that more than one page needs:
-     - the data: load / save / edit / delete (project_invoices + the PDF's
-       project_files row + the file in the project-documents bucket)
-     - who may edit/delete (can_manage_invoices RPC — a per-project setting,
-       see sql/supabase-project-invoices-setup.sql)
-     - approved vendors (same rule as the Vendors page's "Approved" badge)
-     - merging photos and PDFs into ONE PDF (pdf-lib, loaded on demand)
-     - the invoice form (add or edit) — a bottom sheet on phones, a centered
-       popup on desktop.
-
-   File name: "<Project name> - <Vendor name> - <Invoice number>.pdf",
-   saved under 07 Financial › Invoices.
-
-   Used by js/project-accounting.js (Accounting page) and
-   js/project-photos.js (phone camera bubble on the Overview page).
-   Needs project-fields.js (ProjectFields.uploadFile) loaded first.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -30,9 +10,7 @@
     const FOLDER_LABEL = "07 Financial › Invoices";
     const PDF_LIB_URL = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js";
     const DEFAULT_MANAGE_ROLES = ["project_admin", "project_manager", "accounting"];
-    const MAX_IMAGE_SIDE = 2200; // px — keeps a phone photo page readable without a 10 MB PDF
-
-    /* ---------- small helpers ---------- */
+    const MAX_IMAGE_SIDE = 2200;
 
     function esc(str) {
         const d = document.createElement("div");
@@ -93,16 +71,13 @@
         return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
     }
 
-    /* ---------- permissions ---------- */
-
     async function canManage(projectId) {
         const p = profile();
         if (window.isSupabaseUserInGroup && (window.isSupabaseUserInGroup(p, "Super Admin") || window.isSupabaseUserInGroup(p, "IT"))) return true;
         try {
             const { data, error } = await client().rpc("can_manage_invoices", { p_project_id: projectId });
             if (!error) return data === true;
-        } catch (e) { /* fall through */ }
-        // RPC not there yet (SQL not run): fall back to the default rule.
+        } catch (e) {  }
         try {
             const { data } = await client().rpc("project_role", { p_project_id: projectId });
             return DEFAULT_MANAGE_ROLES.includes(data);
@@ -123,8 +98,6 @@
         }, { onConflict: "project_id" });
         if (error) throw error;
     }
-
-    /* ---------- approved vendors (same rule as js/companies.js) ---------- */
 
     let vendorCache = null;
 
@@ -151,14 +124,10 @@
             catsByCompany.get(key).add(String(tag.category_id));
         });
         const approved = (companiesRes.data || []).filter(c => {
-            // Purchase orders (2026-12-06): everyone else bills against a PO in
-            // the vendor portal. Only vendors allowed to bill without one show here.
             if (!c.CanBillWithoutPO) return false;
             if (["Name", "Street", "City", "State", "Zip"].some(k => isBlank(c[k]))) return false;
             if (isBlank(c["SSN/FID"]) && !c.W9Exempt) return false;
             if (!c.W9FilePath && !c.W9Exempt) return false;
-            // Same rules as the Vendors page. The COI isn't part of approval
-            // anymore (2026-11-30): it's checked per project.
             if (!cats.length) return false;
             const have = catsByCompany.get(String(c.id)) || new Set();
             return cats.every(cat => have.has(String(cat.id)));
@@ -167,15 +136,8 @@
         return vendorCache;
     }
 
-    /* ---------- PDF building ---------- */
-
     let pdfLibPromise = null;
-    /* ---------- budget lines (Draws, 2026-11-16) ----------
-       Each invoice can be tagged to a line of the project's budget
-       (Accounting › Budget). The next draw fills "This period" from the
-       invoices tagged since the last draw. Projects with no budget yet
-       simply don't show the picker. */
-    const lineCache = new Map(); // projectId → { lines: [...], byVendor: Map(vendorName → [lineId…]) }
+    const lineCache = new Map();
 
     async function loadBudgetLines(projectId, force) {
         if (!force && lineCache.has(projectId)) return lineCache.get(projectId);
@@ -185,7 +147,6 @@
             client().from(INVOICES_TABLE).select("vendor_name, budget_line_id, created_at").eq("project_id", projectId).not("budget_line_id", "is", null).order("created_at", { ascending: false }).limit(500)
         ]);
         if (lineRes.error) {
-            // Draws SQL not run yet, or no access → no picker.
             const empty = { lines: [], byVendor: new Map() };
             lineCache.set(projectId, empty);
             return empty;
@@ -257,7 +218,6 @@
         return { bytes: new Uint8Array(await blob.arrayBuffer()), w, h };
     }
 
-    // Photos and PDFs, in order, merged into one PDF Blob.
     async function buildPdf(files) {
         const PDFLib = await loadPdfLib();
         const out = await PDFLib.PDFDocument.create();
@@ -274,7 +234,6 @@
             } else {
                 const { bytes, w, h } = await imageToJpegBytes(file);
                 const jpg = await out.embedJpg(bytes);
-                // Fit the photo on a letter-width page (8.5in = 612pt).
                 const pageW = 612;
                 const pageH = Math.round(pageW * (h / w));
                 const page = out.addPage([pageW, pageH]);
@@ -285,8 +244,6 @@
         const bytes = await out.save();
         return new Blob([bytes], { type: "application/pdf" });
     }
-
-    /* ---------- data ---------- */
 
     async function loadInvoices(projectId) {
         const { data, error } = await client()
@@ -304,8 +261,6 @@
         return { ...row, file: file || null, total_due: Number(row.total_due) || 0 };
     }
 
-    // vendor is { id, name } for an approved vendor, or { id: null, name: <store name> }
-    // for a hardware-store purchase (isHardware true, with an optional description).
     async function createInvoice({ project, vendor, invoiceNumber, totalDue, invoiceDate, paid, files, isHardware, description, budgetLineId, isStored }) {
         const pdf = await buildPdf(files);
         const name = fileNameFor(project.name, vendor.name, invoiceNumber);
@@ -340,12 +295,11 @@
             paid: !!paid,
             ...(budgetLineId !== undefined ? { budget_line_id: budgetLineId || null, is_stored_material: !!isStored } : {}),
             project_file_id: fileRow.id,
-            approval_status: "submitted",   // PM, then Accounting (2026-12-06)
+            approval_status: "submitted",
             created_by: staffId(),
             created_by_name: staffName()
         }).select("*, project_files(id, file_name, storage_path, bucket)").single();
         if (invErr) {
-            // Don't leave a stray file behind if the invoice row couldn't be saved.
             client().from(FILES_TABLE).delete().eq("id", fileRow.id).then(() => {});
             client().storage.from(BUCKET).remove([path]).catch(() => {});
             throw invErr;
@@ -369,7 +323,6 @@
         if (!data || !data.length) throw new Error("You don't have permission to edit invoices on this project.");
         const updated = normalize(data[0]);
 
-        // Keep the file's name in step with the vendor / invoice number.
         const newName = fileNameFor(project.name, changes.vendor.name, changes.invoiceNumber);
         if (updated.file && updated.file.file_name !== newName) {
             const { error: fErr } = await client().from(FILES_TABLE).update({ file_name: newName }).eq("id", updated.file.id);
@@ -379,8 +332,6 @@
     }
 
     async function deleteInvoice(invoice) {
-        // Invoice row first: RLS decides whether this person may delete. If it
-        // removes nothing, stop before touching the file.
         const { data, error } = await client().from(INVOICES_TABLE).delete().eq("id", invoice.id).select("id");
         if (error) throw error;
         if (!data || !data.length) throw new Error("You don't have permission to delete invoices on this project.");
@@ -400,10 +351,6 @@
         return data.signedUrl;
     }
 
-    /* ===========================================================
-       INVOICE FORM (add / edit)
-    =========================================================== */
-
     const ICON = {
         plus: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
         camera: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>',
@@ -413,7 +360,7 @@
         search: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'
     };
 
-    let form = null; // the one open form's state
+    let form = null;
 
     function ensureFormDom() {
         let overlay = document.getElementById("invoiceFormOverlay");
@@ -452,18 +399,6 @@
             .forEach(f => form.pages.push({ file: f, url: isPdf(f) ? null : URL.createObjectURL(f) }));
     }
 
-    /*
-      opts: {
-        project: { id, name },
-        invoice: existing invoice (edit mode) or undefined (add mode),
-        files: initial File[] (add mode),
-        onAddFromCamera: optional () => void — shows a "Camera" tile; the
-            caller hides the form (hideForm), takes photos, then calls
-            ProjectInvoices.resumeForm(newFiles),
-        onSaved: (invoice) => void,
-        onClosed: () => void
-      }
-    */
     function openForm(opts) {
         const overlay = ensureFormDom();
         if (form) cleanupPages();
@@ -483,9 +418,9 @@
             paid: inv ? !!inv.paid : false,
             budgetLineId: inv ? (inv.budget_line_id || null) : null,
             isStored: !!(inv && inv.is_stored_material),
-            lineLocked: !!(inv && inv.draw_id),   // already in a draw → line can't change here
+            lineLocked: !!(inv && inv.draw_id),
             lineQuery: "",
-            budget: null,                         // { lines, byVendor } once loaded
+            budget: null,
             vendorQuery: "",
             vendors: vendorCache,
             vendorError: "",
@@ -496,10 +431,6 @@
         renderForm();
         overlay.classList.add("is-open");
         document.body.classList.add("inv-form-open");
-        // (2026-11-16) Budget line is on EDIT invoice only (Accounting page
-        // passes showBudgetLine when this person can prepare draws and the
-        // project has a budget). Add invoice stays plain; when form.budget is
-        // null, save() never touches the tag.
         if (inv && opts.showBudgetLine) {
             loadBudgetLines(opts.project.id, true).then(b => { if (form && form.opts === opts) { form.budget = b; if (form.view === "form") renderForm(); } })
                 .catch(err => console.warn("Couldn't load budget lines:", err));
@@ -624,7 +555,7 @@
 
     function budgetFieldHtml() {
         const b = form.budget;
-        if (!b || !b.lines.length) return ""; // no budget on this project yet
+        if (!b || !b.lines.length) return "";
         const line = b.lines.find(l => l.id === form.budgetLineId);
         const suggestions = vendorLineIds().filter(id => id !== form.budgetLineId).map(id => b.lines.find(l => l.id === id)).filter(Boolean).slice(0, 3);
         return `
@@ -704,7 +635,7 @@
             const pos = el.selectionStart;
             renderForm();
             const input = document.querySelector('#invoiceFormOverlay [data-inv-field="lineQuery"]');
-            if (input) { input.focus(); try { input.setSelectionRange(pos, pos); } catch (err) { /* ignore */ } }
+            if (input) { input.focus(); try { input.setSelectionRange(pos, pos); } catch (err) {  } }
             return;
         }
         if (key === "vendorQuery") {
@@ -712,7 +643,7 @@
             const pos = el.selectionStart;
             renderForm();
             const input = document.querySelector('#invoiceFormOverlay [data-inv-field="vendorQuery"]');
-            if (input) { input.focus(); try { input.setSelectionRange(pos, pos); } catch (err) { /* ignore */ } }
+            if (input) { input.focus(); try { input.setSelectionRange(pos, pos); } catch (err) {  } }
             void list;
         } else if (key === "invoiceNumber" || key === "storeName") {
             const prev = document.getElementById("invFileNamePreview");
@@ -722,7 +653,7 @@
 
     function onFormClick(e) {
         if (!form) return;
-        if (e.target.classList.contains("inv-scrim")) return; // never lose a half-filled invoice to a stray tap
+        if (e.target.classList.contains("inv-scrim")) return;
         const btn = e.target.closest("[data-inv-action]");
         if (!btn || btn.disabled) return;
         const a = btn.dataset.invAction;

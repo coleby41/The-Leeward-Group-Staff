@@ -1,23 +1,3 @@
--- ============================================================================
--- Calendar connections for Home › Today (2026-11-18)
---
--- Each staff member can link up to 8 calendars — Outlook / Microsoft 365, Google
--- or Apple iCloud — by pasting each calendar's private subscribe (ICS) link. The Edge
--- Function supabase/functions/calendar does the sign-in, keeps the tokens
--- (encrypted) and copies the next few months of events into
--- calendar_events_cache, which Home reads.
---
---   calendar_providers          the three choices on "Link calendar"
---   calendar_accounts           one row per linked calendar — tokens live here; no one
---                               but the Edge Function can read this table
---   calendar_connections_status what the browser sees (no tokens): your own
---                               connection's status, account email, last sync
---   calendar_events_cache       your synced events (read-only to you)
---
--- Safe to re-run. Run in Supabase → SQL Editor.
--- ============================================================================
-
--- 1. Providers ---------------------------------------------------------------
 create table if not exists public.calendar_providers (
   id text primary key,
   label text not null,
@@ -27,13 +7,8 @@ create table if not exists public.calendar_providers (
 );
 alter table public.calendar_providers add column if not exists is_active boolean not null default true;
 alter table public.calendar_providers add column if not exists sort_order integer not null default 0;
--- An older version of this table also has a required icon_class column.
 alter table public.calendar_providers add column if not exists icon_class text;
 
--- How each calendar connects. 'ics' = the person pastes their calendar's
--- private subscribe link (read-only, no Microsoft/Google app needed).
--- 'oauth2' / 'caldav' are still understood by the calendar function if
--- sign-in is ever set up later.
 do $$
 declare c record;
 begin
@@ -54,8 +29,6 @@ insert into public.calendar_providers (id, label, auth_type, icon_class, is_acti
 on conflict (id) do update set label = excluded.label, auth_type = excluded.auth_type,
   icon_class = excluded.icon_class, is_active = true, sort_order = excluded.sort_order;
 
--- Older choices with other ids (from the first, unfinished version) would
--- show up in "Link calendar" but the calendar function doesn't know them.
 update public.calendar_providers set is_active = false where id not in ('microsoft', 'google', 'icloud');
 
 alter table public.calendar_providers enable row level security;
@@ -63,24 +36,21 @@ drop policy if exists calendar_providers_read on public.calendar_providers;
 create policy calendar_providers_read on public.calendar_providers for select to authenticated using (true);
 grant select on public.calendar_providers to authenticated;
 
--- 2. Accounts (tokens) — Edge Function only ------------------------------------
 create table if not exists public.calendar_accounts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.staff_users(id) on delete cascade,
   provider_id text not null references public.calendar_providers(id),
   status text not null default 'connected' check (status in ('connected', 'error')),
   external_account_email text,
-  secret_enc text,              -- encrypted JSON: the calendar link (or sign-in tokens)
+  secret_enc text,
   token_expires_at timestamptz,
-  caldav_calendars jsonb,       -- iCloud: the calendar URLs found at connect time
+  caldav_calendars jsonb,
   last_synced_at timestamptz,
   last_error text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- Several calendars per person: each linked calendar is its own row with an id.
--- (Earlier versions of this table allowed one row per person, keyed by user_id.)
 alter table public.calendar_accounts add column if not exists id uuid default gen_random_uuid();
 update public.calendar_accounts set id = gen_random_uuid() where id is null;
 alter table public.calendar_accounts alter column id set not null;
@@ -105,9 +75,7 @@ create index if not exists calendar_accounts_user_idx on public.calendar_account
 
 alter table public.calendar_accounts enable row level security;
 revoke all on public.calendar_accounts from anon, authenticated;
--- (no policies: only the service role — the Edge Function — can touch it)
 
--- 3. What the browser sees -------------------------------------------------------
 drop view if exists public.calendar_connections_status cascade;
 create view public.calendar_connections_status as
   select a.id, a.user_id, a.provider_id, p.label as provider_label, a.status,
@@ -117,11 +85,6 @@ create view public.calendar_connections_status as
    where a.user_id = public.current_staff_id();
 grant select on public.calendar_connections_status to authenticated;
 
--- 4. Event cache -------------------------------------------------------------------
--- Only ever a copy of people's calendars (refilled on every sync), and the
--- first unfinished version never filled it — so it's rebuilt here to make
--- sure no leftover required columns from that version block syncing.
--- Comment this line out after the first run if you'd rather keep it.
 drop table if exists public.calendar_events_cache cascade;
 create table if not exists public.calendar_events_cache (
   id uuid primary key default gen_random_uuid(),

@@ -1,54 +1,5 @@
-/* ============================================================================
-   PROJECT SCHEDULE / GANTT SYSTEM — ground-up rebuild (2026-08-24)
-
-   Full replacement of the old single-table, drag-only timeline. Backed by
-   the normalized schedule_phases / schedule_tasks / schedule_dependencies
-   tables (see SQL FILES/supabase-schedule-system-schema.sql for the schema
-   and the design rationale — milestones are schedule_tasks rows with
-   item_type='milestone', not a separate table; is_critical is a manual
-   flag, the actual critical PATH is computed here client-side from the
-   dependency graph and never stored).
-
-   ARCHITECTURE
-   ------------
-   - Everything Supabase-backed loads once into flat arrays (phases, tasks,
-     dependencies) plus Map lookups by id. All rendering derives from those
-     arrays — there is no other source of truth in the DOM.
-   - Every mutation (drag, resize, edit, create, delete, reorder, dependency
-     add/remove) goes through one of the optimistic*() helpers below:
-       1. mutate the local array/object immediately and re-render
-       2. write to Supabase
-       3. on success: nothing further to do, the UI already reflects it
-       4. on failure: revert the local mutation, re-render, show an error
-     This is the ONLY path any part of this file is allowed to change task/
-     phase/dependency data through — see optimisticUpdateTask() etc.
-   - Critical Path Method (CPM) is computed fresh on every render from the
-     currently loaded tasks + dependencies (computeCPM()) — a pure function,
-     nothing about it is persisted, so it can never silently drift from the
-     real graph after an edit.
-   - Frappe Gantt (https://github.com/frappe/gantt, MIT) is still the
-     charting engine — its date-grid rendering and drag/resize interaction
-     are solid and were already debugged in this app; what changed is
-     everything around it (data model, task list, dependencies, CPM,
-     filtering, phase grouping). `move_dependencies` is explicitly disabled
-     (see GANTT OPTIONS below) — Frappe's own auto-shift-dependents-on-drag
-     logic only understands simple finish-to-start and would silently
-     disagree with this app's 4-type + lag dependency model, which is
-     exactly the kind of UI/DB mismatch the spec calls out as unacceptable.
-   VENDOR SCHEDULE (2026-12-10): a task's Contractor is the vendor whose
-   Vendor Portal Schedule tab shows it. "Inspection" marks inspections. When
-   the dates of a task with a vendor change, the database logs it
-   (schedule_vendor_changes, sql/supabase-vendor-project-tabs.sql) and this
-   page asks bid-invites "schedule_notify" to email the vendor. The drawer
-   shows whether the vendor has tapped "Got it".
-   ============================================================================ */
-
 (function () {
     "use strict";
-
-    /* ============================================================
-       CONSTANTS
-       ============================================================ */
 
     const PHASES_TABLE = "schedule_phases";
     const TASKS_TABLE = "schedule_tasks";
@@ -77,16 +28,12 @@
     };
     const DEP_TYPE_ABBR = { finish_to_start: "FS", start_to_start: "SS", finish_to_finish: "FF", start_to_finish: "SF" };
 
-    /* ============================================================
-       STATE
-       ============================================================ */
-
     let currentProject = null;
-    let phases = [];         // schedule_phases rows
-    let tasks = [];          // schedule_tasks rows (tasks AND milestones — item_type distinguishes)
-    let dependencies = [];   // schedule_dependencies rows
-    let staffDirectory = []; // [{ id, full_name }]
-    let contractors = [];    // [{ id, Name }] from "Companies"
+    let phases = [];
+    let tasks = [];
+    let dependencies = [];
+    let staffDirectory = [];
+    let contractors = [];
 
     let phasesById = new Map();
     let tasksById = new Map();
@@ -108,21 +55,15 @@
         dateFrom: "",
         dateTo: ""
     };
-    let sortField = null;   // null = manual (sort_order); otherwise one of name/start_date/end_date/status
+    let sortField = null;
     let sortDir = "asc";
 
-    // Drawer state
-    let drawerMode = "create";      // "create" | "edit"
-    let drawerItemType = "task";    // "task" | "milestone" | "phase"
+    let drawerMode = "create";
+    let drawerItemType = "task";
     let drawerItemId = null;
 
-    let pendingDeleteTarget = null; // { kind: "task"|"phase", id }
-    let dragState = null;           // { kind: "task"|"phase", id, phaseId? }
-
-    /* ============================================================
-       DATE / MISC UTILITIES — pure integer day-number arithmetic so
-       nothing here is ever exposed to timezone/DST drift.
-       ============================================================ */
+    let pendingDeleteTarget = null;
+    let dragState = null;
 
     function pad2(n) { return String(n).padStart(2, "0"); }
 
@@ -173,26 +114,16 @@
         return Math.max(1, dayNum(t.end_date) - dayNum(t.start_date) + 1);
     }
 
-    /* ============================================================
-       IDENTITY — window.currentSupabaseProfile is set by supabase-auth.js
-       from the real staff_users row for whoever is signed in (see that
-       file's header comment). Never trust anything else as "who is this".
-       ============================================================ */
-
     function getStaffProfile() { return window.currentSupabaseProfile || null; }
     function getStaffId() { return getStaffProfile()?.id || null; }
     function getStaffName() { return getStaffProfile()?.full_name || getStaffProfile()?.username || "Staff"; }
-
-    /* ============================================================
-       PAGE / DRAWER MESSAGES
-       ============================================================ */
 
     function setPageMessage(text, type) {
         const el = document.getElementById("timelinePageMessage");
         if (!el) return;
         if (!text) { el.style.display = "none"; el.textContent = ""; return; }
         el.textContent = text;
-        el.className = "workbook-page-message" + (type ? " " + type : ""); // matches .workbook-page-message.success / .error in styles.css
+        el.className = "workbook-page-message" + (type ? " " + type : "");
         el.style.display = "block";
         if (type !== "error") setTimeout(() => { if (el.textContent === text) el.style.display = "none"; }, 4000);
     }
@@ -203,10 +134,6 @@
         el.textContent = text || "";
         el.className = "auth-message" + (type ? " auth-message--" + type : "");
     }
-
-    /* ============================================================
-       DATA LOADING
-       ============================================================ */
 
     async function loadAll(projectId) {
         const [phasesRes, tasksRes, depsRes, staffRes, companiesRes] = await Promise.all([
@@ -237,20 +164,6 @@
         phasesById = new Map(phases.map(p => [p.id, p]));
         tasksById = new Map(tasks.map(t => [t.id, t]));
     }
-
-    /* ============================================================
-       CRITICAL PATH METHOD
-
-       Forward pass computes earliest start/finish per task from its
-       recorded start_date (roots) and its predecessors' constraints;
-       backward pass computes latest start/finish anchored on the overall
-       project finish. float = lateStart - earlyStart; float <= 0 is on
-       the critical path. All four dependency types + lag_days honored.
-       Defensive: if the graph has a cycle (shouldn't happen — the DB
-       trigger blocks creating one — but don't trust that blindly client-
-       side), CPM is skipped rather than producing nonsense, and the UI
-       says so instead of silently showing wrong critical-path highlights.
-       ============================================================ */
 
     function computeCPM(taskList, depList) {
         const byId = new Map(taskList.map(t => [t.id, t]));
@@ -296,7 +209,7 @@
                     if (d.dependency_type === "finish_to_start") candidate = pEF + 1 + lag;
                     else if (d.dependency_type === "start_to_start") candidate = pES + lag;
                     else if (d.dependency_type === "finish_to_finish") candidate = pEF + lag - dur(t) + 1;
-                    else candidate = pES + lag - dur(t) + 1; // start_to_finish
+                    else candidate = pES + lag - dur(t) + 1;
                     if (candidate > es) es = candidate;
                 });
             }
@@ -324,7 +237,7 @@
                     if (d.dependency_type === "finish_to_start") candidate = sLS - 1 - lag;
                     else if (d.dependency_type === "start_to_start") candidate = sLS - lag + dur(t) - 1;
                     else if (d.dependency_type === "finish_to_finish") candidate = sLF - lag;
-                    else candidate = sLF - lag + dur(t) - 1; // start_to_finish
+                    else candidate = sLF - lag + dur(t) - 1;
                     if (candidate < lf) lf = candidate;
                 });
             }
@@ -340,11 +253,6 @@
 
         return { byTaskId, projectFinishDay, hasCycle: false };
     }
-
-    /* ============================================================
-       DERIVED DATA — filtering, search, sorting, schedule health,
-       completion projection. Pure functions over the loaded arrays.
-       ============================================================ */
 
     function hasActiveFilters() {
         return !!filters.search || filters.phaseType !== "all" || filters.status.size || filters.priority.size ||
@@ -432,8 +340,6 @@
     }
 
     function computeCompletionProjection(taskList) {
-        // Locked plan → compare against the plan's finish (latest plan_end_date).
-        // No plan yet → fall back to the project's old due_date field.
         const planEnds = taskList.map(t => t.plan_end_date).filter(Boolean).sort();
         const planFinish = currentProject && currentProject.plan_locked_at && planEnds.length ? planEnds[planEnds.length - 1] : null;
         const currentDue = planFinish || (currentProject && currentProject.due_date ? currentProject.due_date : null);
@@ -442,12 +348,6 @@
         if (currentDue && projectedISO && projectedISO > currentDue) lateDays = dayNum(projectedISO) - dayNum(currentDue);
         return { currentDue, projectedISO, lateDays };
     }
-
-    /* ============================================================
-       RENDER — one entrypoint (renderAll) that recomputes CPM, then
-       redraws the toolbar state, task list, chart, completion banner,
-       and health badge from the same filtered/sorted data.
-       ============================================================ */
 
     function renderAll() {
         cpmResult = computeCPM(tasks, dependencies);
@@ -466,10 +366,6 @@
         const workspace = document.getElementById("schedWorkspace");
         const isEmpty = tasks.length === 0 && phases.length === 0;
         if (emptyState) emptyState.style.display = isEmpty ? "block" : "none";
-        // "flex", not "block": #schedWorkspace is itself a flex column (see
-        // its CSS rule) so .sched-main-area inside it can flex:1 0 auto to
-        // fill the rest of the page's height — an inline style here always
-        // wins over that stylesheet rule, so this has to match it exactly.
         if (workspace) workspace.style.display = isEmpty ? "none" : "flex";
     }
 
@@ -559,10 +455,8 @@
         wireDragReorder(body);
     }
 
-    /* ---- drag-to-reorder (task list pane): manual mode only ---- */
-
     function wireDragReorder(body) {
-        if (sortField) return; // sorted by column — manual reorder disabled
+        if (sortField) return;
         body.querySelectorAll("[draggable='true']").forEach(el => {
             el.addEventListener("dragstart", (e) => {
                 const isPhase = el.classList.contains("stl-phase-header");
@@ -640,10 +534,6 @@
         }
     }
 
-    /* ============================================================
-       GANTT CHART (Frappe Gantt)
-       ============================================================ */
-
     const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const MONTH_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -655,9 +545,6 @@
         return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
     }
 
-    // Custom two-line week header (kept from the earlier debugged
-    // integration — Frappe's own innerText setter does render embedded
-    // "\n" as a real line break; see make_dates() in Frappe's source).
     const CUSTOM_WEEK_MODE = {
         name: "Week", padding: "1m", step: "7d", date_format: "YYYY-MM-DD", column_width: 140,
         lower_text: (date) => {
@@ -672,9 +559,6 @@
         upper_text_frequency: 4
     };
 
-    // Custom calendar-quarter mode (Frappe 1.2.2 has no built-in "Quarter")
-    // — every 3 months, columns are whole months, quarter label on the
-    // first month of each quarter.
     const CUSTOM_QUARTER_MODE = {
         name: "Quarter", padding: "2m", step: "1m", column_width: 120, date_format: "YYYY-MM",
         lower_text: (date) => {
@@ -689,13 +573,6 @@
     const GANTT_VIEW_MODES = ["Day", CUSTOM_WEEK_MODE, "Month", CUSTOM_QUARTER_MODE, "Year"];
 
     function buildGanttCustomClass(t, cpm) {
-        // Frappe passes this whole string to a SINGLE classList.add() call
-        // (see frappe-gantt's Bar.prepare_wrappers()) — a space-separated
-        // string throws "InvalidCharacterError" there, so every distinct
-        // fact has to be hyphen-joined into one token and matched on the
-        // CSS side with [class*="..."] substring selectors instead of
-        // plain class selectors (same convention the earlier Gantt
-        // integration in this app already established).
         let token = `gantt-status-${t.status}`;
         if (t.item_type === "milestone") token += "-milestone";
         if (t.is_critical) token += "-criticalflag";
@@ -712,7 +589,7 @@
                 id: t.id,
                 name: (t.item_type === "milestone" ? "◆ " : "") + t.name,
                 start,
-                end: addDaysISO(t.end_date, 1), // Frappe end is exclusive of the last day in practice; +1 keeps the bar covering the full end_date
+                end: addDaysISO(t.end_date, 1),
                 progress: t.progress_percent || 0,
                 dependencies: preds.join(","),
                 custom_class: buildGanttCustomClass(t, cpm),
@@ -725,22 +602,6 @@
         const el = document.getElementById("schedGanttChart");
         if (!el || typeof Gantt === "undefined") return;
 
-        // MUST clear before every `new Gantt(...)` below, not just when the
-        // task list is empty. Frappe's own setup_wrapper() checks for an
-        // existing <svg> inside `el` and, if it finds one from a PRIOR
-        // render, reuses it in place rather than starting clean -- but it
-        // still builds a brand new .gantt-container/.grid-header/.side-header/
-        // .extras/.popup-wrapper around it every time, nested inside
-        // whatever container the previous render created. Nothing ever
-        // removes that previous render's own header/extras (they belong to
-        // the discarded old Gantt instance, and the new instance's clear()
-        // only knows how to remove ITS OWN, not-yet-created, references) --
-        // so every single re-render (any drag, any edit, any filter change)
-        // left one more full copy of the date-column header stacked on top
-        // of the last, visibly duplicating the timeline strip and bloating
-        // the DOM a little more each time (confirmed directly: 3 sequential
-        // drags took the chart from 1 .grid-header to 2 to 3). Wiping the
-        // container first forces a genuinely fresh SVG + header every time.
         el.innerHTML = "";
 
         const ganttTasks = buildGanttTasksArray(filteredTasks);
@@ -751,44 +612,9 @@
             view_mode: currentViewMode,
             date_format: "YYYY-MM-DD",
             today_button: false,
-            move_dependencies: false, // see file header — our 4-type/lag model must stay the single source of truth
-            // Frappe defaults this to true: while scrolled into roughly the
-            // first/last half of the chart's current date range, ANY wheel
-            // event on the chart (a trackpad nudge, not just a deliberate
-            // scroll-to-edge) makes Frappe silently extend gantt_start or
-            // gantt_end and call its own internal render() — a full teardown
-            // and rebuild of every bar's SVG element — completely outside
-            // our on_date_change/renderAll pipeline. If that fires while a
-            // drag/resize gesture is in progress (confirmed via a scripted
-            // repro: dispatching a wheel event mid-drag turned an 8-day
-            // drag into a 66-day jump), the bar being dragged gets
-            // silently detached from the live DOM mid-gesture, and the drop
-            // position is then computed relative to the NEW (shifted)
-            // gantt_start while the bar's raw x/width are still relative to
-            // the OLD one — producing a wildly wrong saved date (tens to
-            // hundreds of days off from a small, ordinary drag) with the
-            // bar rendering as missing/blank afterward. Each CUSTOM_*/built-in
-            // view mode already declares its own static `padding`, which is
-            // what Frappe falls back to with this off — plenty of margin
-            // around the real tasks without the scroll-triggered mutation.
+            move_dependencies: false,
             infinite_padding: false,
             readonly_progress: false,
-            // IMPORTANT: Frappe fires on_date_change on EVERY mousemove that
-            // crosses a day boundary during an active drag (not just once on
-            // drop) -- see Bar.date_changed()/update_bar_position() in
-            // frappe-gantt. Frappe's own bar position updates are purely
-            // attribute-based and stay smooth on their own regardless; but if
-            // OUR handler reacted to every one of those events synchronously
-            // (optimisticUpdateTask -> renderAll -> a full `new Gantt(...)`
-            // rebuild of the chart), the chart's DOM gets torn down and
-            // rebuilt while the mouse button is still down, which detaches
-            // the bar the browser is actively tracking and kills the drag
-            // gesture outright (confirmed via instrumented event tracing).
-            // Debouncing coalesces the flurry of mid-drag events into a
-            // single call that fires shortly after the user releases the
-            // mouse (mouseup fires one more date_change if the position
-            // actually changed), so we only persist + re-render once the
-            // gesture is actually finished.
             on_date_change: debouncedGanttDateChange,
             on_progress_change: handleGanttProgressChange,
             on_click: (task) => openDrawerForEdit(tasksById.get(task.id)?.item_type === "phase" ? "phase" : "task", task.id)
@@ -796,10 +622,6 @@
 
         try {
             gantt = new Gantt(el, ganttTasks, options);
-            // Frappe applies view_modes[0] as view_mode during construction
-            // regardless of the view_mode option passed in (a real bug in
-            // the library's own setup_options()) — force the intended mode
-            // immediately after construction.
             gantt.change_view_mode(currentViewMode, false);
         } catch (err) {
             console.error("Gantt render failed:", err);
@@ -816,16 +638,10 @@
         const endDate = new Date(newEnd);
         const endISO = `${endDate.getFullYear()}-${pad2(endDate.getMonth() + 1)}-${pad2(endDate.getDate())}`;
 
-        // Defensive guard: never hand the DB (or the local model) an
-        // inverted range. A fast/awkward real-world drag gesture on the
-        // chart CAN hand back a raw end-before-start pair from the
-        // charting library's own internal snapping — reject it outright
-        // rather than saving corrupt dates or guessing a "fix". The bar
-        // simply snaps back to its last good position (re-render below).
         if (t.item_type !== "milestone" && endISO < startISO) {
             console.warn("Ignored a drag that would have put the end date before the start date:", { taskId: t.id, startISO, endISO });
             setPageMessage("That move isn't valid (end before start) — ignored.", "error");
-            renderAll(); // re-render from the still-unchanged model to snap the bar back
+            renderAll();
             return;
         }
 
@@ -836,16 +652,6 @@
         }
     }
 
-    // See the on_date_change wiring above for why this can't just call
-    // handleGanttDateChange directly. A fixed-delay debounce alone isn't
-    // enough either -- if the user pauses mid-drag for longer than the
-    // delay, a timer-only debounce would fire while the mouse button is
-    // still down and break the gesture the same way. Instead we gate on
-    // the ACTUAL mouse-button state: while the button is down over the
-    // gantt, incoming date_change events just update the pending payload;
-    // the pending payload is only flushed (persisted + re-rendered) once
-    // the button comes back up. ganttDragMouseDown is maintained by the
-    // mousedown/mouseup listeners wired in wireStaticEvents().
     let ganttDragMouseDown = false;
     let pendingGanttDateChange = null;
     let ganttDateChangeRecheckTimer = null;
@@ -859,9 +665,6 @@
     function flushPendingGanttDateChange() {
         clearTimeout(ganttDateChangeRecheckTimer);
         if (ganttDragMouseDown) {
-            // Still mid-gesture (a paused-but-not-released drag outlasted
-            // the debounce window) -- do NOT touch the DOM yet. Check back
-            // shortly instead of acting early.
             ganttDateChangeRecheckTimer = setTimeout(flushPendingGanttDateChange, 150);
             return;
         }
@@ -905,10 +708,6 @@
         });
     }
 
-    /* ============================================================
-       COMPLETION BANNER + SCHEDULE HEALTH
-       ============================================================ */
-
     function renderCompletionBanner(filteredTasks) {
         const banner = document.getElementById("schedCompletionBanner");
         if (!banner) return;
@@ -933,7 +732,7 @@
         dot.className = "sched-health-dot sched-health-dot--" + health.level;
         const labels = { green: "🟢 On Track", yellow: "🟡 At Risk", red: "🔴 Delayed" };
         text.textContent = labels[health.level];
-        window.__schedHealthDetail = health; // read by the detail popover on click
+        window.__schedHealthDetail = health;
     }
 
     function showHealthDetail() {
@@ -945,12 +744,6 @@
             : "<p>Nothing flagged — the schedule looks healthy.</p>";
         document.getElementById("schedHealthDetailOverlay").classList.remove("hidden");
     }
-
-    /* ============================================================
-       OPTIMISTIC MUTATIONS — the ONLY way data changes. Update local
-       state + render first, write to Supabase second, revert + surface
-       an error on failure. See file header for the 4-step contract.
-       ============================================================ */
 
     async function optimisticUpdateTask(id, changes) {
         const t = tasksById.get(id);
@@ -972,9 +765,6 @@
         return true;
     }
 
-    /* ---------- vendor schedule changes (2026-12-10) ---------- */
-
-    // Several drags in a row → one email per vendor.
     let notifyTimer = null;
     function queueVendorNotify() {
         clearTimeout(notifyTimer);
@@ -1030,8 +820,6 @@
         renderAll();
 
         const insertPayload = { ...payload, created_by: getStaffId(), created_by_name: getStaffName() };
-        // Plan already locked → a task added now is new scope, not a slip, so
-        // its plan dates start out equal to its own dates.
         if (currentProject && currentProject.plan_locked_at) {
             insertPayload.plan_start_date = payload.start_date ?? null;
             insertPayload.plan_end_date = payload.end_date ?? null;
@@ -1109,10 +897,6 @@
             phases.splice(previousIndex, 0, p);
             phasesById.set(id, p);
             renderAll();
-            // schedule_tasks.phase_id is ON DELETE RESTRICT on purpose — a
-            // phase with tasks in it can't be silently deleted (that would
-            // orphan them). Surface that as a clear, specific message
-            // instead of a generic "couldn't delete".
             const hasTasks = tasks.some(t => t.phase_id === id);
             setPageMessage(hasTasks ? "This phase still has tasks in it — move or delete them first." : "Couldn't delete that phase. It has been restored.", "error");
             return false;
@@ -1162,10 +946,6 @@
         return `Couldn't save this ${kind}. Please try again.`;
     }
 
-    /* ============================================================
-       DRAWER (create / edit)
-       ============================================================ */
-
     function populatePickers() {
         const phaseSelect = document.getElementById("schedPhaseInput");
         phaseSelect.innerHTML = phases.slice().sort((a, b) => a.sort_order - b.sort_order)
@@ -1197,19 +977,6 @@
         if (type === "milestone") { startLabel.style.display = "none"; endLabelText.textContent = "Date"; document.getElementById("schedStartDateInput").required = false; }
         else { startLabel.style.display = ""; endLabelText.textContent = "End date"; document.getElementById("schedStartDateInput").required = type === "task"; }
 
-        // THE ACTUAL "Save does nothing" ROOT CAUSE: schedPhaseInput and
-        // schedEndDateInput are hardcoded `required` in the HTML and were
-        // never toggled off here the way schedStartDateInput's required is
-        // above. Both live inside .sched-field--item-only, which styles.css
-        // sets to display:none for phase type -- but hiding a required field
-        // with display:none does NOT exempt it from the browser's native
-        // form validation, it just makes the invalid field unfocusable. On
-        // submit, Chrome still finds it invalid, can't focus it to show the
-        // usual red validation bubble, silently blocks the submit anyway,
-        // and only logs "An invalid form control with name='' is not
-        // focusable" to the console -- which is exactly what "the Save
-        // button does nothing" looks like: every attempt to save a new
-        // Phase failed here, on two fields the user never even sees.
         const isPhase = type === "phase";
         document.getElementById("schedPhaseInput").required = !isPhase;
         document.getElementById("schedEndDateInput").required = !isPhase;
@@ -1324,14 +1091,6 @@
         saveBtn.disabled = true;
         setDrawerMessage("");
 
-        // Defensive guard: every payload below reads currentProject.id
-        // unconditionally. If this drawer is ever opened before
-        // "project-shell:ready" has actually set currentProject (e.g. a
-        // slow/failed project load that the user didn't notice because the
-        // rest of the page still rendered), that property access used to
-        // throw a bare TypeError with nothing shown in the drawer — the
-        // button would just silently do nothing while the real error only
-        // showed up in the browser console. Surface it instead.
         if (!currentProject || !currentProject.id) {
             setDrawerMessage("This project hasn't finished loading yet. Refresh the page and try again.", "error");
             saveBtn.disabled = false;
@@ -1378,19 +1137,9 @@
                     weather_delay: document.getElementById("schedWeatherDelayInput").checked,
                     assigned_user_id: document.getElementById("schedAssigneeInput").value || null,
                     assigned_user_name: (staffDirectory.find(s => s.id === document.getElementById("schedAssigneeInput").value) || {}).full_name || null,
-                    // contractor_id is bigint on the Companies table, but every
-                    // <select> option's .value is always a string — comparing
-                    // contractors[].id (a number, as Supabase deserializes
-                    // bigint) against that string with === always failed, so
-                    // contractor_name was silently saved as null even when a
-                    // contractor was actually selected. String() on both sides
-                    // fixes the comparison without changing contractor_id
-                    // itself (Postgres accepts the numeric string fine).
                     contractor_id: document.getElementById("schedContractorInput").value || null,
                     contractor_name: (contractors.find(c => String(c.id) === document.getElementById("schedContractorInput").value) || {}).name || null
                 };
-                // Only send is_inspection once the column exists (SQL run), so
-                // saving still works before sql/supabase-vendor-project-tabs.sql.
                 const inspection = document.getElementById("schedInspectionInput").checked;
                 if (inspection || tasks.some(x => "is_inspection" in x)) payload.is_inspection = inspection;
                 if (!payload.name) { setDrawerMessage("Name is required.", "error"); return; }
@@ -1411,14 +1160,6 @@
             closeDrawer();
             setPageMessage("Saved.", "success");
         } catch (err) {
-            // Belt-and-suspenders: optimisticCreate*/optimisticUpdate* already
-            // catch and surface real Supabase errors via setDrawerMessage, so
-            // this only fires for a genuine bug in this function itself (a
-            // null/undefined property read, etc.) — those used to fail as an
-            // unhandled promise rejection with zero on-screen feedback, which
-            // is exactly what "the Save button doesn't do anything" looks
-            // like from the outside. Now it at least tells the user something
-            // broke instead of leaving them to click Save into the void.
             console.error("Unexpected error saving from the schedule drawer:", err);
             setDrawerMessage("Something went wrong saving this. Please try again.", "error");
         } finally {
@@ -1426,9 +1167,6 @@
         }
     }
 
-    // Typing the phase/task's own name to confirm (same pattern used for
-    // project deletion) -- cheap insurance against a one-click delete
-    // landing on the wrong item, which is otherwise unrecoverable.
     function schedDeleteConfirmNameMatches() {
         const expected = (pendingDeleteTarget && pendingDeleteTarget.name) || "";
         const typed = document.getElementById("schedDeleteConfirmNameInput").value;
@@ -1473,22 +1211,7 @@
         if (ok) closeDrawer();
     }
 
-    /* ============================================================
-       EVENT WIRING
-       ============================================================ */
-
     function wireStaticEvents() {
-        // Tracks whether a Gantt bar drag/resize gesture is actively in
-        // progress, so debouncedGanttDateChange (above) knows it must not
-        // flush (and trigger a chart-rebuilding re-render) until the mouse
-        // button is actually released. Bound on the chart's container
-        // (not the SVG itself, since renderGanttChart() replaces the SVG
-        // element wholesale on every re-render -- a listener bound directly
-        // to it would be lost the first time that happens) with capture so
-        // it still sees the mousedown even if it lands on a bar/handle deep
-        // inside the SVG. mouseup is bound on document, matching Frappe's
-        // own approach, since the pointer can end up outside the chart by
-        // the time the button is released.
         const ganttChartEl = document.getElementById("schedGanttChart");
         if (ganttChartEl) {
             ganttChartEl.addEventListener("mousedown", (e) => {
@@ -1537,18 +1260,15 @@
             if (created) renderDependenciesSection(tasksById.get(drawerItemId));
         });
 
-        // Phase category tabs
         document.querySelectorAll("#schedPhaseTabs .sched-phase-tab").forEach(btn => {
             btn.addEventListener("click", () => { filters.phaseType = btn.dataset.phaseType; renderAll(); });
         });
 
-        // Search (debounced)
         document.getElementById("schedSearchInput").addEventListener("input", debounce((e) => {
             filters.search = e.target.value.trim();
             renderAll();
         }, 200));
 
-        // Filters panel
         document.getElementById("schedFiltersBtn").addEventListener("click", () => {
             const panel = document.getElementById("schedFiltersPanel");
             const btn = document.getElementById("schedFiltersBtn");
@@ -1586,7 +1306,6 @@
             renderAll();
         });
 
-        // Sort
         document.querySelectorAll(".stl-sort-btn").forEach(btn => {
             btn.addEventListener("click", () => {
                 const field = btn.dataset.sort;
@@ -1603,7 +1322,6 @@
             });
         });
 
-        // Zoom
         document.querySelectorAll("#schedZoomToggle .sched-zoom-btn").forEach(btn => {
             btn.addEventListener("click", () => {
                 currentViewMode = btn.dataset.viewMode;
@@ -1613,23 +1331,13 @@
             });
         });
 
-        // Today
         document.getElementById("schedTodayBtn").addEventListener("click", () => {
             if (gantt && typeof gantt.scroll_current === "function") gantt.scroll_current();
         });
 
-        // Schedule health popover
         document.getElementById("schedHealthBadge").addEventListener("click", showHealthDetail);
         document.getElementById("schedHealthDetailCloseBtn").addEventListener("click", () => document.getElementById("schedHealthDetailOverlay").classList.add("hidden"));
     }
-
-    /* ============================================================
-       LOCK / UPDATE PLAN (2026-11-16)
-       First click "Lock plan" saves every task's current dates as the
-       plan; after that the button reads "Update plan" — that's how an
-       accepted delay becomes the new plan. Uses the lock_project_plan()
-       function from sql/supabase-project-overview-plan.sql.
-       ============================================================ */
 
     function formatPlanDate(iso) {
         const d = new Date(iso);
@@ -1685,7 +1393,6 @@
             confirmBtn.disabled = false;
             return;
         }
-        // Mirror what the database just did so the page doesn't need a reload.
         tasks = tasks.map(t => ({ ...t, plan_start_date: t.start_date ?? null, plan_end_date: t.end_date ?? null }));
         tasksById = new Map(tasks.map(t => [t.id, t]));
         currentProject.plan_locked_at = new Date().toISOString();
@@ -1703,10 +1410,6 @@
         document.getElementById("schedLockPlanCancelBtn").addEventListener("click", closeLockPlanConfirm);
         document.getElementById("schedLockPlanConfirmBtn").addEventListener("click", confirmLockPlan);
     }
-
-    /* ============================================================
-       BOOTSTRAP
-       ============================================================ */
 
     async function handleProjectReady(evt) {
         const project = evt.detail && evt.detail.project;

@@ -1,60 +1,3 @@
-// Vendor Portal -- everything a signed-in vendor does. Public (deploy with
-// --no-verify-jwt); every request carries the portal session token in the
-// body ({ session, action, ... }) and only ever sees that vendor's own
-// company's data.
-//
-//   me                         who's signed in, their company, application status
-//   set_language { language }  'en' | 'es' (also used for their emails)
-//   update_me { name, title, phone }
-//   invites                    their company's bid invites
-//   invite { id }              one invite (marks it Viewed the first time)
-//   file_url { invite_id, file_id }  short-lived link to a plan/spec or their proposal
-//   respond { id, choice: 'bidding' | 'not_bidding', reason?, note? }
-//   bid_upload_url { id, file_name }  upload slot for the proposal PDF
-//   submit_bid { id, amount, notes?, path, file_name }
-//   profile                    company info, W-9 / COI status, team logins
-//   update_company { friendly_name, street, city, state, zip }   (account holder)
-//   doc_upload_url { kind: 'w9' | 'coi', file_name }
-//   save_doc { kind: 'w9', path, ssn_fid? }   (COI PDFs go in project folders, below)
-//   set_coi_date { expires_on }  the company's COI expiration date -- a
-//       current date is what counts for approval (no PDF)
-//   projects                   "My Projects": one folder per awarded project
-//   project { id }             one project folder (awarded scopes, COI status)
-//   shared_files { project_id }            files staff shared with this vendor (folders, New tags)
-//   shared_file_url { project_id, file_id, download? }   short link to one of them
-//   project_coi_upload_url { project_id, file_name }
-//   save_project_coi { project_id, path, file_name, gl_effective_on, gl_expires_on }
-//                 the General Liability policy dates printed on this certificate
-//                 (2026-11-30, COI coverage plan). Leeward staff verify them.
-//       the COI PDF for that project: filed in the project's Files ›
-//       Contracts & Procurement › Vendors, answers the "COI needed" request
-//   project_file_url { project_id, file_id, download? }   their COI / proposal / contract on that project
-//   proposal_upload_url { project_id, file_name }
-//   save_proposal { project_id, path, file_name }
-//       Leeward asked for their proposal from the Contract Builder (2026-12-11,
-//       project.proposal_request): the PDF becomes the contract's Exhibit E.
-//   sign_contract { project_id, name, title?, signature_png, agree, initials?, initialed? }
-//       signs the project's contract in the portal: adds a signature page
-//       (name, title, signature, email, date/time, IP, file fingerprint) to
-//       the PDF, files it in Contracts & Procurement › Vendors.
-//       A contract made with the Contract Builder (generated, 2026-11-19)
-//       also needs the vendor's initials on every page (initialed = every
-//       page's index); they're stamped on each page's first Init: blank and
-//       the signature goes on the contract's signature page. The project's
-//       Project Manager signs for Leeward afterwards (contract-builder).
-//   A project stays LOCKED (no scopes, amounts or proposals) until the
-//   contract is signed, the company has a W-9 on file and this project's
-//   COI is uploaded (exempt / not-needed count as done).
-//   doc_url { kind }           short-lived link to their W-9 / COI on file
-//   team_add { name, email, title?, phone? }    (account holder)
-//   team_remove { id }                          (account holder)
-//   pos, po, sov_accept, sov_comment, pay_request_upload_url, submit_pay_request,
-//   pay_request_file_url -- purchase orders + pay requests, see ./po.ts
-//   no_po_invoices, no_po_upload_url, submit_no_po_invoice -- invoices with no PO
-//       (only vendors allowed to bill without a PO)
-//
-// Deploy:  supabase functions deploy vendor-api --no-verify-jwt
-
 import { CORS_HEADERS, escapeHtml, formatMoney, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 import { renderStaffEmail, renderTeamInviteEmail } from "../_shared/bid-email.ts";
@@ -87,17 +30,13 @@ function needsCompany(ctx: VendorContext): Response | null {
   return ctx.company ? null : fail("pending_approval", 403);
 }
 
-// Rows from a Supabase query, or throw its error (the handler turns that
-// into a server_error response and logs it) -- never silently empty.
 function must(res: { data: unknown; error: unknown }): Row[] {
   if (res.error) throw res.error;
   return (res.data as Row[]) || [];
 }
 
-// An embedded relation comes back as an object or a one-item array.
 const one = (v: unknown) => (Array.isArray(v) ? v[0] : v) as Row | null | undefined;
 
-// The invite, if it belongs to this vendor's company -- with its package.
 async function loadInvite(ctx: VendorContext, id: unknown): Promise<{ invite: Row; pkg: Row } | null> {
   if (!ctx.company || !/^[0-9a-f-]{36}$/i.test(String(id || ""))) return null;
   const { data: invite } = await ctx.admin.from("bid_invites").select("*")
@@ -108,9 +47,6 @@ async function loadInvite(ctx: VendorContext, id: unknown): Promise<{ invite: Ro
   return { invite, pkg };
 }
 
-// Bid Leveling (2026-11-24): a package can list cost codes + building
-// types / site sections. Vendors then enter one price per building for each
-// (area, cost code) instead of a single total. Empty for old packages.
 async function packageLines(ctx: VendorContext, pkg: Row): Promise<Row[]> {
   const codes: string[] = Array.isArray(pkg.cost_codes) ? pkg.cost_codes : [];
   const areaIds: string[] = Array.isArray(pkg.area_ids) ? pkg.area_ids : [];
@@ -143,8 +79,6 @@ function canStillBid(pkg: Row): boolean {
   return pkg.status === "open" && new Date(pkg.due_at).getTime() > Date.now();
 }
 
-// ---------------------------------------------------------------------------
-
 async function me(ctx: VendorContext) {
   const u = ctx.user;
   let application = null;
@@ -159,7 +93,6 @@ async function me(ctx: VendorContext) {
     user: { id: u.id, name: u.name, email: u.email, title: u.title, phone: u.phone, role: u.role, status: u.status, language: u.language },
     company: ctx.company ? { id: ctx.company.id, name: ctx.company.Name, friendly_name: ctx.company.FriendlyName || null } : null,
     application,
-    // Staff "View as vendor" preview: the portal shows a banner and stays view-only.
     preview: ctx.readOnly ? { by: ctx.previewBy } : null,
   });
 }
@@ -175,7 +108,6 @@ async function updateMe(ctx: VendorContext, body: Row) {
   if (!name) return fail("missing_fields", 400, { fields: ["name"] });
   const patch = { name, title: clean(body.title, 120), phone: clean(body.phone, 40) };
   await ctx.admin.from("vendor_users").update(patch).eq("id", ctx.user.id);
-  // Keep Leeward's contact card in sync.
   if (ctx.user.contact_id != null) {
     await ctx.admin.from("Contacts").update({ Name: patch.name, Title: patch.title, MobilePhone: patch.phone }).eq("id", ctx.user.contact_id);
   }
@@ -184,9 +116,6 @@ async function updateMe(ctx: VendorContext, body: Row) {
 
 async function invites(ctx: VendorContext) {
   const gate = needsCompany(ctx); if (gate) return gate;
-  // One query: each invite with its package and the package's project
-  // (was 3 queries one after another). Any error now fails the request
-  // instead of returning rows with blank names/dates.
   const rows = must(await ctx.admin.from("bid_invites")
     .select("id, status, bid_amount, decline_reason, sent_at, viewed_at, responded_at, package_id, coi_requested_at, coi_received_at, bid_packages!package_id(id, name, due_at, walkthrough_at, status, project_id, projects!project_id(id, name))")
     .eq("company_id", ctx.company!.id)
@@ -214,7 +143,7 @@ async function invite(ctx: VendorContext, body: Row) {
   if (!loaded) return fail("not_found", 404);
   const { invite: inv, pkg } = loaded;
 
-  if (!inv.viewed_at && !ctx.readOnly) {   // a staff preview doesn't count as the vendor viewing it
+  if (!inv.viewed_at && !ctx.readOnly) {
     const patch: Row = { viewed_at: new Date().toISOString() };
     if (inv.status === "sent") patch.status = "viewed";
     await ctx.admin.from("bid_invites").update(patch).eq("id", inv.id);
@@ -257,7 +186,6 @@ async function invite(ctx: VendorContext, body: Row) {
       contact_phone: pkg.contact_phone, status: pkg.status, can_bid: canStillBid(pkg) && !["awarded", "not_selected"].includes(inv.status),
     },
     project: { id: pkg.project_id, name: project?.name || "", code: project?.project_code || "" },
-    // One price per building for each line; empty = the old single total.
     lines: lines.map((l: Row) => {
       const mine = myPrices.find((p: Row) => p.area_id === l.area_id && p.cost_code === l.cost_code);
       return { ...l, amount: mine ? Number(mine.amount) : null };
@@ -298,7 +226,6 @@ async function respond(ctx: VendorContext, body: Row) {
 
   const now = new Date().toISOString();
   if (body.choice === "bidding") {
-    // Saying "Bidding" again after submitting a bid doesn't undo the bid.
     if (inv.status !== "bid_received") {
       await ctx.admin.from("bid_invites").update({ status: "bidding", responded_at: now, decline_reason: null, decline_note: null }).eq("id", inv.id);
     }
@@ -308,7 +235,6 @@ async function respond(ctx: VendorContext, body: Row) {
     const reason = DECLINE_REASONS.has(String(body.reason)) ? String(body.reason) : "other";
     await ctx.admin.from("bid_invites").update({
       status: "not_bidding", responded_at: now, decline_reason: reason, decline_note: clean(body.note, 1000),
-      // Withdrawing a submitted bid clears it.
       bid_amount: null, bid_notes: null, bid_received_on: null, bid_source: null, proposal_file_id: null,
     }).eq("id", inv.id);
     await ctx.admin.from("bid_invite_prices").delete().eq("invite_id", inv.id);
@@ -348,9 +274,6 @@ async function submitBid(ctx: VendorContext, body: Row) {
   const { invite: inv, pkg } = loaded;
   if (!canStillBid(pkg) || ["awarded", "not_selected"].includes(inv.status)) return fail("closed", 409);
 
-  // Packages with cost codes: body.prices = [{ area_id, cost_code, amount }],
-  // one price per building; blank lines are left out (not priced). The total
-  // is worked out here (price x buildings). Old packages: body.amount.
   const lines = await packageLines(ctx, pkg);
   let amount: number;
   let priceRows: Row[] = [];
@@ -401,7 +324,6 @@ async function submitBid(ctx: VendorContext, body: Row) {
   }).eq("id", inv.id);
   if (error) throw error;
 
-  // Replace this vendor's line prices (the trigger keeps bid_amount = total).
   if (lines.length) {
     const del = await ctx.admin.from("bid_invite_prices").delete().eq("invite_id", inv.id);
     if (del.error) throw del.error;
@@ -409,10 +331,8 @@ async function submitBid(ctx: VendorContext, body: Row) {
     if (ins.error) throw ins.error;
   }
 
-  // Let Leeward know.
   const amountText = formatMoney(amount);
   const projectName = project?.name || "a project";
-  // Line-by-line bids open in Bid Leveling; single totals on Bid Invites.
   const staffLink = `${STAFF_PORTAL_URL}/pages/project-bids.html?id=${pkg.project_id}`;
   if (pkg.created_by) {
     await notifyStaff(ctx.admin, [pkg.created_by], {
@@ -422,7 +342,6 @@ async function submitBid(ctx: VendorContext, body: Row) {
     });
   }
   if (pkg.contact_email) {
-    // "Email Redesign – All Emails" staff design (2026-12-11).
     const notes = clean(body.notes, 2000);
     const mail = renderStaffEmail({
       subject: `Bid submitted – ${companyName(ctx)} – ${projectName} – ${pkg.name}`,
@@ -452,7 +371,6 @@ async function profile(ctx: VendorContext) {
   const { data: team } = await ctx.admin.from("vendor_users")
     .select("id, name, email, title, phone, role, status, last_sign_in_at, created_at")
     .eq("company_id", c.id).in("status", ["active"]).order("created_at");
-  // Trades / tags Leeward has on the vendor (read-only for the vendor).
   const { data: tagRows } = await ctx.admin.from("company_tags").select("tag_id").eq("company_id", c.id);
   const tagIds = (tagRows || []).map((r: Row) => r.tag_id);
   const { data: tags } = tagIds.length
@@ -514,7 +432,6 @@ async function saveDoc(ctx: VendorContext, body: Row) {
   const kind = String(body.kind);
   const bucket = DOC_BUCKETS[kind];
   if (!bucket) return fail("bad_kind");
-  // COI PDFs are per project now (save_project_coi).
   if (kind === "coi") return fail("bad_kind");
   const path = String(body.path || "");
   if (!path.startsWith(`vendor-portal/${ctx.company!.id}/`) || path.includes("..")) return fail("missing_file", 400, { fields: ["file"] });
@@ -535,7 +452,7 @@ async function saveDoc(ctx: VendorContext, body: Row) {
   }
   const { error } = await ctx.admin.from("Companies").update(patch).eq("id", ctx.company!.id);
   if (error) throw error;
-  Object.assign(ctx.company!, patch);   // so notifyIfReady sees the new W-9
+  Object.assign(ctx.company!, patch);
 
   const label = kind === "coi" ? `a new COI (expires ${body.expires_on})` : "a new W-9";
   const editors = await staffWithPermission(ctx.admin, "vendors.add_edit_vendor");
@@ -546,23 +463,15 @@ async function saveDoc(ctx: VendorContext, body: Row) {
     link_url: `${STAFF_PORTAL_URL}/pages/vendor.html?id=${ctx.company!.id}`,
     link_label: "View vendor",
   });
-  if (kind === "w9") await notifyIfReady(ctx);   // a W-9 counts on every project
+  if (kind === "w9") await notifyIfReady(ctx);
   return json({ ok: true });
 }
 
-// ---- My Projects: one folder per awarded project -------------------------
-
-// Awarded invites for this company, grouped by project.
 async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
-  // Was 7 queries one after another; now 3 rounds, each run in parallel.
-  // Every query's error is checked (must) so a failed lookup is a visible
-  // error, not a project with a missing contract / COI / name.
-  // Round 1: awarded invites (with their package) + direct assignments.
   const [invRows, assigned] = await Promise.all([
     ctx.admin.from("bid_invites")
       .select("id, package_id, bid_amount, awarded_amount, proposal_file_id, coi_requested_at, coi_received_at, coi_file_id, bid_packages!package_id(id, name, project_id, awarded_at, contact_name, contact_email, contact_phone)")
       .eq("company_id", ctx.company!.id).eq("status", "awarded"),
-    // Projects Leeward added this vendor to directly (vendor page › Manage Projects).
     ctx.admin.from("vendor_project_assignments")
       .select("id, project_id, scope, created_at, coi_requested_at, coi_received_at, coi_file_id, hidden")
       .eq("company_id", ctx.company!.id),
@@ -571,24 +480,19 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
   const pkgs = invs.map((x: Row) => x.pkg).filter(Boolean);
   const pkgById = new Map(pkgs.map((p: Row) => [p.id, p]));
   const invsOnly = invs.map((x: Row) => x.r);
-  // Projects Leeward removed from this vendor (Manage Projects › Remove) stay out of the portal.
   const hiddenIds = new Set(assigned.filter((a: Row) => a.hidden).map((a: Row) => a.project_id));
   const projectIds = [...new Set([
     ...pkgs.map((p: Row) => p.project_id),
     ...assigned.map((a: Row) => a.project_id),
   ])].filter((id) => id && !hiddenIds.has(id) && (!onlyProjectId || id === onlyProjectId));
 
-  // Round 2: the projects, their COI templates and this vendor's contracts.
   const [projects, templates, contractRows, reviewRows] = projectIds.length
     ? await Promise.all([
       ctx.admin.from("projects").select("id, name, site_address, site_city, site_state, site_zip, cover_photo_url").in("id", projectIds),
-      // Leeward's COI template for each project (sample COI with the coverage it needs).
       ctx.admin.from("project_coi_templates").select("project_id, project_file_id, updated_at").in("project_id", projectIds),
-      // This vendor's contract on each project (staff upload it on the project's Accounts page).
       ctx.admin.from("project_vendor_contracts")
         .select("id, project_id, file_id, signed_file_id, not_needed, signed_at, signed_in_portal, signer_name, generated, layout, countersigned_file_id, countersigned_at, countersigner_name, builder, proposal_requested_at, proposal_reminded_at, proposal_received_at")
         .eq("company_id", ctx.company!.id).in("project_id", projectIds),
-      // Leeward's review of this vendor's paperwork on each project (2026-11-10).
       ctx.admin.from("project_vendor_reviews").select("*")
         .eq("company_id", ctx.company!.id).in("project_id", projectIds),
     ]).then((rs) => rs.map(must))
@@ -597,7 +501,6 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
   const templateByProject = new Map(templates.map((t: Row) => [t.project_id, t]));
   const contractByProject = new Map(contractRows.map((c: Row) => [c.project_id, c]));
 
-  // Round 3: file names for everything above.
   const fileIds = [...new Set([
     ...contractRows.flatMap((c: Row) => [c.file_id, c.signed_file_id, c.countersigned_file_id]),
     ...invsOnly.flatMap((r: Row) => [r.coi_file_id, r.proposal_file_id]),
@@ -612,7 +515,7 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
   return (projects || []).map((p: Row) => {
     const mineInv = invsOnly.filter((r: Row) => (pkgById.get(r.package_id) as Row)?.project_id === p.id);
     const mineAsg = (assigned || []).filter((a: Row) => a.project_id === p.id);
-    const mine = [...mineInv, ...mineAsg];   // COI columns are the same on both
+    const mine = [...mineInv, ...mineAsg];
     const withCoi = mine.filter((r: Row) => r.coi_file_id).sort((a: Row, b: Row) => String(b.coi_received_at).localeCompare(String(a.coi_received_at)))[0];
     const requested = mine.map((r: Row) => r.coi_requested_at).filter(Boolean).sort().pop() || null;
     const received = withCoi?.coi_received_at || null;
@@ -623,22 +526,18 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
     const coiFileId = withCoi && fileById.get(withCoi.coi_file_id) ? withCoi.coi_file_id : null;
     const pw = paperworkState({ contract: k, company: c, coiFileId, review: reviewByProject.get(p.id) || null });
     const contract = {
-      // A returned contract goes back to "to_sign" so the vendor signs it again.
       status: k?.not_needed || c.ContractExempt ? "not_needed" : pw.items.contract.state === "returned" ? "to_sign" : k?.signed_file_id ? "signed" : k?.file_id ? "to_sign" : "waiting",
       file: kFile(k?.file_id),
       signed_file: kFile(k?.signed_file_id),
       signed_at: k?.signed_at || null,
       signed_in_portal: Boolean(k?.signed_in_portal),
       signer_name: k?.signer_name || null,
-      // Contract Builder contracts: initial every page, then Leeward's PM signs.
       generated: Boolean(k?.generated && k?.layout),
       pages: k?.generated && k?.layout ? ((k.layout as Row).pages || []).map((pg: Row) => pg.label) : [],
       countersigned_file: kFile(k?.countersigned_file_id),
       countersigned_at: k?.countersigned_at || null,
       countersigner_name: k?.countersigner_name || null,
     };
-    // Leeward asked for the proposal for the contract (2026-12-11): open until
-    // it comes in, a proposal is picked, or the contract goes out.
     const proposalRequest = k?.proposal_requested_at && !k.proposal_received_at && !k.builder?.proposal_file_id
       && !k.file_id && !k.not_needed && !c.ContractExempt
       ? { requested_at: k.proposal_requested_at, reminded_at: k.proposal_reminded_at || k.proposal_requested_at }
@@ -649,10 +548,9 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
       contract,
       proposal_request: proposalRequest,
       checklist,
-      // Unlocks only once Leeward approves every item (not just when it's all in).
       locked: pw.status !== "approved",
       review: {
-        status: pw.status,                     // open | in_review | approved
+        status: pw.status,
         returned: {
           contract: pw.items.contract.state === "returned" ? (pw.items.contract.note || "") : null,
           w9: pw.items.w9.state === "returned" ? (pw.items.w9.note || "") : null,
@@ -660,13 +558,11 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
         },
         note: pw.note,
         decided_at: pw.decided_at,
-        // "Request an update" (2026-12-10): when the vendor last asked.
         update_requested_at: (reviewByProject.get(p.id) as Row)?.update_requested_at || null,
       },
       id: p.id,
       name: p.name,
       location: [p.site_address, [p.site_city, p.site_state].filter(Boolean).join(", "), p.site_zip].filter(Boolean).join(" "),
-      // Cover photo from the staff Projects page (public project-covers bucket), 2026-12-08.
       cover_url: /^https:\/\//.test(String(p.cover_photo_url || "")) ? p.cover_photo_url : null,
       scopes: [
         ...mineInv.map((r: Row) => {
@@ -697,14 +593,10 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
   }).sort((a: Row, b: Row) => Number(b.coi.needed) - Number(a.coi.needed) || String(a.name).localeCompare(String(b.name)));
 }
 
-// A locked project shows only its name, location and the paperwork checklist.
 function lockedView(p: Row): Row {
   return p.locked ? { ...p, scopes: [] } : p;
 }
 
-// When the vendor's last piece of paperwork comes in, ring the bell for the
-// staff who set the vendor up on the project ("ready for review"). Once per
-// review round: again only after Leeward has returned something since.
 async function notifyIfReady(ctx: VendorContext, onlyProjectId?: string) {
   try {
     const projects = await awardedProjects(ctx, onlyProjectId);
@@ -732,8 +624,6 @@ async function notifyIfReady(ctx: VendorContext, onlyProjectId?: string) {
   }
 }
 
-// Staff who set this vendor up on the project: bid package creators + whoever
-// added them directly (vendor page › Manage Projects).
 async function projectStaff(ctx: VendorContext, project: Row): Promise<string[]> {
   const inviteIds = project.scopes.map((sc: Row) => sc.invite_id).filter(Boolean);
   const assignmentIds = project.scopes.map((sc: Row) => sc.assignment_id).filter(Boolean);
@@ -749,8 +639,6 @@ async function projectStaff(ctx: VendorContext, project: Row): Promise<string[]>
 async function projectsList(ctx: VendorContext) {
   const gate = needsCompany(ctx); if (gate) return gate;
   const projects = (await awardedProjects(ctx)).map(lockedView);
-  // company_coi matches the single-project answer, so the portal can save
-  // each project from this list and open project pages instantly.
   return json({
     ok: true, projects, coi_exempt: Boolean(ctx.company!.COIExempt),
     company_coi: { expires_on: ctx.company!.COIExpiresOn || null, exempt: Boolean(ctx.company!.COIExempt) },
@@ -762,9 +650,6 @@ function validProjectId(id: unknown): string | null {
   return /^[0-9a-f-]{36}$/i.test(s) ? s : null;
 }
 
-// One vendor_cois row per certificate (supabase-coi-coverage-setup.sql). The
-// database usually creates the row itself when coi_file_id is set; this fills
-// in the policy dates, or adds the row if it isn't there.
 async function saveCertificate(ctx: VendorContext, projectId: string, fileId: string, glFrom: string, glTo: string, at: string) {
   const patch = {
     gl_effective_on: glFrom, gl_expires_on: glTo,
@@ -782,7 +667,6 @@ async function saveCertificate(ctx: VendorContext, projectId: string, fileId: st
   }
 }
 
-// Every certificate this vendor has uploaded for one project, newest first.
 async function certificates(ctx: VendorContext, projectId: string) {
   const { data, error } = await ctx.admin.from("vendor_cois")
     .select("id, file_id, gl_effective_on, gl_expires_on, status, reject_reason, uploaded_at, project_files!file_id(file_name)")
@@ -802,8 +686,6 @@ async function projectOne(ctx: VendorContext, body: Row) {
   const [project] = id ? await awardedProjects(ctx, id) : [];
   if (!project) return fail("not_found", 404);
   project.coi.certificates = await certificates(ctx, project.id);
-  // Project tabs (2026-12-10): notes for vendors + the Schedule tab, only once
-  // the project is open for this vendor.
   if (!project.locked) {
     const [notes, schedule] = await Promise.all([projectNotes(ctx, project.id), projectSchedule(ctx, project.id)]);
     (project as Row).notes = notes;
@@ -815,12 +697,7 @@ async function projectOne(ctx: VendorContext, body: Row) {
   });
 }
 
-// ---- Project tabs: notes + Schedule (2026-12-10) --------------------------
-// sql/supabase-vendor-project-tabs.sql. Both answer empty until it's run.
-
 async function projectNotes(ctx: VendorContext, projectId: string): Promise<Row> {
-  // contacts (2026-12-13, sql/supabase-project-notes-contacts.sql): falls back
-  // to notes-only if that column isn't there yet.
   let res = await ctx.admin.from("project_notes").select("notes, contacts, updated_at, updated_by_name").eq("project_id", projectId).maybeSingle();
   if (res.error) res = await ctx.admin.from("project_notes").select("notes, updated_at, updated_by_name").eq("project_id", projectId).maybeSingle();
   const { data, error } = res;
@@ -834,11 +711,6 @@ async function projectNotes(ctx: VendorContext, projectId: string): Promise<Row>
   return { items, contacts, updated_at: data?.updated_at || null, updated_by_name: (data as Row)?.updated_by_name || null };
 }
 
-// The vendor's view of the project timeline (view only):
-//   their tasks (Contractor = them), the one task right before their work and
-//   the one right after it (by date), other trades on site at the same time
-//   (never named), inspections on their work, and date changes they haven't
-//   acknowledged yet.
 async function projectSchedule(ctx: VendorContext, projectId: string): Promise<Row> {
   const empty = { rows: [], changes: [] };
   const { data: all, error } = await ctx.admin.from("schedule_tasks").select("*").eq("project_id", projectId);
@@ -866,7 +738,6 @@ async function projectSchedule(ctx: VendorContext, projectId: string): Promise<R
     const after = others.filter((t: Row) => startOf(t) > last).sort((a: Row, b: Row) => startOf(a).localeCompare(startOf(b)))[0];
     if (before) rows.push(out(before, "before"));
     work.sort((a: Row, b: Row) => startOf(a).localeCompare(startOf(b))).forEach((t: Row) => rows.push(out(t, "mine")));
-    // Other trades (tasks with another vendor) overlapping any of their tasks.
     others.filter((t: Row) => t.contractor_id && work.some((w: Row) => startOf(t) <= endOf(w) && endOf(t) >= startOf(w)))
       .sort((a: Row, b: Row) => startOf(a).localeCompare(startOf(b))).slice(0, 8)
       .forEach((t: Row) => rows.push(out(t, "other")));
@@ -879,7 +750,6 @@ async function projectSchedule(ctx: VendorContext, projectId: string): Promise<R
   return { rows, changes: ch || [] };
 }
 
-// "Got it" on the Schedule tab: the vendor saw their new dates.
 async function scheduleSeen(ctx: VendorContext, body: Row) {
   const gate = needsCompany(ctx); if (gate) return gate;
   const id = validProjectId(body.project_id);
@@ -899,7 +769,6 @@ async function projectCoiUploadUrl(ctx: VendorContext, body: Row) {
   const id = validProjectId(body.project_id);
   const [project] = id ? await awardedProjects(ctx, id) : [];
   if (!project) return fail("not_found", 404);
-  // No COI template posted for this project yet → COI upload stays closed (2026-11-10).
   if (!project.coi_template) return fail("no_template", 409);
   const name = safeFileName(body.file_name);
   if (!/\.pdf$/i.test(name)) return fail("pdf_only");
@@ -914,13 +783,11 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
   const id = validProjectId(body.project_id);
   const [project] = id ? await awardedProjects(ctx, id) : [];
   if (!project) return fail("not_found", 404);
-  // No COI template posted for this project yet → COI upload stays closed (2026-11-10).
   if (!project.coi_template) return fail("no_template", 409);
   const path = String(body.path || "");
   const prefix = `${project.id}/${BIDS_CATEGORY}/${VENDOR_FILES_SUBFOLDER}/`;
   if (!path.startsWith(prefix) || !path.includes(`-coi-${ctx.company!.id}-`) || path.includes("..")) return fail("missing_file", 400, { fields: ["file"] });
   if (!(await fileExists(ctx, DOCS_BUCKET, path))) return fail("missing_file", 400, { fields: ["file"] });
-  // General Liability policy dates from the certificate (both required).
   const glFrom = String(body.gl_effective_on || "");
   const glTo = String(body.gl_expires_on || "");
   const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -952,8 +819,6 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
   }
   await saveCertificate(ctx, project.id, fileRow.id, glFrom, glTo, now);
 
-  // Bell for whoever set up those bid packages.
-  // (Separate queries: bid_invites → bid_packages has two FKs, so an embed is ambiguous.)
   const { data: invRows } = await ctx.admin.from("bid_invites").select("package_id").in("id", inviteIds);
   const { data: pkgs } = await ctx.admin.from("bid_packages").select("created_by").in("id", [...new Set((invRows || []).map((r: Row) => r.package_id))]);
   const { data: asgRows } = assignmentIds.length
@@ -985,7 +850,6 @@ async function projectFileUrl(ctx: VendorContext, body: Row) {
     || project.contract.file?.id === fileId || project.contract.signed_file?.id === fileId
     || project.contract.countersigned_file?.id === fileId
     || (!project.locked && project.scopes.some((sc: Row) => sc.proposal?.id === fileId));
-  // Older certificates on this project (kept for audits) can be opened too.
   if (!allowed && !(await certificates(ctx, project.id)).some((c: Row) => c.file_id === fileId)) return fail("not_found", 404);
   const { data: file } = await ctx.admin.from("project_files").select("bucket, storage_path, file_name").eq("id", fileId).maybeSingle();
   if (!file) return fail("not_found", 404);
@@ -993,8 +857,6 @@ async function projectFileUrl(ctx: VendorContext, body: Row) {
   if (error || !data) throw error || new Error("no url");
   return json({ ok: true, url: data.signedUrl, name: file.file_name });
 }
-
-// ---- Sign the project's contract in the portal ------------------------------
 
 const MAX_SIGNATURE_BYTES = 300 * 1024;
 
@@ -1030,7 +892,6 @@ async function signContract(ctx: VendorContext, body: Row) {
 
   const { data: contractRow } = await ctx.admin.from("project_vendor_contracts")
     .select("id, file_id, uploaded_by, generated, layout").eq("project_id", project.id).eq("company_id", ctx.company!.id).maybeSingle();
-  // Contract Builder contract: initials on every page first.
   const layout = contractRow?.generated && contractRow?.layout ? contractRow.layout as ContractLayout : null;
   const initials = String(body.initials || "").replace(/[^A-Za-z.\- ]/g, "").trim().toUpperCase().slice(0, 6);
   if (layout) {
@@ -1047,8 +908,6 @@ async function signContract(ctx: VendorContext, body: Row) {
   const originalBytes = new Uint8Array(await blob.arrayBuffer());
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", originalBytes))).map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  // Original pages, then one signature page. A Contract Builder contract also
-  // gets the initials on every page and the signature on its signature page.
   const now = new Date();
   let pdf: Row;
   try {
@@ -1123,7 +982,6 @@ async function signContract(ctx: VendorContext, body: Row) {
       link_label: "View accounts",
     });
   }
-  // Contract Builder contract: the project's Project Manager signs next.
   if (layout) {
     try {
       const { data: pmRows } = await ctx.admin.from("project_members").select("user_id").eq("project_id", project.id).eq("role", "project_manager");
@@ -1188,7 +1046,6 @@ async function teamAdd(ctx: VendorContext, body: Row) {
     return fail(existing.company_id === companyId ? "already_on_team" : "email_in_use", 409, { fields: ["email"] });
   }
 
-  // Link to (or create) the contact Leeward sees on the vendor page.
   const { data: contacts } = await ctx.admin.from("Contacts").select("id, Email, Email2").eq("company_id", companyId);
   let contactId = (contacts || []).find((c: Row) => normalizeEmail(c.Email) === email || normalizeEmail(c.Email2) === email)?.id ?? null;
   if (contactId == null) {
@@ -1231,13 +1088,6 @@ async function teamRemove(ctx: VendorContext, body: Row) {
   await ctx.admin.from("vendor_sessions").delete().eq("vendor_user_id", id);
   return json({ ok: true });
 }
-
-// ---------------------------------------------------------------------------
-
-// ---- Invoices with no PO (2026-12-06) --------------------------------------
-// Only for vendors Leeward allowed to bill without a PO ("CanBillWithoutPO",
-// set at approval): rentals, supply runs, utilities. A plain invoice on one of
-// their open (unlocked) projects; it goes PM, then Accounting, like a pay request.
 
 const NO_PO_CATEGORY = "financial";
 const NO_PO_SUBFOLDER = "invoices";
@@ -1307,7 +1157,6 @@ async function submitNoPoInvoice(ctx: VendorContext, body: Row) {
   });
   if (error) throw error;
 
-  // The project's PM(s) review first.
   const { data: pmRows } = await ctx.admin.from("project_members").select("user_id").eq("project_id", project.id).in("role", ["project_manager", "project_admin"]);
   const authIds = (pmRows || []).map((r: Row) => r.user_id);
   const { data: pmStaff } = authIds.length ? await ctx.admin.from("staff_users").select("id").in("auth_user_id", authIds) : { data: [] };
@@ -1318,12 +1167,6 @@ async function submitNoPoInvoice(ctx: VendorContext, body: Row) {
   });
   return json({ ok: true });
 }
-
-// ---- Shared project files (2026-12-08) -------------------------------------
-// Staff choose "Vendor access" per folder or file on the project's Files page
-// (supabase-vendor-file-sharing-setup.sql). A vendor sees a file when it's
-// shared with all vendors on the project, or with their company. View and
-// download only; only on unlocked projects.
 
 type Access = { access: string; ids: number[]; label: string | null; at: string | null };
 
@@ -1369,7 +1212,6 @@ async function sharedFiles(ctx: VendorContext, body: Row) {
   const files = await sharedFilesFor(ctx, project.id);
   const { data: view } = await ctx.admin.from("vendor_file_views").select("seen_at")
     .eq("company_id", ctx.company!.id).eq("project_id", project.id).maybeSingle();
-  // Opening the list counts as seeing it (not on a staff preview).
   if (!ctx.readOnly) {
     await ctx.admin.from("vendor_file_views").upsert({ company_id: ctx.company!.id, project_id: project.id, seen_at: new Date().toISOString() });
   }
@@ -1398,10 +1240,6 @@ async function sharedFileUrl(ctx: VendorContext, body: Row) {
 }
 
 
-// "Request an update" on a locked project (2026-12-10). For a vendor who's
-// waiting on Leeward: rings the bell for the staff who set them up on the
-// project (same people as "ready for review"), linked to the project's
-// Accounts page where staff can Release them. Once a day per project.
 const UPDATE_REQUEST_HOURS = 24;
 async function requestUpdate(ctx: VendorContext, body: Row) {
   const gate = needsCompany(ctx); if (gate) return gate;
@@ -1432,8 +1270,6 @@ async function requestUpdate(ctx: VendorContext, body: Row) {
   }
   return json({ ok: true, update_requested_at: now, notified: staff.length });
 }
-
-// ---- Proposal for the contract (Contract Builder › Exhibit E, 2026-12-11) ----
 
 async function proposalUploadUrl(ctx: VendorContext, body: Row) {
   const gate = needsCompany(ctx); if (gate) return gate;
@@ -1469,7 +1305,6 @@ async function saveProposal(ctx: VendorContext, body: Row) {
   }).select("id").single();
   if (fileError) throw fileError;
 
-  // Exhibit E in the Contract Builder's saved choices.
   const { data: k, error: kErr } = await ctx.admin.from("project_vendor_contracts")
     .select("id, builder, proposal_requested_by").eq("project_id", project.id).eq("company_id", ctx.company!.id).maybeSingle();
   if (kErr) throw kErr;
@@ -1479,14 +1314,12 @@ async function saveProposal(ctx: VendorContext, body: Row) {
     builder: { ...(k.builder || {}), proposal_file_id: fileRow.id }, proposal_received_at: now,
   }).eq("id", k.id);
   if (error) throw error;
-  // Their awarded bid on this project had no proposal: this one is it.
   const inviteIds = project.scopes.map((sc: Row) => sc.invite_id).filter(Boolean);
   if (inviteIds.length) {
     const { error: invErr } = await ctx.admin.from("bid_invites").update({ proposal_file_id: fileRow.id }).in("id", inviteIds).is("proposal_file_id", null);
     if (invErr) throw invErr;
   }
 
-  // Bell for whoever asked (else the staff who set the vendor up on the project).
   const staff = k.proposal_requested_by ? [k.proposal_requested_by] : await projectStaff(ctx, project);
   if (staff.length) {
     await notifyStaff(ctx.admin, staff, {
@@ -1506,15 +1339,14 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   doc_upload_url: docUploadUrl, save_doc: saveDoc, set_coi_date: setCoiDate,
   projects: projectsList, project: projectOne, project_coi_upload_url: projectCoiUploadUrl,
   save_project_coi: saveProjectCoi, project_file_url: projectFileUrl, sign_contract: signContract, doc_url: docUrl, team_add: teamAdd, team_remove: teamRemove,
-  ...PO_ACTIONS,   // purchase orders, SOV review, pay requests (./po.ts, 2026-12-05)
+  ...PO_ACTIONS,
   no_po_invoices: noPoInvoices, no_po_upload_url: noPoUploadUrl, submit_no_po_invoice: submitNoPoInvoice,
-  shared_files: sharedFiles, shared_file_url: sharedFileUrl,   // files staff shared with vendors (2026-12-08)
-  request_update: requestUpdate,   // "Request an update" on a locked project (2026-12-10)
-  schedule_seen: scheduleSeen,     // Schedule tab "Got it" (2026-12-10)
-  proposal_upload_url: proposalUploadUrl, save_proposal: saveProposal,   // proposal for the contract (2026-12-11)
+  shared_files: sharedFiles, shared_file_url: sharedFileUrl,
+  request_update: requestUpdate,
+  schedule_seen: scheduleSeen,
+  proposal_upload_url: proposalUploadUrl, save_proposal: saveProposal,
 };
 
-// Everything that changes data. Refused on a staff preview session.
 const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
   "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
@@ -1534,9 +1366,7 @@ Deno.serve(async (req: Request) => {
   try {
     const auth = await requireVendor(body.session);
     if (auth.error) return auth.error;
-    // Staff "View as vendor" preview: look, don't touch (2026-11-12).
     if (auth.ctx.readOnly && WRITE_ACTIONS.has(action)) return json({ ok: false, error: "view_only" }, 403);
-    // For the signature record (sign_contract). Never trusted from the client.
     body._ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || req.headers.get("cf-connecting-ip") || null;
     return await handler(auth.ctx, body);
   } catch (error) {

@@ -1,24 +1,3 @@
--- ============================================================================
--- Project › Accounts redesign (Coleby, 2026-10-31)
---
--- What this adds (safe to re-run):
---   1. project_files: allow source = 'contract'
---   2. project_vendor_contracts: one contract per vendor per project.
---      Staff upload it on the project's Accounts page; the vendor signs it
---      in the Vendor Portal (built-in signature). Until the contract is
---      signed AND the vendor has a W-9 on file AND a COI for that project,
---      the project stays locked in the portal (checklist only).
---   3. project_utility_accounts: service address, meter #, status, dates
---   4. project_vendors(project_id): every vendor tied to a project
---      (awarded, Manage Projects, invoice, invited to bid) with W-9 / COI.
---
--- Run once in the Supabase SQL Editor. Needs supabase-vendor-portal-setup.sql
--- (is_active_staff, vendor_project_assignments, bid tables) run first.
--- ============================================================================
-
-
--- 1. project_files: allow source = 'contract' ---------------------------------
-
 do $$
 declare
   allowed text;
@@ -38,22 +17,15 @@ begin
 end $$;
 
 
--- 2. project_vendor_contracts --------------------------------------------------
--- Status is worked out from the columns:
---   not_needed = true                 → Not needed
---   signed_file_id set                → Signed
---   file_id set, not signed           → Waiting on vendor signature
---   no row / no file                  → Missing
-
 create table if not exists public.project_vendor_contracts (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
   company_id bigint not null references public."Companies"(id) on delete cascade,
-  file_id uuid references public.project_files(id) on delete set null,          -- the contract staff uploaded
-  signed_file_id uuid references public.project_files(id) on delete set null,   -- the signed PDF
+  file_id uuid references public.project_files(id) on delete set null,
+  signed_file_id uuid references public.project_files(id) on delete set null,
   not_needed boolean not null default false,
   signed_at timestamptz,
-  signed_in_portal boolean not null default false,  -- false = staff uploaded an already-signed copy
+  signed_in_portal boolean not null default false,
   signer_name text,
   signer_title text,
   signer_email text,
@@ -93,8 +65,6 @@ create trigger project_vendor_contracts_touch
   for each row execute function public.touch_project_vendor_contracts();
 
 
--- 3. project_utility_accounts: new fields ---------------------------------------
-
 alter table public.project_utility_accounts add column if not exists service_address text;
 alter table public.project_utility_accounts add column if not exists meter_number text;
 alter table public.project_utility_accounts add column if not exists status text not null default 'active';
@@ -105,16 +75,14 @@ alter table public.project_utility_accounts add constraint project_utility_accou
   check (status in ('active', 'transferred', 'closed'));
 
 
--- 4. project_vendors(): the Accounts page's Vendors tab -------------------------
-
 drop function if exists public.project_vendors(uuid);
 create function public.project_vendors(p_project_id uuid)
 returns table (
   company_id bigint,
   company_name text,
-  sources text[],              -- any of: awarded, assigned, invoice, invited
+  sources text[],
   scope text,
-  bid_due_at timestamptz,      -- for invited-only vendors
+  bid_due_at timestamptz,
   w9_file_path text,
   w9_updated_at timestamptz,
   w9_exempt boolean,
@@ -124,7 +92,7 @@ returns table (
   coi_file_name text,
   coi_requested_at timestamptz,
   coi_received_at timestamptz,
-  awarded_invite_id uuid       -- for Request COI (bid-invites › request_coi)
+  awarded_invite_id uuid
 )
 language plpgsql
 stable
@@ -180,7 +148,6 @@ begin
     where x.company_id not in (select h.company_id from hidden h)
   ),
   coi as (
-    -- this project's COI PDF: newest one from an awarded invite or the assignment
     select distinct on (c.company_id) c.company_id, c.coi_file_id, c.coi_received_at
     from (
       select aw.company_id, aw.coi_file_id, aw.coi_received_at from awarded aw where aw.coi_file_id is not null
@@ -228,11 +195,3 @@ $$;
 revoke all on function public.project_vendors(uuid) from public, anon;
 grant execute on function public.project_vendors(uuid) to authenticated;
 
-
--- 5. Sanity checks -- run after the above -----------------------------------------
---   select * from public.project_vendors('<a project id>');          -- one row per vendor on the job
---   select count(*) from public.project_vendor_contracts;              -- 0
---   select column_name from information_schema.columns
---     where table_name = 'project_utility_accounts' and column_name in
---     ('service_address', 'meter_number', 'status', 'start_date', 'close_date');   -- 5 rows
--- ============================================================================

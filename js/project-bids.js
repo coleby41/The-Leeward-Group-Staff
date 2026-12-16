@@ -1,36 +1,3 @@
-/* ===========================================================
-   PROJECT BIDS (pages/project-bids.html) — Bids v2, 2026-11-26
-
-   One tab for all bidding on a project. Replaces Bid Invites and Bid
-   Leveling (those pages now redirect here). Guide: pages/bids-help.html.
-
-     List      every bid package (trade) on the project: due, bids in, best
-               total, budget, status. Buildings line + Set up buildings.
-               COI template + Vendor Paperwork cards (from Bid Invites).
-     New       + New bid package: 2 steps, What (name, cost codes,
-               buildings, due date; extras under More options) and Who
-               (approved vendors, pre-picked from who priced these cost
-               codes before). Save draft or Send.
-     Package   vendors side by side per building type + cost code, budget
-               next to them (click to edit). Lowest price is picked as the
-               winner of each line; change any winner to split the package.
-               Award picks -> one confirm -> bid-invites "award_split".
-               Old packages without cost codes: one total per vendor,
-               awarded with the original "award" action.
-     Sheet     The Invite Sheet is the Bids page (2026-11-27): every cost code with
-               the vendors tagged for it, a budget per building, and Details
-               (scope, plans, dates, contact, email preview). Send all once every
-               row still showing is ready; one package per code.
-     Export    Export for QuickBooks (Desktop): IIF (vendors + the job) and
-               Excel (budgets, awarded contract amounts) until the
-               QuickBooks Web Connector bridge exists.
-
-   SQL: supabase-vendor-portal-setup.sql, supabase-bid-leveling-setup.sql,
-        supabase-bids-v2-setup.sql.
-   Access: see with vendors.send_bid_invites or projects.manage_bid_invites;
-   send with vendors.send_bid_invites; change / award with
-   projects.manage_bid_invites. The database enforces the same.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -43,7 +10,7 @@
     ];
     const WAITING = ["sent", "viewed", "bidding"];
     const HAS_BID = ["bid_received", "awarded", "not_selected"];
-    const CONTACT_STORAGE_KEY = "bidInviteContact"; // shared with the Vendors page wizard
+    const CONTACT_STORAGE_KEY = "bidInviteContact";
     const XLSX_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
     const STATUS = {
         pending: "Not sent", failed: "Email failed", sent: "Sent", viewed: "Opened", bidding: "Bidding",
@@ -57,17 +24,15 @@
     let canSend = false;
     let codes = [], codeMap = new Map();
     let areas = [], lines = [], packages = [], invites = [], prices = [];
-    let files = new Map();           // project_files id -> row (proposals)
-    let pkgFiles = new Map();        // package id -> [project_files]
-    let openPkgId = null;            // package view
-    let picks = new Map();           // "areaId|code" -> invite id (package view, unsaved)
+    let files = new Map();
+    let pkgFiles = new Map();
+    let openPkgId = null;
+    let picks = new Map();
     let coiTemplate = null;
-    let hiddenCodes = new Set();     // cost codes hidden on this project (Invite Sheet)
-    let sheetReady = true;           // false until sql/supabase-bid-invite-sheet-setup.sql is run
+    let hiddenCodes = new Set();
+    let sheetReady = true;
     let paperwork = null;
     const busy = new Set();
-
-    /* ---------- helpers ---------- */
 
     function esc(str) {
         const d = document.createElement("div");
@@ -109,8 +74,6 @@
         if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return NaN;
         return Number(cleaned);
     }
-    // Lenient on purpose (2026-11-27): "12,500 sf", "$0", "N/A" and "-" are
-    // all fine. Blank / N/A means "doesn't apply" (a church has no units).
     function parseCount(text) {
         const raw = String(text ?? "").trim().toLowerCase();
         if (/^(n\/?a|none|-+|—|–)$/.test(raw)) return 0;
@@ -164,7 +127,7 @@
                     const payload = error.context && typeof error.context.json === "function" ? await error.context.json() : null;
                     if (payload && payload.error) message = payload.error;
                     if (payload && payload.code) code = payload.code;
-                } catch (e) { /* keep generic */ }
+                } catch (e) {  }
                 return { error: message, code };
             }
             if (data && data.ok === false) return { error: data.error || "Something went wrong.", code: data.code || null };
@@ -185,8 +148,6 @@
             },
         });
     }
-
-    /* ---------- data ---------- */
 
     async function load() {
         $("bdLoading").style.display = "block";
@@ -247,9 +208,6 @@
         render();
     }
 
-    /* ---------- package math ---------- */
-
-    // Lines of a package: [{ area, code, bids: [{ invite, amount }], budget, winnerId }]
     function packageLines(pkg) {
         if (!hasLines(pkg)) return [];
         const inv = new Map(pkgInvites(pkg).map(i => [i.id, i]));
@@ -300,14 +258,12 @@
         return `<span class="bd-chip">Bidding${t.waiting ? ` · ${t.waiting} waiting` : ""}</span>`;
     }
 
-    /* ---------- render: list ---------- */
-
     function render() {
         const params = new URLSearchParams(window.location.search);
         openPkgId = params.get("package");
         const pkg = openPkgId ? packages.find(p => p.id === openPkgId && p.status !== "draft") : null;
         const setup = !pkg && canSend && needsSetup();
-        const sheet = !pkg && canSend && !setup; // the Invite Sheet is the Bids page (2026-11-27)
+        const sheet = !pkg && canSend && !setup;
         $("bdListView").classList.toggle("hidden", !!pkg || sheet || setup);
         $("bdPackageView").classList.toggle("hidden", !pkg);
         $("bdSheetView").classList.toggle("hidden", !sheet);
@@ -370,7 +326,6 @@
         mountCards();
     }
 
-    // COI template + Vendor Paperwork cards (carried over from Bid Invites).
     function mountCards() {
         if (window.CoiTemplate && !$("bdCoiTemplate").dataset.mounted) {
             $("bdCoiTemplate").dataset.mounted = "1";
@@ -381,8 +336,6 @@
             else paperwork.reload();
         }
     }
-
-    /* ---------- render: one package ---------- */
 
     function go(pkgId, opts) {
         const params = new URLSearchParams(window.location.search);
@@ -458,7 +411,6 @@
                 <div class="bl-item"><span class="bl-code">${esc(l.code)}</span><span class="bl-desc">${esc(codeLabel(l.code))}</span></div>
                 <div class="bl-num bl-soft">${budget}</div>${cells}<div>${winCell}</div></div>`;
         });
-        // Vendor totals (all buildings)
         const tot = cols.map(inv => {
             let s = 0, any = false, missing = false;
             ls.forEach(l => { const b = l.bids.find(x => x.invite.id === inv.id); if (b) { s += b.amount * mult(l.area); any = true; } else missing = true; });
@@ -488,7 +440,6 @@
         renderPicks(pkg);
     }
 
-    // { inviteId: { invite, amount, what: [labels] } } for the current picks.
     function computePicks(pkg) {
         const out = new Map();
         if (hasLines(pkg)) {
@@ -549,8 +500,6 @@
         $("bdVendors").innerHTML = rows || `<p class="bl-soft">No vendors on this package.</p>`;
     }
 
-    /* ---------- budget (inline) ---------- */
-
     async function editBudget(areaId, code, btn) {
         const l = lines.find(x => x.area_id === areaId && x.cost_code === code);
         const input = document.createElement("input");
@@ -578,8 +527,6 @@
         input.addEventListener("keydown", e => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
         input.addEventListener("blur", () => finish(true));
     }
-
-    /* ---------- award ---------- */
 
     function openAward() {
         const pkg = packages.find(p => p.id === openPkgId);
@@ -660,8 +607,6 @@
         await load();
     }
 
-    /* ---------- vendor actions ---------- */
-
     async function remind(ids, label) {
         ids.forEach(id => busy.add(id));
         render();
@@ -692,9 +637,7 @@
         await load();
     }
 
-    /* ---------- add a bid by hand ---------- */
-
-    let vendorCache = null; // { companies, contacts: Map, tags, categories, companyTags }
+    let vendorCache = null;
     async function loadVendorData() {
         if (vendorCache) return vendorCache;
         const [cos, contacts, cats, tags, ctags] = await Promise.all([
@@ -716,14 +659,12 @@
 
     function emailContacts(v, companyId) { return (v.contacts.get(String(companyId)) || []).filter(c => isEmail(c.Email)); }
 
-    // Same rule as the Vendors page (js/companies.js missingVendorRequirements).
     function missingRequirements(v, co) {
         const blank = x => x === null || x === undefined || String(x).trim() === "";
         const miss = [];
         if (blank(co.Street) || blank(co.City) || blank(co.State) || blank(co.Zip)) miss.push("address");
         if (blank(co["SSN/FID"]) && !co.W9Exempt) miss.push("SSN / FID");
         if (!co.W9FilePath && !co.W9Exempt) miss.push("W-9");
-        // The COI isn't part of approval anymore (2026-11-30): it's asked for on award.
         const mine = new Set(v.companyTags.filter(t => String(t.company_id) === String(co.id)).map(t => String(t.tag_id)));
         const tagCats = new Set(v.tags.filter(t => mine.has(String(t.id))).map(t => String(t.category_id)));
         if (!v.categories.length || v.categories.some(c => !tagCats.has(String(c.id)))) miss.push("tags");
@@ -833,10 +774,8 @@
         await load();
     }
 
-    /* ---------- buildings ---------- */
-
     let setupRows = [];
-    let afterSetup = null; // reopen New bid package after first-time setup
+    let afterSetup = null;
 
     function blankBuilding() { return { name: "", building_count: "1", building_numbers: "", units: "", gbsf: "", leasable_sf: "" }; }
 
@@ -936,9 +875,7 @@
         if (afterSetup) { const fn = afterSetup; afterSetup = null; fn(); }
     }
 
-    /* ---------- new bid package: What + Who ---------- */
-
-    let np = null; // { draftId, codes:Set, areas:Set, vendors: Map(companyId -> contactId), files:Set, step }
+    let np = null;
 
     async function openNew(draft) {
         if (!canSend) return;
@@ -1105,15 +1042,11 @@
         await load();
     }
 
-    // Who: approved vendors; pre-pick the ones that priced these cost codes
-    // before (on any project), or were invited to a package with them.
     async function enterWho() {
         $("bdNewWhoList").innerHTML = `<p class="bl-soft">Loading vendors…</p>`;
         const v = await loadVendorData();
         if (!np.prepicked) {
             np.prepicked = true;
-            // Vendors tagged with these cost codes (Trade tags like
-            // "3002 - Foundations - Turn-Key" are the cost codes, 2026-11-27).
             const tagCode = name => { const m = String(name || "").trim().match(/^"?(\d{3,6})\b/); return m ? m[1] : null; };
             const codeTagIds = new Set(v.tags.filter(t => np.codes.has(tagCode(t.name))).map(t => String(t.id)));
             const taggedCos = new Set(v.companyTags.filter(ct => codeTagIds.has(String(ct.tag_id))).map(ct => String(ct.company_id)));
@@ -1198,7 +1131,7 @@
         }
         try {
             localStorage.setItem(CONTACT_STORAGE_KEY, JSON.stringify({ name: $("bdNewContactName").value.trim(), email: $("bdNewContactEmail").value.trim(), phone: $("bdNewContactPhone").value.trim() }));
-        } catch (e) { /* best effort */ }
+        } catch (e) {  }
         formMsg("bdNewMessage", `Emailing ${picked.length} vendor${picked.length === 1 ? "" : "s"}…`);
         const { data, error } = await callBidFunction({ action: "send", package_id: pkgId });
         $("bdNewNextBtn").disabled = false;
@@ -1221,12 +1154,6 @@
         }
         await sendNew();
     }
-
-    /* ---------- Before the Invite Sheet: setup steps with Theo (2026-11-27) ----------
-       The sheet needs the project's buildings (budgets and prices are per
-       building) and its COI template (award emails ask for the vendor's COI).
-       Until both are done the Bids page shows these steps instead. Once both
-       are done, step 3 opens the sheet, and later visits go straight to it. */
 
     const SETUP_DONE_KEY = () => `bidSetupSeen:${project.id}`;
     function setupDone() { return shownAreas().length > 0 && !!coiTemplate; }
@@ -1282,38 +1209,17 @@
             if (!b) return;
             if (b.dataset.setupAct === "buildings") openSetup(() => render());
             if (b.dataset.setupAct === "open") {
-                try { localStorage.setItem(SETUP_DONE_KEY(), "1"); } catch (err) { /* fine */ }
+                try { localStorage.setItem(SETUP_DONE_KEY(), "1"); } catch (err) {  }
                 render();
                 window.scrollTo(0, 0);
             }
         });
     }
 
-    /* ---------- Invite Sheet = the Bids page (2026-11-27) ----------
-       One row per cost code (the numbered Trade tags). Every row that's
-       still showing has to be filled out before Send all turns on; codes the
-       job doesn't need are hidden (bid_project_hidden_codes).
-
-       A row is ready when it has:
-         vendors   at least one checked (fewer than 3 shows a warning)
-         budget    one per building type (per building) and per site section
-                   -> saved straight to bid_lines, same budget the compare
-                      view shows
-         scope     what the code covers
-         due date  + contact (the bar at the bottom fills these in for every
-                   row; a row can change them in Details)
-       Optional per row: plans & specs (Project Files), walkthrough,
-       questions-due. Details also shows the email each vendor gets.
-
-       Send all: each unsent row becomes its own bid package (one package per
-       code) and its vendors are emailed. Rows that already went out are done;
-       vendors checked on them later are added to that package. Everything
-       except budgets is kept in this browser until it's sent. */
-
     const SHEET_KEY = () => `bidInviteSheet:${project.id}`;
-    let sheet = null;        // { projectId, sel, extra, rows, open, showHidden, needOnly, sending }
-    let sheetFiles = null;   // project_files for the plans pickers
-    let sheetVendors = null; // loadVendorData() result, once
+    let sheet = null;
+    let sheetFiles = null;
+    let sheetVendors = null;
     const budgetTimers = new Map();
 
     function sheetLoad() {
@@ -1333,7 +1239,7 @@
     function sheetSave() {
         const toObj = m => Object.fromEntries(Array.from(m.entries()).filter(([, v]) => v.size).map(([k, v]) => [k, Array.from(v)]));
         const rows = Object.fromEntries(Array.from(sheet.rows.entries()).filter(([, r]) => r && Object.values(r).some(x => x && (!Array.isArray(x) || x.length))));
-        try { localStorage.setItem(SHEET_KEY(), JSON.stringify({ sel: toObj(sheet.sel), extra: toObj(sheet.extra), rows })); } catch (e) { /* best effort */ }
+        try { localStorage.setItem(SHEET_KEY(), JSON.stringify({ sel: toObj(sheet.sel), extra: toObj(sheet.extra), rows })); } catch (e) {  }
     }
     function rowData(code) {
         if (!sheet.rows.has(code)) sheet.rows.set(code, {});
@@ -1342,12 +1248,10 @@
 
     const tagCodeOf = name => { const m = String(name || "").trim().match(/^"?(\d{3,6})\b/); return m ? m[1] : null; };
 
-    // The one-code package already sent for a cost code, if there is one.
     function packageForCode(code) {
         return packages.find(p => p.status !== "closed" && p.status !== "draft" && Array.isArray(p.cost_codes) && p.cost_codes.length === 1 && p.cost_codes[0] === code) || null;
     }
 
-    // Sheet-wide defaults (the bar at the bottom).
     function sheetDefaults() {
         return {
             due: $("bdSheetDueDate").value, time: $("bdSheetDueTime").value || "14:00",
@@ -1375,7 +1279,6 @@
         return l && l.budget != null ? Number(l.budget) : null;
     }
 
-    // What a row still needs. [] = ready. Sent rows are always ready.
     function rowMissing(code) {
         if (packageForCode(code)) return [];
         const miss = [];
@@ -1483,7 +1386,6 @@
         const count = (pkg ? invited.size : 0) + sel.size;
         const warn3 = !hidden && count > 0 && count < 3 ? `<span class="bd-sheet-warn" title="Three bids per cost code is the goal">Only ${count} vendor${count === 1 ? "" : "s"}, 3 recommended</span>` : "";
 
-        // Budget: one per building type (per building) and per site section.
         const budget = shownAreas().length
             ? `<div class="bd-sheet-budgets">${shownAreas().map(a => {
                 const b = budgetFor(a.id, code);
@@ -1605,7 +1507,6 @@
         refreshRowStatus(code);
     }
 
-    // Update one row's status chip and the bar without redrawing the inputs.
     function refreshRowStatus(code) {
         const row = document.querySelector(`.bd-sheet-row[data-code="${CSS.escape(code)}"] .bd-sheet-status`);
         if (row && !packageForCode(code) && !hiddenCodes.has(code)) {
@@ -1626,7 +1527,7 @@
         if (!total) return;
         if (!confirm(`Send ${total} invite${total === 1 ? "" : "s"} for ${jobs.length} cost code${jobs.length === 1 ? "" : "s"}? Each vendor gets an email right away.`)) return;
         const d = sheetDefaults();
-        try { localStorage.setItem(CONTACT_STORAGE_KEY, JSON.stringify({ name: d.cname, email: d.cemail, phone: "" })); } catch (e) { /* fine */ }
+        try { localStorage.setItem(CONTACT_STORAGE_KEY, JSON.stringify({ name: d.cname, email: d.cemail, phone: "" })); } catch (e) {  }
         st.sending = true; st.open.clear(); renderSheet();
         const v = sheetVendors || await loadVendorData();
         const areaIds = shownAreas().map(a => a.id);
@@ -1741,7 +1642,7 @@
                 const pos = t.selectionStart;
                 renderSheet().then(() => {
                     const el = document.querySelector(`[data-sheet-filesearch="${CSS.escape(code)}"]`);
-                    if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (err) { /* fine */ } }
+                    if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (err) {  } }
                 });
             } else if (t.dataset.sheetBudget) {
                 const code = t.dataset.sheetBudget, key = `${code}|${t.dataset.area}`;
@@ -1750,8 +1651,6 @@
             }
         });
     }
-
-    /* ---------- Export for QuickBooks (Desktop) ---------- */
 
     let xlsxPromise = null;
     function loadXlsx() {
@@ -1784,8 +1683,6 @@
         const awardedInv = invites.filter(i => i.status === "awarded");
         const vendorIds = Array.from(new Set(awardedInv.map(i => String(i.company_id))));
 
-        // IIF: the project as a job, and every awarded vendor. Tax IDs are
-        // left out on purpose; add them in QuickBooks.
         const iif = [
             "!CUST\tNAME\tJOBDESC",
             `CUST\t${safe(project.name)}\t${safe([project.site_address, project.site_city, project.site_state].filter(Boolean).join(", "))}`,
@@ -1824,8 +1721,6 @@
         XLSX.writeFile(wb, `${fname} - QuickBooks budgets and contracts - ${stamp}.xlsx`);
         toast("Downloaded the IIF (vendors, job) and Excel (budgets, contracts) files");
     }
-
-    /* ---------- wiring ---------- */
 
     function onClick(e) {
         const el = e.target.closest("[data-act]");
@@ -1934,8 +1829,8 @@
             return;
         }
         project = detail.project;
-        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (err) { /* ignore */ }
-        if (window.Permissions) { try { await window.Permissions.initPermissions(); } catch (err) { /* fails open */ } }
+        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (err) {  }
+        if (window.Permissions) { try { await window.Permissions.initPermissions(); } catch (err) {  } }
         canSend = can(SEND);
         canManage = can(MANAGE);
         if (!canSend && !canManage) {

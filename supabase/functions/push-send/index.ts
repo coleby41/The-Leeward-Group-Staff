@@ -1,35 +1,3 @@
-// Phone push notifications (Coleby, 2026-11-20). Everything that lands in
-// the notification center (the `notifications` table) is also pushed to the
-// phones / computers where that staff member turned on notifications
-// (push_subscriptions). Works for the portal saved to the Home Screen on
-// iPhone (iOS 16.4+), Android and desktop browsers.
-//
-//   { action: "public_key" }            staff — the VAPID public key the
-//                                       browser needs to subscribe
-//   { action: "test" }                  staff — sends a test to your own devices
-//   { action: "reminders" }
-//       called every minute by pg_cron (sql/supabase-my-calendar-setup.sql):
-//       My Calendar reminders that are due go to that person's devices only
-//       (they are NOT added to the notification center).
-//   { action: "summary" }
-//       called every 5 minutes by pg_cron (sql/supabase-staff-calendar-setup.sql):
-//       the morning summary (Calendar settings › Morning summary) — today's
-//       events, tasks due and anything overdue — once a day at each person's
-//       chosen time, to their devices only.
-//   { action: "notify", notification_id }
-//       called by the notifications insert trigger
-//       (sql/supabase-push-notifications-setup.sql) with the service-role
-//       key. A notification for one person (user_id) goes to their devices;
-//       one with no user_id (everyone) goes to every device.
-//
-// Secrets (supabase secrets set ...):
-//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY   from: npx web-push generate-vapid-keys
-//   VAPID_SUBJECT                          e.g. mailto:you@example.com
-//   STAFF_PORTAL_URL                       (already set) — makes relative links absolute
-//
-// Deploy:  supabase functions deploy push-send --no-verify-jwt
-// (checks the staff session / service-role key itself, like vendor-api)
-
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { CORS_HEADERS, SERVICE_ROLE_KEY, SUPABASE_URL, json, serviceClient } from "../_shared/bid-common.ts";
@@ -45,9 +13,6 @@ const PORTAL = (Deno.env.get("STAFF_PORTAL_URL") || "").replace(/\/+$/, "");
 
 const fail = (error: string, status = 400) => json({ ok: false, error }, status);
 
-// Is this the project's service-role key? (Deployed with --no-verify-jwt so
-// the browser's CORS preflight works; the database sends the key it keeps in
-// Vault.) Equal to our own key, or a key that can read a service-only table.
 async function isServiceKey(token: string): Promise<boolean> {
   if (!token) return false;
   if (token === SERVICE_ROLE_KEY) return true;
@@ -68,7 +33,6 @@ async function requireStaff(req: Request, admin: Row) {
   return { staff };
 }
 
-// Unread count for the app icon badge (same rule as the bell: newest 50).
 async function unreadCount(admin: Row, staffId: string): Promise<number | null> {
   try {
     const { data: rows } = await admin.from("notifications").select("id")
@@ -87,7 +51,6 @@ function absolute(url: unknown): string {
   return `${PORTAL}${s.startsWith("/") ? "" : "/"}${s}`;
 }
 
-// Encrypts and sends one push with fetch. Returns the HTTP status.
 async function pushTo(sub: Row, payload: Row): Promise<number> {
   const details = webpush.generateRequestDetails(
     { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
@@ -105,7 +68,6 @@ async function sendAll(admin: Row, subs: Row[], payloadFor: (sub: Row) => Promis
     try {
       const status = await pushTo(sub, await payloadFor(sub));
       if (status === 404 || status === 410) {
-        // The device unsubscribed or the app was removed — forget it.
         await admin.from("push_subscriptions").delete().eq("id", sub.id);
         removed++;
       } else if (status >= 200 && status < 300) {
@@ -122,13 +84,9 @@ async function sendAll(admin: Row, subs: Row[], payloadFor: (sub: Row) => Promis
   return { sent, removed };
 }
 
-// Account settings (2026-12-04): each person picks which kinds of
-// notifications reach their phone, plus quiet hours (account_settings,
-// sql/supabase-account-settings.sql). The bell always keeps everything.
-// Keys match PUSH_KINDS in js/account-settings.js.
 function pushKind(type: string): string {
   const t = String(type || "");
-  if (t === "security") return "security";              // sign-in alerts: their own switch
+  if (t === "security") return "security";
   if (t === "calendar") return "calendar";
   if (t.startsWith("incident_report")) return "incident_reports";
   if (t === "project_todo_assignment" || t === "todo" || t === "task") return "tasks";
@@ -146,13 +104,11 @@ function inQuietHours(s: Row, now = new Date()): boolean {
   if (a === b) return false;
   return a < b ? (t >= a && t < b) : (t >= a || t < b);
 }
-// staff id -> their account_settings row (none if the table isn't there yet).
 async function pushSettings(admin: Row, staffIds: string[]): Promise<Map<string, Row>> {
   const map = new Map<string, Row>();
   if (!staffIds.length) return map;
   const [{ data, error }, presence] = await Promise.all([
     admin.from("account_settings").select("staff_id, push_off, quiet_on, quiet_start, quiet_end").in("staff_id", staffIds),
-    // Do not disturb (Staff Directory, 2026-12-04): staff_presence.dnd_until.
     admin.from("staff_presence").select("staff_id, dnd_until").in("staff_id", staffIds),
   ]);
   if (!error) (data || []).forEach((r: Row) => map.set(String(r.staff_id), r));
@@ -175,8 +131,8 @@ async function notify(admin: Row, body: Row) {
   const subs = (allSubs || []).filter((s: Row) => {
     const p = prefs.get(String(s.staff_id));
     if (!p) return true;
-    if (kind === "security") return true;              // sign-in alerts always go through
-    if (p.dnd) return false;                           // Do not disturb: bell only
+    if (kind === "security") return true;
+    if (p.dnd) return false;
     if ((p.push_off || []).includes(kind)) return false;
     return !inQuietHours(p);
   });
@@ -184,10 +140,6 @@ async function notify(admin: Row, body: Row) {
   const badges = new Map<string, number | null>();
   const result = await sendAll(admin, subs, async (sub) => {
     if (!badges.has(sub.staff_id)) badges.set(sub.staff_id, await unreadCount(admin, sub.staff_id));
-    // Calendar invites (2026-12-02): "Root Admin invited you" on one line,
-    // the day on the next, and Accept / Decline buttons where the device
-    // shows them (Android, desktop; iPhone web apps don't). The service
-    // worker turns a button tap into the calendar page recording the answer.
     const isCalendar = n.type === "calendar";
     const eventId = isCalendar ? (String(n.link_url || "").match(/[?&]event=([0-9a-f-]{36})/i) || [])[1] : null;
     const isInvite = isCalendar && /^Invite: /.test(n.title || "") && eventId;
@@ -203,16 +155,8 @@ async function notify(admin: Row, body: Row) {
   return json({ ok: true, ...result });
 }
 
-// My Calendar reminders (2026-11-20). Runs every minute; anything due in the
-// last 15 minutes that hasn't gone out yet is sent (my_calendar_reminders_sent
-// makes sure each reminder goes out once).
 const LOOKBACK_MS = 15 * 60000;
 const MAX_REMINDER_MS = 7 * 86400000;
-// Short, Apple Calendar–style reminder text (2026-11-30):
-//   Starts in 5 minutes
-//   10:00 AM – 10:30 AM
-//   Monday, November 30
-// The title is the event name; the icon is the portal's app icon.
 function clock(t: string | null | undefined): string {
   if (!t) return "";
   const [h, m] = String(t).slice(0, 5).split(":").map(Number);
@@ -235,9 +179,6 @@ function reminderBody(ev: Row, date: string, minutes: number): string {
 
 async function reminders(admin: Row) {
   const now = new Date();
-  // Who gets reminded about what: the organizer (their own reminders, when
-  // they're attending) and everyone on the event who hasn't declined
-  // (their own reminders) — Staff Calendar, 2026-11-20.
   const [own, people] = await Promise.all([
     admin.from("my_calendar_events").select("*").neq("reminders", "{}"),
     admin.from("calendar_event_people").select("staff_id, reminders, response, my_calendar_events(*)").neq("reminders", "{}").in("response", ["pending", "accepted"]),
@@ -252,7 +193,6 @@ async function reminders(admin: Row) {
     });
   }
   if (!targets.length) return json({ ok: true, sent: 0 });
-  // People who turned event reminders off for their phone (Account settings).
   const reminderPrefs = await pushSettings(admin, [...new Set(targets.map((t) => String(t.staffId)))]);
   const remindersOff = (id: string) => (reminderPrefs.get(String(id))?.push_off || []).includes("reminders");
   let due = 0, sent = 0;
@@ -263,7 +203,6 @@ async function reminders(admin: Row) {
       for (const m of t.reminders) {
         const at = reminderAt(t.ev, occ.date, Number(m));
         if (at > now || at.getTime() <= now.getTime() - LOOKBACK_MS) continue;
-        // Claim it (only one run sends each reminder to each person).
         const { data: claimed, error: claimError } = await admin.from("my_calendar_reminders_sent")
           .upsert({ event_id: t.ev.id, occurrence_date: occ.date, minutes: Number(m), staff_id: t.staffId }, { onConflict: "event_id,occurrence_date,minutes,staff_id", ignoreDuplicates: true })
           .select("event_id");
@@ -291,8 +230,6 @@ async function reminders(admin: Row) {
 }
 
 
-/* ---------------- morning summary (Staff Calendar settings) ---------------- */
-
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 async function summary(admin: Row) {
@@ -305,7 +242,6 @@ async function summary(admin: Row) {
     const tz = p.tz || "America/New_York";
     const today = zonedToday(tz, now);
     const at = zonedToUtc(today, String(p.summary_time || "07:00").slice(0, 5), tz);
-    // Its time has come today (within the last 3 hours, so a late run still sends but not at night).
     if (now < at || now.getTime() - at.getTime() > 3 * 3600000) continue;
     const { data: claimed } = await admin.from("calendar_summary_sent")
       .upsert({ staff_id: p.staff_id, day: today }, { onConflict: "staff_id,day", ignoreDuplicates: true }).select("staff_id");
@@ -363,7 +299,6 @@ Deno.serve(async (req: Request) => {
   if (!PUBLIC_KEY || !PRIVATE_KEY) return fail("Push isn't set up yet (VAPID keys missing).", 503);
   try {
     if (action === "notify" || action === "reminders" || action === "summary") {
-      // Only the database (trigger / cron, service-role key) can fan out pushes.
       const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
       if (!(await isServiceKey(token))) return fail("Not allowed.", 403);
       if (action === "summary") return await summary(admin);

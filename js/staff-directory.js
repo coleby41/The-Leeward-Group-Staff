@@ -1,17 +1,3 @@
-/* ===========================
-   STAFF DIRECTORY — pages/staff-directory.html (Coleby, 2026-12-04)
-
-   Everyone on staff with:
-     status        Online / Idle / Do not disturb / Offline (staff_presence,
-                   fed by js/presence.js once a minute)
-     working from  Office / Job site / Remote / Out of office — each person
-                   sets their own in "Your status"; it resets each morning
-     next busy     from the staff-calendar function's "busy" lookup (portal
-                   calendar + linked Google calendar). Only "Busy" shows,
-                   never what the event is.
-
-   Database: sql/supabase-staff-directory.sql. Refreshes every minute.
-=========================== */
 (function () {
     const $ = (sel, root = document) => root.querySelector(sel);
     const sb = () => window.supabaseClient;
@@ -31,8 +17,7 @@
 
     const state = { me: null, staff: [], presence: new Map(), busy: new Map(), projects: [], filter: "all", query: "", setupMissing: false, dndPick: "60" };
 
-    /* ---------- time helpers ---------- */
-    const nyDate = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: TZ }); // YYYY-MM-DD
+    const nyDate = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: TZ });
     const clock = (d) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
     const dayName = (d) => d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
     const sameNyDay = (a, b) => nyDate(a) === nyDate(b);
@@ -43,7 +28,6 @@
         if (m < 1440) { const h = Math.round(m / 60); return `Last seen ${h} hour${h === 1 ? "" : "s"} ago`; }
         return `Last seen ${new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
     }
-    // 5:00 PM New York today, as a Date.
     function fivePmToday() {
         const now = new Date();
         const ny = new Date(now.toLocaleString("en-US", { timeZone: TZ }));
@@ -53,7 +37,6 @@
     }
     const FOREVER = "2100-01-01T00:00:00Z";
 
-    /* ---------- people ---------- */
     function initials(name) {
         const w = String(name || "").trim().split(/\s+/).filter(Boolean);
         return (w.length >= 2 ? w[0][0] + w[w.length - 1][0] : (w[0] || "?").slice(0, 2)).toUpperCase();
@@ -94,7 +77,6 @@
         if (!list) return { text: "—", sub: "", now: false, muted: true };
         const now = new Date();
         const upcoming = list.map((b) => ({ s: new Date(b.start), e: new Date(b.end) })).filter((b) => b.e > now).sort((a, b) => a.s - b.s);
-        // Merge back-to-back blocks so "busy until" is the real end.
         const merged = [];
         upcoming.forEach((b) => { const last = merged[merged.length - 1]; if (last && b.s <= last.e) last.e = new Date(Math.max(last.e, b.e)); else merged.push({ ...b }); });
         const first = merged[0];
@@ -104,7 +86,6 @@
         return { text: "Free the rest of today", sub: `Next: ${dayName(first.s)} ${clock(first.s)}`, now: false };
     }
 
-    /* ---------- loading ---------- */
     async function waitForProfile() {
         for (let i = 0; i < 50; i++) { if (sb() && window.currentSupabaseProfile) return window.currentSupabaseProfile; await new Promise((r) => setTimeout(r, 100)); }
         return window.currentSupabaseProfile || null;
@@ -121,7 +102,7 @@
         let { data } = await sb().auth.getSession();
         if (!base || !data?.session) return null;
         let res = await send(data.session.access_token);
-        if (res.status === 401) { // expired token: refresh once and retry
+        if (res.status === 401) {
             ({ data } = await sb().auth.refreshSession());
             if (!data?.session) return null;
             res = await send(data.session.access_token);
@@ -166,7 +147,6 @@
         setInterval(async () => { await loadBusy(); render(); }, 5 * 60000);
     }
 
-    /* ---------- render ---------- */
     function avatarHtml(p, status, big) {
         const url = photoFor(p);
         return `<span class="sd-av${big ? " sd-av--big" : ""}">
@@ -249,7 +229,6 @@
             <p class="sd-me-msg" id="sdMeMsg" role="status"></p>`;
     }
 
-    /* ---------- saving your status ---------- */
     async function saveMine(patch) {
         const msg = $("#sdMeMsg");
         const row = { staff_id: state.me.id, ...patch, updated_at: new Date().toISOString() };
@@ -297,7 +276,6 @@
         document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePerson(); });
     }
 
-    /* ---------- one person ---------- */
     function openPerson(id) {
         const p = state.staff.find((x) => String(x.id) === String(id));
         if (!p) return;

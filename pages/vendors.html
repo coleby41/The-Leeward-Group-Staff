@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -144,7 +142,6 @@
 
 
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -459,27 +456,13 @@
                 <button type="button" class="vendor-toolbar-menu-item" id="addCompanyBtn">+ Add Vendor</button>
                 <button type="button" class="vendor-toolbar-menu-item" id="manageTagsBtn">Manage Tags</button>
                 <button type="button" class="vendor-toolbar-menu-item" id="startReportBtn">Generate A Report</button>
-                <!-- IT / Super Admin only -- hidden by default, shown by
-                     companies.js once the signed-in profile is known to
-                     be in one of those workgroups. RLS enforces the real
-                     restriction regardless of this. -->
                 <button type="button" class="vendor-toolbar-menu-item hidden" id="coiNotificationsBtn">COI Notifications</button>
-                <!-- Vendor Portal applications — hidden until
-                     js/vendor-applications.js confirms the
-                     vendors.approve_applications permission. -->
                 <div class="vendor-toolbar-menu-divider hidden" id="vendorAppsDivider"></div>
                 <button type="button" class="vendor-toolbar-menu-item vendor-toolbar-menu-item--with-badge hidden" id="vendorAppsBtn">
                     Vendor Applications
                     <span class="chip chip--warning vendor-apps-count hidden" id="vendorAppsCount">0</span>
                 </button>
-                <!-- Vendor Portal Preview (2026-11-12) — shown by js/vendor-applications.js
-                     when the user has vendors.view_as_vendor. -->
                 <a href="/pages/vendor-portal-preview.html" class="vendor-toolbar-menu-item hidden" id="vendorPreviewLink">Vendor Portal Preview</a>
-                <!-- Bid Invites (beta) — hidden until js/bid-invites.js confirms
-                     the vendors.send_bid_invites permission. -->
-                <!-- "Generate A Invite Bid" removed 2026-11-27: invites are sent from each
-                     project's Bids tab (the Invite Sheet). These stay hidden so
-                     js/bid-invites.js still loads cleanly. -->
                 <div class="vendor-toolbar-menu-divider hidden" id="inviteBidDivider" hidden></div>
                 <button type="button" class="hidden" id="inviteBidBtn" hidden aria-hidden="true" tabindex="-1"></button>
             </div>
@@ -522,11 +505,6 @@
 
     <div class="workbook-grid" id="companyGrid" data-paint-cache="grid"></div>
 
-    <!-- Reuses the app's existing pagination component (.project-pagination /
-         .project-page-btn / .project-page-number / .project-page-size-select
-         -- first built for project-home.html) rather than a new one-off,
-         so it already carries the app-wide 3D button treatment and the
-         same look everywhere else pagination shows up. -->
     <div class="project-pagination" id="companyPagination" style="display:none;">
         <p class="project-pagination-summary" id="companyPaginationSummary"></p>
         <div class="project-pagination-controls">
@@ -544,7 +522,6 @@
 </main>
 
 
-<!-- Add / Edit Company Modal -->
 <div class="popup-overlay hidden" id="companyModalOverlay">
     <div class="popup workbook-popup company-form-popup">
 
@@ -609,7 +586,6 @@
             <div class="auth-field">
                 Assigned tags
                 <div id="companyTagsFieldWrap" class="tag-picker">
-                    <!-- One .tag-picker-group per category, populated by companies.js -->
                 </div>
             </div>
 
@@ -651,7 +627,6 @@
             <div id="companyCoiSection">
                 <p class="company-form-section-title">Certificate of Insurance (COI)</p>
 
-                <!-- COI PDFs are per project now (vendor page › Projects › Upload COI). -->
                 <input type="file" id="companyCoiInput" name="coi" accept="application/pdf" hidden>
                 <p class="auth-inline-copy" style="margin:0">COIs are filed <strong>per project</strong>, with their General Liability dates. Add them on the vendor's page › Projects, or on a project's Accounts page. The COI isn't part of Approved anymore.</p>
 
@@ -676,7 +651,6 @@
 </div>
 
 
-<!-- Vendor Profile Modal (read-only, opened by clicking a vendor card) -->
 <div class="popup-overlay hidden" id="vendorProfileModalOverlay">
     <div class="popup workbook-preview-popup">
         <div class="workbook-preview-header">
@@ -714,12 +688,8 @@
             </div>
 
             <div id="vendorProfileTagGroups" class="vendor-profile-tag-groups">
-                <!-- One block per category, populated by companies.js -->
             </div>
 
-            <!-- Free-text notes, visible only here (not on the card grid, not
-                 in the Add/Edit Vendor form -- see saveVendorNotes() in
-                 companies.js). Enter saves, Shift+Enter inserts a newline. -->
             <div class="vendor-profile-section">
                 <span class="company-card-label">Notes</span>
                 <textarea id="vendorProfileNotesInput" class="vendor-profile-notes-input" placeholder="Add notes about this vendor…"></textarea>
@@ -739,7 +709,6 @@
 </div>
 
 
-<!-- Manage Tags Modal -->
 <div class="popup-overlay hidden" id="manageTagsModalOverlay">
     <div class="popup workbook-preview-popup">
 
@@ -755,7 +724,6 @@
         <p class="auth-inline-copy">Add, rename, or remove the tags vendors can be assigned. Deleting a tag removes it from every vendor that has it.</p>
 
         <div id="manageTagsCategories">
-            <!-- One block per category, populated by companies.js -->
         </div>
 
         <div class="tag-admin-add-category">
@@ -766,13 +734,6 @@
         <p class="auth-message" id="manageTagsMessage"></p>
     </div>
 
-    <!-- "?" walkthrough (see companies.js) -- dims the screen and spotlights
-         the real "New tag name" box, then the real "New category name" box,
-         one at a time, since it's not obvious at a glance that tags and
-         categories are added in two different places. Sits outside .popup
-         (but still inside this modal's overlay) since it's fixed-position
-         and viewport-relative -- it doesn't need to scroll or clip with the
-         modal's own content, it just needs to be above it. -->
     <div class="tag-tour-overlay hidden" id="manageTagsTourOverlay">
         <div class="tag-tour-highlight" id="manageTagsTourHighlight"></div>
         <div class="tag-tour-tooltip" id="manageTagsTourTooltip">
@@ -789,10 +750,6 @@
 </div>
 
 
-<!-- COI Notifications Modal -- IT / Super Admin only. Lets the employee-
-     facing COI expiration reminder recipients be set for each of the
-     four phases (see sql/supabase-coi-notifications-setup.sql and
-     supabase/functions/send-coi-reminders for the sending side). -->
 <div class="popup-overlay hidden" id="coiNotificationsModalOverlay">
     <div class="popup workbook-popup">
 
@@ -804,13 +761,6 @@
         </p>
 
         <div id="coiNotificationPhases">
-            <!-- One section per phase, populated by companies.js:
-                 <p class="coi-notif-section-title">Label</p>
-                 <div class="coi-notif-chip-list"></div>
-                 <div class="coi-notif-add-row">
-                     <input type="email" placeholder="Input Email">
-                     <button type="button">+ Add</button>
-                 </div> -->
         </div>
 
         <p class="auth-message" id="coiNotificationsMessage"></p>
@@ -823,7 +773,6 @@
 </div>
 
 
-<!-- Contacts List Modal -->
 <div class="popup-overlay hidden" id="contactsModalOverlay">
     <div class="popup workbook-preview-popup">
         <div class="workbook-preview-header">
@@ -846,7 +795,6 @@
 </div>
 
 
-<!-- Contact Add / Edit Modal -->
 <div class="popup-overlay hidden" id="contactModalOverlay">
     <div class="popup workbook-popup">
         <h2 id="contactModalTitle">Add Contact</h2>
@@ -902,7 +850,6 @@
 </div>
 
 
-<!-- Delete Confirmation Modal -->
 <div class="popup-overlay hidden" id="deleteConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -935,7 +882,6 @@
 </div>
 
 
-<!-- Start A Report Modal -->
 <div class="popup-overlay hidden" id="startReportModalOverlay">
     <div class="popup workbook-popup start-report-popup rpt-pick" role="dialog" aria-modal="true" aria-labelledby="rptPickTitle">
 
@@ -969,7 +915,6 @@
     </div>
 </div>
 
-<!-- Report Preview Modal -->
 <div class="popup-overlay hidden" id="reportPreviewModalOverlay">
     <div class="popup workbook-popup report-preview-popup">
 
@@ -992,7 +937,6 @@
     </div>
 </div>
 
-<!-- Specialty Report: General vs Custom Modal -->
 <div class="popup-overlay hidden" id="specialtyReportTypeModalOverlay">
     <div class="popup workbook-popup">
 
@@ -1035,7 +979,6 @@
     </div>
 </div>
 
-<!-- Specialty Report: Custom Wizard Modal (one step per tag category) -->
 <div class="popup-overlay hidden" id="specialtyWizardModalOverlay">
     <div class="popup workbook-popup">
 
@@ -1060,10 +1003,6 @@
 </div>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -1104,9 +1043,6 @@
 </div>
 
 
-<!-- Vendor Applications — companies that asked for Vendor Portal access
-     (js/vendor-applications.js). Approving creates the vendor + contact and
-     emails the applicant a sign-in link; rejecting emails them too. -->
 <div class="popup-overlay hidden" id="vendorAppsOverlay">
     <div class="popup workbook-popup bid-invite-popup" role="dialog" aria-modal="true" aria-labelledby="vendorAppsTitle">
         <div class="workbook-preview-header">
@@ -1138,7 +1074,6 @@
                 <p class="auth-inline-copy" id="vendorAppMergeNote"></p>
             </div>
 
-            <!-- Purchase orders (2026-12-06): most vendors only bill against a PO. -->
             <label class="delete-confirm-checkbox-row" id="vendorAppNoPoRow" style="margin-top: 12px;">
                 <input type="checkbox" id="vendorAppNoPo">
                 <span><strong>Can bill without a PO</strong> — for rentals, supply runs and utilities. Their invoices still go to the PM, then Accounting. Only Accounting can change this later.</span>
@@ -1161,11 +1096,6 @@
 </div>
 
 
-<!-- Generate A Invite Bid (beta) — 3-step wizard, driven by js/bid-invites.js.
-     Emails approved vendors an Invitation to Bid whose "View Invite & Bid"
-     button signs them into the Vendor Portal, where they say whether they're
-     bidding and upload their proposal. Responses show on the project's Bid
-     Invites tab (pages/project-bid-invites.html). -->
 <div class="popup-overlay hidden" id="bidInviteOverlay">
     <div class="popup workbook-popup project-wizard-popup bid-invite-popup" role="dialog" aria-modal="true" aria-labelledby="bidInviteTitle">
 
@@ -1185,9 +1115,6 @@
 
         <form class="auth-form" id="bidInviteForm" novalidate autocomplete="off">
 
-            <!-- First page: start a new invite or continue one. Same look as
-                 the Generate A Report popup. An invite is for a project (one
-                 bid package on one project); vendors are who it's sent to. -->
             <section class="bid-step" data-bid-step="start">
                 <div class="report-options-grid">
 
@@ -1216,12 +1143,10 @@
                 </div>
             </section>
 
-            <!-- Continue: a card for every invite started but not sent yet -->
             <section class="bid-step" data-bid-step="pick" hidden>
                 <div class="bid-draft-grid" id="bidDraftList"></div>
             </section>
 
-            <!-- Step 1: bid details -->
             <section class="bid-step" data-bid-step="1">
                 <div class="wizard-step-header">
                     <span class="wizard-step-number">1</span>
@@ -1236,7 +1161,6 @@
                     <select id="bidProjectSelect"><option value="">Loading projects…</option></select>
                 </label>
 
-                <!-- COI template for the chosen project (js/coi-template.js) -->
                 <div id="bidCoiTemplateSlot" class="hidden"></div>
 
                 <div class="wizard-field-grid">
@@ -1255,9 +1179,6 @@
                     <textarea id="bidScope" rows="4" maxlength="4000" placeholder="What the vendor is bidding on — sheets, inclusions, exclusions"></textarea>
                 </label>
 
-                <!-- Bid Leveling (2026-11-24): what vendors price, one price per
-                     building for each cost code + building type picked here.
-                     Nothing picked = the old way (one total + PDF). js/bid-invites.js -->
                 <div class="bid-price-lines" id="bidPriceLines">
                     <div class="bid-price-lines-head">
                         <p class="company-form-section-title">What vendors price</p>
@@ -1350,7 +1271,6 @@
                 <p class="bid-field-hint">Uploaded files are also saved to the project, in 05 Contracts &amp; Procurement › Bids. Vendors download them in the Vendor Portal.</p>
             </section>
 
-            <!-- Step 2: pick vendors -->
             <section class="bid-step" data-bid-step="2" hidden>
                 <div class="wizard-step-header">
                     <span class="wizard-step-number">2</span>
@@ -1383,7 +1303,6 @@
                 <p class="bid-field-hint" id="bidVendorHint"></p>
             </section>
 
-            <!-- Step 3: review & send -->
             <section class="bid-step" data-bid-step="3" hidden>
                 <div class="wizard-step-header">
                     <span class="wizard-step-number">3</span>
@@ -1421,7 +1340,6 @@
                 </div>
             </section>
 
-            <!-- Done -->
             <section class="bid-step" data-bid-step="done" hidden>
                 <div class="bid-done-summary" id="bidDoneSummary"></div>
                 <ul class="bid-done-failures" id="bidDoneFailures"></ul>
@@ -1463,9 +1381,6 @@
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
 
-<!-- Report generation (pdfmake). vfs_fonts.js must load right after
-     pdfmake.min.js — it self-registers its bundled Roboto font data onto
-     window.pdfMake as soon as it runs. -->
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/pdfmake.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/vfs_fonts.js"></script>
 <script src="/js/coi-coverage.js"></script>
@@ -1479,9 +1394,6 @@
 <script src="/js/vendor-applications.js"></script>
 
 <script>
-/* ===========================
-   VIEW TOGGLE (Card / Horizontal)
-=========================== */
 
 function initCompanyViewToggle() {
 
@@ -1508,8 +1420,6 @@ function initCompanyViewToggle() {
         listBtn.setAttribute("aria-pressed", String(isList));
     }
 
-    // Remember each person's last choice (2026-11-17) — saved in this
-    // browser, per signed-in user, so they don't have to pick it every visit.
     function prefKey() {
         let p = window.currentSupabaseProfile;
         if (!p) { try { p = JSON.parse(localStorage.getItem("staffProfile") || "null"); } catch (_) { p = null; } }
@@ -1517,7 +1427,7 @@ function initCompanyViewToggle() {
     }
     function choose(view) {
         setView(view);
-        try { localStorage.setItem(prefKey(), view); } catch (_) { /* private mode — just don't remember */ }
+        try { localStorage.setItem(prefKey(), view); } catch (_) {  }
     }
 
     cardBtn.addEventListener("click", () => choose("card"));
@@ -1527,10 +1437,6 @@ function initCompanyViewToggle() {
     try { saved = localStorage.getItem(prefKey()); } catch (_) { saved = null; }
     if (saved === "list" || saved === "card") setView(saved);
 }
-/* ===========================
-   SIGN OUT
-=========================== */
-
 
 const signOutButton =
     document.getElementById("signOutButton");
@@ -1561,11 +1467,6 @@ if (signOutButton) {
 
 
 
-/* ===========================
-   ELEMENTS
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
@@ -1581,11 +1482,6 @@ const brandInitials =
 
 
 
-
-
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
 
 
 function updateStaffName(profile) {
@@ -1691,11 +1587,6 @@ function updateStaffName(profile) {
 
 
 
-/* ===========================
-   NAV ACCESS
-=========================== */
-
-
 function updateNavAccess(profile) {
 
 
@@ -1755,11 +1646,6 @@ function updateNavAccess(profile) {
 
 
 
-
-
-/* ===========================
-   LOAD PROFILE
-=========================== */
 
 
 const storedProfile =
@@ -1822,9 +1708,6 @@ window.addEventListener("DOMContentLoaded", function() {
     }
 
 
-    // Notifications are handled by the shared notifications.js
-    // (loaded via <script src> below), which self-initializes.
-
     initCompanyListControls();
     initCompanyViewToggle();
     initVendorActionsMenu();
@@ -1838,19 +1721,6 @@ window.addEventListener("DOMContentLoaded", function() {
 
 });
 
-
-/* ===========================
-   VENDOR PAGE TOOLBAR "MORE ACTIONS" MENU
-   Add Vendor / Manage Tags / Generate A Report used to be three separate
-   toolbar buttons; they now live inside one "⋯ More Actions" dropdown
-   (same open/close pattern as project-files.js's "⋯" row menu). Their
-   own click handlers -- initCompaniesPage() in companies.js for Add
-   Vendor/Manage Tags, initStartReportModal() below for Generate A
-   Report -- are untouched, still wired by the same element ids; this
-   only opens/closes the menu around them and tidies it away once an
-   action is chosen. "Generate A Invite Bid" (beta) opens the bid invite
-   wizard in js/bid-invites.js, which also shows/hides it by permission.
-=========================== */
 
 function initVendorActionsMenu() {
 
@@ -1880,10 +1750,6 @@ function initVendorActionsMenu() {
         }
     });
 
-    // Any enabled item closes the menu once clicked -- its own handler
-    // (wired elsewhere by id, unchanged) still runs; this only tidies
-    // the menu away afterward. The disabled ghost item never fires a
-    // click event at all, so it's naturally excluded here.
     dropdown.querySelectorAll(".vendor-toolbar-menu-item:not([disabled])").forEach((item) => {
         item.addEventListener("click", closeMenu);
     });
@@ -1898,10 +1764,6 @@ function initVendorActionsMenu() {
         if (e.key === "Escape") closeMenu();
     });
 }
-
-/* ===========================
-   START A REPORT MODAL
-=========================== */
 
 function initStartReportModal() {
 
@@ -1937,10 +1799,6 @@ function initStartReportModal() {
     initSpecialtyReportPopups();
 }
 
-// Generic "show/hide a status line" helper — every report-flow popup
-// (the main picker, the General/Custom choice, and each wizard step) has
-// its own <p class="auth-message"> element, so this just points at
-// whichever one is relevant instead of duplicating the same logic per popup.
 function makeMessageSetter(elementId) {
     const messageEl = document.getElementById(elementId);
     return (text, type) => {
@@ -1955,13 +1813,7 @@ function getStartReportMessageSetter() {
     return makeMessageSetter("startReportMessage");
 }
 
-// Shared "build the PDF, then either open the preview or show an inline
-// error" flow — used by both the plain report buttons and the per-tag
-// chips, so neither has to duplicate the try/catch/message logic.
 async function generateAndPreviewReport(buildFn, pickerOverlay, setMessage) {
-    // Single choke-point for every report-generation path (plain buttons and
-    // per-tag chips alike) -- the startReportBtn toolbar entry is already
-    // hidden when this permission is missing, this is defense in depth.
     if (window.Permissions && !window.Permissions.hasPermission("vendors.generate_reports")) {
         setMessage("You don't have permission to generate reports.", "error");
         return;
@@ -1985,9 +1837,6 @@ async function generateAndPreviewReport(buildFn, pickerOverlay, setMessage) {
     }
 }
 
-// Shared click handler for any "Start Report" button in the report-picker
-// popup: shows a loading state, builds the PDF, then hands it to the
-// preview modal (or shows an inline error if generation failed).
 function wireReportButton(btn, buildFn, pickerOverlay) {
 
     if (!btn) return;
@@ -2005,17 +1854,6 @@ function wireReportButton(btn, buildFn, pickerOverlay) {
         btn.textContent = originalLabel;
     });
 }
-
-/* ===========================
-   SPECIALTY REPORT — GENERAL / CUSTOM
-   "Report by Specialty" opens a choice popup: General Report generates
-   immediately (a flat list of every approved vendor with all of its tags).
-   Custom Report opens a step-by-step wizard — one popup per tag category,
-   in DB order, each showing that category's tags as checkboxes — and
-   generates a report scoped to just the tags checked along the way. The
-   wizard walks allTagCategories directly, so adding a category in the
-   database automatically adds another step next time it runs.
-=========================== */
 
 function initSpecialtyReportPopups() {
 
@@ -2078,7 +1916,7 @@ function openSpecialtyReportTypePopup() {
     overlay.classList.remove("hidden");
 }
 
-let specialtyWizardState = null; // { categories, stepIndex, selections: { [categoryId]: [tagId,...] } }
+let specialtyWizardState = null;
 
 async function startSpecialtyCustomWizard() {
 
@@ -2086,8 +1924,6 @@ async function startSpecialtyCustomWizard() {
         .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
 
     if (!categories.length) {
-        // Nothing to walk through — the wizard has no steps, so generate
-        // straight away (an empty-selections custom report).
         const typeOverlay = document.getElementById("specialtyReportTypeModalOverlay");
         const setMessage = makeMessageSetter("specialtyReportTypeMessage");
         await generateAndPreviewReport(() => buildCustomSpecialtyReportPdf({}), typeOverlay, setMessage);
@@ -2139,8 +1975,6 @@ function renderSpecialtyWizardStep() {
     if (nextBtn) nextBtn.textContent = state.stepIndex === state.categories.length - 1 ? "Generate Report" : "Next";
 }
 
-// Reads the checkboxes currently on screen into the wizard's selections,
-// so toggles survive going Back and then Next again.
 function saveCurrentWizardStepSelections() {
     const state = specialtyWizardState;
     if (!state) return;
@@ -2172,7 +2006,6 @@ async function specialtyWizardNext() {
         return;
     }
 
-    // Last step — build and preview the final report.
     const nextBtn = document.getElementById("specialtyWizardNextBtn");
     const backBtn = document.getElementById("specialtyWizardBackBtn");
     const setMessage = makeMessageSetter("specialtyWizardMessage");
@@ -2201,14 +2034,6 @@ function closeSpecialtyWizard() {
     if (overlay) overlay.classList.add("hidden");
     specialtyWizardState = null;
 }
-
-/* ===========================
-   REPORT PREVIEW MODAL
-   Renders the generated PDF Blob in-browser via a plain <iframe> — browsers
-   render PDFs natively, so no extra preview library is needed (unlike the
-   old .docx version). Download is a manual blob-URL anchor click, since
-   there's no FileSaver dependency loaded anymore either.
-=========================== */
 
 let currentReportBlob = null;
 let currentReportFileName = "report.pdf";
@@ -2285,28 +2110,12 @@ async function openReportPreview(blob, fileName) {
 
 
 
-/* ===========================
-   Notifications live in the shared notifications.js now. escapeHtmlLocal
-   stays here since the tag rendering below also uses it.
-=========================== */
-
 function escapeHtmlLocal(str) {
     const d = document.createElement('div');
     d.textContent = str ?? '';
     return d.innerHTML;
 }
 
-
-/* ===========================
-   COMPANY SEARCH + PAGINATION
-   Filters and paginates whatever cards companies.js renders into
-   #companyGrid, matching against each card's visible text content.
-   Search and pagination both decide a card's visibility together (a
-   card shows only if it matches the search AND falls on the current
-   page) rather than each fighting over card.style.display separately,
-   so typing a search query and flipping pages behave correctly
-   together instead of one silently undoing the other.
-=========================== */
 
 function initCompanyListControls() {
 
@@ -2334,8 +2143,6 @@ function initCompanyListControls() {
     }
 
 
-    // Marks every card with data-search-match (doesn't touch display yet)
-    // and returns just the cards that matched, for pagination to slice.
     function applySearch() {
 
         const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
@@ -2360,13 +2167,9 @@ function initCompanyListControls() {
     }
 
 
-    // Shows/hides cards for the current page out of whatever search
-    // already matched, and (re)builds the pagination bar to match.
     function renderPage(matchingCards) {
 
         if (!hasPagination) {
-            // No pagination controls on this page -- just make every
-            // search match visible and hide the rest.
             matchingCards.forEach(card => { card.style.display = ""; });
             getCards()
                 .filter(card => card.dataset.searchMatch === "false")
@@ -2391,8 +2194,6 @@ function initCompanyListControls() {
             .filter(card => card.dataset.searchMatch === "false")
             .forEach(card => { card.style.display = "none"; });
 
-        // Nothing to page through -- hide the whole bar rather than show
-        // a single, permanently-disabled "1" button.
         pageWrap.style.display = (total === 0 || totalPages <= 1) ? "none" : "";
 
         const noun = total === 1 ? "vendor" : "vendors";
@@ -2456,9 +2257,6 @@ function initCompanyListControls() {
 
     }
 
-    // companies.js re-renders #companyGrid from scratch on first load and
-    // again after any add/edit/delete -- re-run search + pagination every
-    // time that happens instead of only once at startup.
     const observer = new MutationObserver(update);
     observer.observe(grid, { childList: true });
 

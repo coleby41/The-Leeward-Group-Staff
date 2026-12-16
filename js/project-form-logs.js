@@ -1,39 +1,3 @@
-/* ===========================================================
-   FORM LOGS (project-form-logs.html)
-
-   Per-project log of every VPO, Back Charge, and approved Incident Report
-   — three tables (ID | Vendor | Date | Comment | Amount), VPO/BC also
-   getting an "IR ID" column linking back to the source incident report
-   (Coleby: "link the ID of the IR and make it a collum on both the BC and
-   the VPO" — not on the IR table itself, its own ID column already IS
-   that id) and an Actions column with a Delete button (IR deletion
-   already lives on Account Activity — this page doesn't duplicate it).
-   Clicking an ID (either column) opens that row's filed document (a
-   signed URL into the project-documents bucket), when one exists; rows
-   that haven't been filed yet (e.g. a BC/VPO whose template-fill step
-   failed — see the graceful-degradation handling in confirmBc()/
-   confirmVpo() in js/account-activity.js) show a plain, unlinked "not
-   filed yet" id instead of a dead link.
-
-   Waits for the "project-shell:ready" event (project-shell.js) to know
-   which project we're on, then owns everything below the header/sidebar.
-
-   Tables read: vpos, back_charges, incident_reports (status = 'approved'
-   only — an IR only becomes a real, filed document once it's approved),
-   all filtered to this project. project_files is looked up afterward, in
-   one batched query, to resolve each row's project_file_id into an
-   openable document.
-
-   Deleting a BC/VPO (delete_bc_with_cleanup / delete_vpo_with_cleanup RPCs,
-   see sql/supabase-bc-vpo-setup.sql section 10) reclaims its number — the
-   next one created takes its place, same convention as
-   delete_incident_report_with_cleanup()/reclaim_incident_report_number()
-   for incident reports — but ONLY when the deleted row held the current
-   top of its project's (and, for VPO, its building's) counter; deleting
-   from the middle of the sequence still just leaves a gap, same tradeoff
-   IR numbering already makes.
-=========================================================== */
-
 (function () {
     "use strict";
 
@@ -42,52 +6,30 @@
     const IR_TABLE = "incident_reports";
     const PROJECT_FILES_TABLE = "project_files";
 
-    // Coleby: only show the 4 newest per card, with a "Show All" popup for
-    // the rest — same cap/popup shape as Account Activity's Form
-    // Submissions section (AA_FORMS_SHOWN there).
     const FORM_LOGS_SHOWN = 4;
 
-    // Which RPC deletes each kind — see sql/supabase-bc-vpo-setup.sql
-    // section 10. No entry for "Ir" on purpose: IR deletion lives on
-    // Account Activity (deleteReport() in js/account-activity.js), not here.
     const DELETE_RPC = { Vpo: "delete_vpo_with_cleanup", Bc: "delete_bc_with_cleanup" };
     const KIND_LABEL = { Vpo: "VPO", Bc: "Back Charge" };
 
-    // Which kinds get an "IR ID" column linking back to the source
-    // incident report — VPO/BC only (both snapshot incident_report_id at
-    // creation, see sql/supabase-bc-vpo-setup.sql sections 3/5). Not "Ir"
-    // itself — its own ID column already IS the IR's id, a second column
-    // would just repeat it.
     const HAS_IR_LINK = { Vpo: true, Bc: true };
 
-    // Filed BC/VPO/IR documents always land in project-documents (never
-    // form-submissions) — see js/bc-vpo-docs.js's fileFilledDocument() and
-    // the incident report filing flow in js/account-activity.js. Still
-    // read file.bucket off the row rather than hardcoding it, same as
-    // js/project-files.js does, in case that ever changes.
     const PROJECT_DOCS_BUCKET = "project-documents";
 
     let currentProject = null;
-    let projectFilesById = {}; // { [project_files.id]: { storage_path, bucket, file_name } }
-    let incidentReportsById = {}; // { [incident_reports.id]: { ir_number, project_file_id } } -- for the VPO/BC "IR ID" column
-    let shellSourceIdByIrId = {}; // { [incident_reports.id]: vpo_number/bc_number } -- the migrated VPO/BC's own old-form id, keyed by its shell IR's id. Lets the Ir table itself show the same "IR-... Legacy" pill treatment as the VPO/BC table's "IR ID" column, for a shell IR that has no real ir_number of its own (see buildRowData()'s "Ir" branch).
-    let rowsByKindId = { Vpo: {}, Bc: {} }; // [kind][row.id] -> full row, for the delete handler
-    let allRowsByKind = { Vpo: [], Bc: [], Ir: [] }; // the FULL row set per kind (not just the 4 shown) -- feeds the card total and the Show All popup
-    let openPopupKind = null; // which kind's Show All popup is currently open, if any -- so a delete made from inside it can refresh the popup itself, not just the card underneath
+    let projectFilesById = {};
+    let incidentReportsById = {};
+    let shellSourceIdByIrId = {};
+    let rowsByKindId = { Vpo: {}, Bc: {} };
+    let allRowsByKind = { Vpo: [], Bc: [], Ir: [] };
+    let openPopupKind = null;
 
     function formLogsCan(permissionKey) {
         return window.Permissions ? window.Permissions.hasPermission(permissionKey) : true;
     }
 
-    // Same permission that gates deleting a filed incident report — BC/VPO
-    // are downstream of that same approval workflow, so this reuses the key
-    // rather than introducing a new one that would need its own catalog
-    // entry and workgroup grants (see claude/permissions-system-implementation.md).
     function canDeleteFormLogs() {
         return formLogsCan("incident_reports.delete_filed_report");
     }
-
-    /* ---------- helpers ---------- */
 
     function escapeHtmlFormLogs(str) {
         const d = document.createElement("div");
@@ -100,10 +42,6 @@
         return text.length > max ? `${text.slice(0, max).trim()}…` : text;
     }
 
-    // richTextToPlainText/formatIncidentReportCurrency/formatIncidentReportDate
-    // come from js/incident-report-pdf.js (loaded before this file on
-    // project-form-logs.html) — defensive fallbacks here in case that
-    // script fails to load, so this page degrades instead of throwing.
     function formLogsPlainText(html) {
         if (window.IncidentReportPdf?.richTextToPlainText) return window.IncidentReportPdf.richTextToPlainText(html);
         return (html || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -130,8 +68,6 @@
         el.style.display = "block";
     }
 
-    /* ---------- opening a filed document ---------- */
-
     async function openFiledDocument(fileId) {
         const file = projectFilesById[fileId];
         if (!file) return;
@@ -139,8 +75,6 @@
         const { data, error } = await window.supabaseClient
             .storage
             .from(file.bucket || PROJECT_DOCS_BUCKET)
-            // Save under the clean file_name (e.g. "VPO - VPO-HC-1-7-56.docx"),
-            // not the storage path's "<timestamp>-..." name -- same as Project Files' Download.
             .createSignedUrl(file.storage_path, 60 * 5, file.file_name ? { download: file.file_name } : undefined);
 
         if (error || !data?.signedUrl) {
@@ -149,39 +83,15 @@
             return;
         }
 
-        // Signed with download → the browser saves it; no new tab.
         window.FilePreview.download(data.signedUrl, file.file_name);
     }
 
-    /* ---------- deleting a BC/VPO ---------- */
-
-    // Removes the filed document's actual Storage object first (the RPC
-    // can only clean up the DB rows — Postgres itself can't reach Storage),
-    // then calls delete_bc_with_cleanup/delete_vpo_with_cleanup, whose
-    // AFTER DELETE trigger reclaims the BC/VPO number if this row held the
-    // current top of its project's (and, for VPO, its building's) counter
-    // — see sql/supabase-bc-vpo-setup.sql section 10. Same shape as
-    // deleteReport() in js/account-activity.js.
-    //
-    // Coleby: "i delated all of the BC and the VPO why was the IR not
-    // delated as well" -- the RPC used to only ever touch the VPO/BC's own
-    // row + its own filed PDF, leaving a "Submit Old Forms" shell IR
-    // orphaned behind it every time. The RPC now also cascade-deletes that
-    // shell IR server-side (see delete_vpo_with_cleanup/
-    // delete_bc_with_cleanup in sql/supabase-bc-vpo-setup.sql -- as of
-    // 2026-12-12 it does this for ANY linked IR, real or Legacy, as long as
-    // no other VPO/BC still references it), but it still can't reach Storage either -- so
-    // it hands back the shell's own filed summary PDF's bucket/path (if it
-    // had one and it just got deleted) for us to remove here, the same way
-    // as the VPO/BC's own file above.
     async function deleteFormLogRow(kind, rowId, btnEl) {
         const rpcName = DELETE_RPC[kind];
         if (!rpcName || !canDeleteFormLogs()) return;
 
         const row = rowsByKindId[kind]?.[rowId];
         const label = KIND_LABEL[kind] || "record";
-        // 2026-12-12: the RPC now also deletes this VPO/BC's Incident Report
-        // (real or Legacy), unless another VPO/BC still uses it — so say so.
         const irNote = row?.incident_report_id ? " Its Incident Report will be deleted too." : "";
         if (!window.confirm(`Delete this ${label}?${irNote} This can't be undone.`)) return;
 
@@ -210,8 +120,6 @@
         }
     }
 
-    /* ---------- row -> table cell markup ---------- */
-
     function idCellHtml(idText, projectFileId) {
         const label = escapeHtmlFormLogs(idText || "—");
         if (projectFileId && projectFilesById[projectFileId]) {
@@ -220,23 +128,11 @@
         return `<span class="form-log-id-unfiled" title="Not filed into Project Files yet">${label}</span>`;
     }
 
-    // The VPO/BC's own old-form ID (e.g. "VPO-906-1-1-6") re-shown as an IR
-    // id for this column (Coleby: "make the link say the IR ID not the VPO
-    // ID") -- same identifying number, just the "VPO-"/"BC-" prefix swapped
-    // for "IR-" since there's no real ir_number to show here and the raw
-    // vpo_number/bc_number would read oddly under an "IR ID" header.
     function legacyIrLabelFor(ownIdText) {
         if (!ownIdText) return "";
         return ownIdText.replace(/^(VPO|BC)-/, "IR-");
     }
 
-    // Same click/unfiled behavior as idCellHtml(), but for the IR ID
-    // column on a migrated ("Legacy") row: instead of just the word
-    // "Legacy" alone, shows the id (see legacyIrLabelFor() above) followed
-    // by a small "Legacy" pill (Coleby: "add a pill that says Legacy and
-    // add back the id name", then "flip the id and the button" -- id
-    // first, pill after) so the row still reads as a specific record
-    // rather than a bare, context-free label.
     function legacyIrCellHtml(projectFileId, ownIdText) {
         const pill = `<span class="form-log-legacy-pill">Legacy</span>`;
         const label = escapeHtmlFormLogs(legacyIrLabelFor(ownIdText) || "—");
@@ -248,19 +144,11 @@
     }
 
     function actionsCellHtml(kind, rowId) {
-        if (!DELETE_RPC[kind]) return ""; // Ir has no Actions column at all — see below
+        if (!DELETE_RPC[kind]) return "";
         if (!canDeleteFormLogs()) return `<td></td>`;
         return `<td><button type="button" class="workbook-btn workbook-btn--danger form-log-delete-btn" data-kind="${kind}" data-id="${escapeHtmlFormLogs(rowId)}">Delete</button></td>`;
     }
 
-    // includeActions defaults true and is shared by the main card tables
-    // AND the Show All popup — the popup now mirrors the card exactly
-    // (Coleby: "make the new popup to have everything in the table"), so
-    // there's no longer a reason for it to pass false here. actionsCellHtml()
-    // still omits the column entirely for "Ir", which has none either way.
-    // irNumber/irProjectFileId are only ever set for Vpo/Bc (see
-    // buildRowData()) — the IR ID column itself is gated by HAS_IR_LINK, so
-    // passing them for "Ir" would just be ignored.
     function rowHtml({ kind, id, idText, projectFileId, vendor, date, comment, amount, irNumber, irProjectFileId, irIsLegacy, isLegacyShell, legacyOwnIdText, includeActions = true }) {
         return `
             <tr>
@@ -282,32 +170,11 @@
         return parts.join(" · ");
     }
 
-    // A "Submit Old Forms" migrated record's shell incident_reports row
-    // (see createLegacyVpoFromRow() below) deliberately has no real
-    // ir_number -- it never goes through live IR numbering. It DOES get its
-    // own generated Incident Report summary PDF filed against it (same
-    // createLegacyVpoFromRow()), so this column can link to the actual IR
-    // form itself rather than pointing back at the VPO's own old-form PDF a
-    // second time (Coleby: "it needs to link the IR form not the VPO
-    // twice"). Detected purely by "resolves to an incident report but that
-    // report has no ir_number" -- true for both this VPO path and, once a
-    // BC one exists, that path too. irIsLegacy tells rowHtml() to render
-    // legacyIrCellHtml() instead of idCellHtml() -- a "Legacy" pill next to
-    // the VPO/BC's own old-form ID (Coleby: "add a pill that says Legacy
-    // and add back the id name"), rather than just the bare word "Legacy"
-    // with no other context. A pre-existing migrated row from before this
-    // fix (no summary PDF ever filed against its shell IR) still gets the
-    // pill+id treatment, just in idCellHtml()'s own "not filed yet"
-    // unlinked state, same as any other IR whose filing failed.
     function irLinkFieldsFor(row, irRow) {
         if (!irRow) return { irNumber: undefined, irProjectFileId: undefined, irIsLegacy: false };
         return { irNumber: irRow.ir_number || "Legacy", irProjectFileId: irRow.project_file_id, irIsLegacy: !irRow.ir_number };
     }
 
-    // Shared by the main card render and the Show All popup, so both
-    // always agree on how a raw vpos/back_charges/incident_reports row
-    // turns into a table row — this used to be inlined in
-    // renderFormLogSection()'s own .map() only.
     function buildRowData(kind, row) {
         if (kind === "Vpo") {
             const irRow = incidentReportsById[row.incident_report_id];
@@ -341,11 +208,6 @@
                 irProjectFileId,
             };
         }
-        // Ir — no delete column on this page (see header comment). A
-        // migrated shell (no real ir_number) gets the "IR-... Legacy" pill
-        // treatment via isLegacyShell/legacyOwnIdText, same as it already
-        // gets in the VPO/BC table's own "IR ID" column -- see
-        // shellSourceIdByIrId above and rowHtml() below.
         return {
             kind, id: row.id,
             idText: row.ir_number,
@@ -358,8 +220,6 @@
             legacyOwnIdText: shellSourceIdByIrId[row.id],
         };
     }
-
-    /* ---------- rendering ---------- */
 
     function renderFormLogSection(kind, rows) {
         const loadingEl = document.getElementById(`formLogs${kind}Loading`);
@@ -380,9 +240,6 @@
             bodyEl.innerHTML = "";
             if (totalEl) totalEl.textContent = "";
             if (showAllWrapEl) showAllWrapEl.classList.add("hidden");
-            // Deleting the last row of a kind while its popup is open should
-            // still clear the popup out to "0 records", not leave it showing
-            // the row that was just deleted.
             if (openPopupKind === kind) renderShowAllPopupRows(kind);
             return;
         }
@@ -390,10 +247,6 @@
         emptyEl.style.display = "none";
         wrapEl.style.display = "block";
 
-        // Total always reflects every record in the table, not just the 4
-        // shown below it — Coleby: "on the top right of the title of the
-        // card can we display ... the total". All three kinds keep their
-        // dollar amount in the same `price` column.
         const total = rows.reduce((sum, row) => sum + (Number(row.price) || 0), 0);
         if (totalEl) totalEl.textContent = `Total: ${formLogsFormatCurrency(total)}`;
 
@@ -425,22 +278,11 @@
             });
         });
 
-        // If this kind's Show All popup is open right now, keep it in sync
-        // too — otherwise a delete made from inside the popup (see
-        // renderShowAllPopupRows()) would leave the popup showing a stale
-        // row for the record that was just removed.
         if (openPopupKind === kind) renderShowAllPopupRows(kind);
     }
 
-    /* ---------- "Show All" popup ---------- */
-
     const SHOW_ALL_TITLE = { Vpo: "VPO", Bc: "Back Charge", Ir: "Incident Report" };
 
-    // Rebuilds just the popup's header row (Actions column only for
-    // VPO/BC, same as the card — see actionsCellHtml()) and body rows.
-    // Split out from openShowAllPopup() so a delete made from inside the
-    // popup, or a refresh of the underlying data, can re-run this without
-    // re-opening/re-animating the popup itself.
     function renderShowAllPopupRows(kind) {
         const rows = allRowsByKind[kind] || [];
 
@@ -494,17 +336,6 @@
         setFormLogsPageMessage("Couldn't load this project's form logs. Please try again.", "error");
     }
 
-    /* ===========================================================
-       2026-12-12 REDESIGN — overview cards + one shared Records view
-       (?view=vpo|bc|ir). Replaces the three 4-row table cards and the
-       Show All popup. Data still comes from loadFormLogsData() below,
-       which now hands its sorted rows to renderFormLogs().
-
-       Two-way delete: a VPO/BC delete removes its IR (unless another
-       VPO/BC still uses it), and an IR delete removes every VPO/BC made
-       from it — see sql/supabase-vpo-bc-delete-removes-ir.sql.
-    =========================================================== */
-
     const FL_PAGE_SIZE = 25;
     const FL_KINDS = {
         vpo: { key: "Vpo", name: "VPO", title: "VPO records", what: "Variance purchase orders", party: "Vendor", linked: "IR ID", empty: "No VPOs yet for this project." },
@@ -522,10 +353,8 @@
     }
     function flBuildingOf(row) { return String(row.building_number || row.buildings || "").trim(); }
 
-    // id cell for a filed doc (clickable) or plain text
     function flIdCell(text, fileId) { return idCellHtml(text, fileId); }
 
-    // Turns raw rows into one shape the Records table + search can share.
     function flBuildRecords(vpoRows, bcRows, irRows) {
         const formsByIr = {};
         vpoRows.forEach(r => { if (r.incident_report_id) (formsByIr[r.incident_report_id] = formsByIr[r.incident_report_id] || []).push({ kind: "VPO", text: r.vpo_number, fileId: r.project_file_id }); });
@@ -597,7 +426,6 @@
         const waiting = R.ir.filter(r => r.needsForm).length;
         flSetText("flNoteIr", waiting ? `${waiting} waiting on a VPO or BC` : (R.ir.length ? "All have a VPO or BC" : "No approved IRs yet"));
 
-        // IR total (minus "doesn't need a BC or VPO" decisions) vs VPO + BC
         const irTotal = flSum(R.ir.filter(r => r.raw.bc_vpo_decision !== "rejected").map(r => r.raw));
         const formTotal = flSum(R.vpo.map(r => r.raw)) + flSum(R.bc.map(r => r.raw));
         const diff = irTotal - formTotal;
@@ -673,7 +501,6 @@
         const search = document.getElementById("flSearch");
         if (search) search.placeholder = `Search ID, ${kind === "bc" ? "vendors" : "vendor"}, reason, amount…`;
 
-        // stats
         const month = all.filter(r => flIsThisMonth(r.date));
         const stats = kind === "ir"
             ? [["Total records", all.length], ["Total amount", flMoney(flSum(all.map(r => r.raw))), true], ["Waiting on VPO/BC", all.filter(r => r.needsForm).length], ["This month", month.length]]
@@ -681,12 +508,10 @@
         document.getElementById("flStats").innerHTML = stats.map(([l, v, accent]) =>
             `<div class="fl-stat"><div class="fl-stat-label">${l}</div><div class="fl-stat-value${accent ? " fl-accent" : ""}">${escapeHtmlFormLogs(String(v))}</div></div>`).join("");
 
-        // filters
         const buildings = [...new Set(all.map(r => r.building).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
         flFillSelect("flBuilding", buildings, "All buildings");
         flFillSelect("flStatus", [...new Set(all.map(r => r.status))].sort(), "All statuses");
 
-        // table
         const showActions = flCanDelete(kind);
         document.getElementById("flRecordsHead").innerHTML =
             `<th>${cfg.name} ID</th><th>Date</th><th>${cfg.party}</th><th>Bldg</th><th>Reason</th><th class="fl-num">Amount</th><th>${cfg.linked}</th><th>Status</th>${showActions ? '<th class="fl-num">Actions</th>' : ""}`;
@@ -724,7 +549,6 @@
         document.getElementById("flNextBtn").disabled = flState.page >= pages - 1;
     }
 
-    // IR -> VPO/BC delete (the other direction lives in deleteFormLogRow()).
     async function deleteIrFromFormLogs(irId, btnEl) {
         if (!flCanDelete("ir")) return;
         const linked = (flState.recordsByKind.ir.find(r => r.id === irId)?.linkedText || "").trim();
@@ -790,8 +614,6 @@
     document.getElementById("flPrevBtn")?.addEventListener("click", () => { flState.page = Math.max(0, flState.page - 1); renderFlRecords(); });
     document.getElementById("flNextBtn")?.addEventListener("click", () => { flState.page += 1; renderFlRecords(); });
 
-    /* ---------- loading ---------- */
-
     async function loadProjectFilesFor(fileIds) {
         projectFilesById = {};
         const uniqueIds = [...new Set(fileIds.filter(Boolean))];
@@ -804,16 +626,12 @@
 
         if (error) {
             console.error("Failed to load filed documents:", error);
-            return; // rows without a resolvable file just render as "not filed yet"
+            return;
         }
 
         (data || []).forEach(file => { projectFilesById[file.id] = file; });
     }
 
-    // Batch-resolves each VPO/BC row's source incident report (ir_number +
-    // its own project_file_id, so the new "IR ID" column can both label
-    // and link) — same one-query-for-everyone-on-screen shape as
-    // loadProjectFilesFor() above, keyed by incident_reports.id.
     async function loadIncidentReportsFor(incidentReportIds) {
         incidentReportsById = {};
         const uniqueIds = [...new Set(incidentReportIds.filter(Boolean))];
@@ -826,27 +644,17 @@
 
         if (error) {
             console.error("Failed to load linked incident reports:", error);
-            return; // rows without a resolvable IR just render a blank IR ID column
+            return;
         }
 
         (data || []).forEach(ir => { incidentReportsById[ir.id] = ir; });
     }
 
-    // Pulls the trailing integer off a formatted ID string -- "BC-TP-014" ->
-    // 14, "IR-TP-003" -> 3. Used to sort BC/IR by their actual ID number
-    // rather than by created_at/report_date (Coleby: "it needs to be by ID
-    // Number"). Rows with no number yet (shouldn't normally happen -- both
-    // are only ever created already-numbered) sort to the very end rather
-    // than breaking the sort.
     function trailingIdNumber(idText) {
         const match = /(\d+)\s*$/.exec(idText || "");
         return match ? parseInt(match[1], 10) : -Infinity;
     }
 
-    // Descending by ID number, newest/highest first (Coleby's answer:
-    // "Newest first (highest number on top)") -- same feel as the previous
-    // newest-first ordering, just keyed off the number itself so it can't
-    // drift out of sync with creation order.
     function sortByIdNumberDesc(rows, numberOf) {
         return [...rows].sort((a, b) => numberOf(b) - numberOf(a));
     }
@@ -874,28 +682,14 @@
             return;
         }
 
-        // Sorted here (client-side) rather than via .order() in the queries
-        // above, since VPO's ID number isn't a single column to order by --
-        // "VPO-TP-3-1-7"'s meaningful sequence number is the trailing
-        // project_total_at_creation, stored separately as a real integer
-        // (see sql/supabase-bc-vpo-setup.sql section 4/5) -- while BC/IR's
-        // number has to be parsed out of their text bc_number/ir_number.
-        const vpoRows = sortByIdNumberDesc(vpoResult.data || [], r => r.project_total_at_creation ?? trailingIdNumber(r.vpo_number)); // imported VPOs have no stored total -- read it off the id
+        const vpoRows = sortByIdNumberDesc(vpoResult.data || [], r => r.project_total_at_creation ?? trailingIdNumber(r.vpo_number));
         const bcRows = sortByIdNumberDesc(bcResult.data || [], r => trailingIdNumber(r.bc_number));
         const irRows = sortByIdNumberDesc(irResult.data || [], r => trailingIdNumber(r.ir_number));
 
-        // Reverse index: shell IR id -> the VPO/BC's own old-form id, so
-        // the Ir table's own row for a migrated shell (no real ir_number)
-        // can show the same "IR-... Legacy" pill the VPO/BC table's "IR
-        // ID" column shows for it, instead of a bare "—" (Coleby: "the IR
-        // chart is not showing the new IR ID's anymore").
         shellSourceIdByIrId = {};
         vpoRows.forEach(r => { if (r.incident_report_id) shellSourceIdByIrId[r.incident_report_id] = r.vpo_number; });
         bcRows.forEach(r => { if (r.incident_report_id) shellSourceIdByIrId[r.incident_report_id] = r.bc_number; });
 
-        // Resolve each VPO/BC's source IR first, so its project_file_id
-        // (needed to make the new "IR ID" column clickable) can be folded
-        // into the same batched project_files lookup below.
         const incidentReportIds = [
             ...vpoRows.map(r => r.incident_report_id),
             ...bcRows.map(r => r.incident_report_id),
@@ -913,8 +707,6 @@
         renderFormLogs(vpoRows, bcRows, irRows);
     }
 
-    /* ---------- static wiring (elements exist at parse time — script tag is at the bottom of the page) ---------- */
-
     ["Vpo", "Bc", "Ir"].forEach(kind => {
         document.getElementById(`formLogs${kind}ShowAllBtn`)?.addEventListener("click", () => openShowAllPopup(kind));
     });
@@ -923,14 +715,6 @@
         if (event.target.id === "formLogsShowAllOverlay") closeShowAllPopup();
     });
 
-    /* ---------- "Submit Old Forms" (legacy migration entry point) ----------
-       Button + amber "Legacy Feature" pill on the hero (see
-       project-form-logs.html) -- opens a warning popup before going any
-       further, since this is a temporary tool for backfilling old BC/VPO
-       records that'll get phased out once that's done. "Go Back" and the
-       backdrop both just close the popup and leave you on Form Logs, same
-       convention as the Show All popup right above. "Continue" opens the
-       batch upload/review popup below. */
     function openLegacyWarningPopup() {
         document.getElementById("formLogsLegacyWarningOverlay")?.classList.remove("hidden");
         document.body.classList.add("popup-active");
@@ -947,30 +731,7 @@
         if (event.target.id === "formLogsLegacyWarningOverlay") closeLegacyWarningPopup();
     });
 
-    /* ---------- "Submit Old Forms" batch upload + review popup ----------
-       Opens when Continue is clicked above. Each selected PDF is read
-       client-side by js/legacy-forms-import.js (pdf.js under the hood --
-       no AI, no server call, per Coleby: "is there any JS scrip we can
-       make? there is no handwriten its all pdf"); the results land in an
-       editable review table (Coleby: batch upload, not one at a time, with
-       a chance to review before anything's actually created) rather than
-       creating records straight off the parse. Kind (BC/VPO) comes from
-       the id text embedded in the PDF itself -- nobody picks it per file.
-
-       Row lifecycle: ready -> creating -> created, or -> failed (and back
-       to creating if Create All is clicked again, which only retries
-       ready/needs-review/failed rows and leaves already-created ones
-       alone). Unreadable files show up as "error" and are never offered
-       to Create All.
-
-       A VPO or BC row missing a field just means that field renders blank
-       in its input (Coleby: "if there is no info for that input put N/A")
-       -- createLegacyVpoFromRow()/createLegacyBcFromRow() below are what
-       actually substitute "N/A" (or a sane default for a non-text column)
-       at creation time, so the review table always shows exactly what was
-       found/typed, blank or not. */
-
-    let legacyBatchRows = []; // in-memory only -- rebuilt fresh every time the popup's (re)opened, never persisted
+    let legacyBatchRows = [];
     let legacyBatchRowSeq = 0;
 
     function resetLegacyBatchState() {
@@ -1001,12 +762,6 @@
         document.body.classList.remove("popup-active");
     }
 
-    // Loose "does this look like the same project" check for the PDF's own
-    // "Project Name:" text vs. the project Form Logs is currently showing
-    // -- normalizes both down to bare lowercase words so punctuation/"The"/
-    // spacing differences don't false-positive, then checks either reads as
-    // a substring of the other. Missing data on either side isn't flagged
-    // (nothing to compare), just an actual apparent mismatch is.
     function normalizeForCompare(str) {
         return (str || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     }
@@ -1018,8 +773,6 @@
         return !guessNorm.includes(projectNorm) && !projectNorm.includes(guessNorm);
     }
 
-    // Turns one js/legacy-forms-import.js parse result into this table's
-    // row state. Doesn't touch the network/DOM -- just classifies.
     function buildLegacyBatchRow(result) {
         const rowKey = `legacyRow${legacyBatchRowSeq++}`;
 
@@ -1078,7 +831,6 @@
         const fileCell = `<td title="${escapeHtmlFormLogs(row.fileName)}">${escapeHtmlFormLogs(truncateFormLogText(row.fileName, 28))}</td>`;
 
         if (row.kind !== "vpo" && row.kind !== "bc") {
-            // Unreadable files -- nothing to edit or create, just show why.
             return `
                 <tr data-row-key="${row.rowKey}">
                     ${fileCell}
@@ -1090,8 +842,6 @@
             `;
         }
 
-        // BC has two vendor columns (charge / CR back); VPO only has one, so
-        // its "Vendor to Credit" cell is just a dash -- nothing to fill in.
         const vendorCell = row.kind === "bc"
             ? legacyBatchFieldInputHtml(row, "vendorToChargeName", "text")
             : legacyBatchFieldInputHtml(row, "vendorName", "text");
@@ -1115,10 +865,6 @@
         `;
     }
 
-    // A row is offered to Create All if it's a VPO or BC that hasn't already
-    // been created -- "failed" is included on purpose, so clicking Create
-    // All again after a partial failure retries just the rows that didn't
-    // make it, without touching the ones that already succeeded.
     function legacyRowIsCreatable(row) {
         return (row.kind === "vpo" || row.kind === "bc") && row.status !== "created" && row.status !== "creating";
     }
@@ -1137,9 +883,6 @@
         bodyEl.innerHTML = legacyBatchRows.map(legacyBatchRowHtml).join("");
         if (wrapEl) wrapEl.style.display = legacyBatchRows.length ? "block" : "none";
 
-        // Edits flow straight back into the row model as the user types, so
-        // Create All always reads whatever's actually in the table, not the
-        // original parsed guess.
         bodyEl.querySelectorAll(".legacy-batch-field-input").forEach(input => {
             input.addEventListener("input", () => {
                 const row = legacyBatchRows.find(r => r.rowKey === input.dataset.rowKey);
@@ -1152,10 +895,6 @@
         updateLegacyCreateAllButton();
     }
 
-    // Patches just one row's Status cell (and locks its inputs once it
-    // starts creating) instead of re-rendering the whole table -- Create
-    // All runs the rows one at a time and re-rendering everything on every
-    // row would wipe out whatever the user's still editing on the others.
     function setLegacyBatchRowStatus(rowKey, status, statusMessage) {
         const row = legacyBatchRows.find(r => r.rowKey === rowKey);
         if (row) {
@@ -1190,9 +929,6 @@
         if (messageEl) { messageEl.textContent = `Reading ${files.length} file${files.length === 1 ? "" : "s"}…`; messageEl.className = "auth-message"; }
 
         try {
-            // Each parse never throws (see js/legacy-forms-import.js) -- one
-            // bad file always comes back as its own { error } row instead
-            // of taking the whole batch down.
             const results = await Promise.all(files.map(file => window.LegacyFormsImport.parseLegacyForm(file)));
             legacyBatchRows = [...legacyBatchRows, ...results.map(buildLegacyBatchRow)];
             renderLegacyBatchRows();
@@ -1212,11 +948,6 @@
         }
     }
 
-    // Same "who's signed in" lookup used elsewhere on this page's own
-    // script tag (see updateStaffName() in project-form-logs.html) --
-    // project-shell.js/loadprofile.js populate window.currentSupabaseProfile
-    // once it's loaded; the localStorage copy is the same fallback used
-    // there for the moment right after a fresh page load.
     function getLegacyStaffProfile() {
         if (window.currentSupabaseProfile) return window.currentSupabaseProfile;
         try { return JSON.parse(localStorage.getItem("staffProfile") || "null"); } catch { return null; }
@@ -1226,47 +957,6 @@
         return new Date().toISOString().slice(0, 10);
     }
 
-    // Creates ONE migrated VPO from a reviewed batch row:
-    //   1. A shell incident_reports row -- inserted normally (its own
-    //      BEFORE INSERT trigger auto-assigns an approver and forces
-    //      pending_approval, see set_incident_report_defaults() in
-    //      sql/supabase-incident-reports-setup.sql), then approved through
-    //      finalize_incident_report_approval() -- the SAME RPC a real
-    //      approval uses -- so it gets a real, live-numbered ir_number
-    //      (Coleby: "it needs to keep the same IR ID policy", after an
-    //      earlier version here deliberately skipped this RPC to avoid
-    //      burning a number; that's been reversed on his explicit request).
-    //      The row still only exists to be the vpos row's
-    //      incident_report_id foreign key -- there's no real submitted-by-a-
-    //      human report behind it -- but its IR ID now reads exactly like
-    //      any other approved report's, e.g. "IR-TP-011", not a
-    //      VPO-number-derived placeholder.
-    //   2. A generated Incident Report summary PDF, filed against that same
-    //      shell IR row (Coleby: "it needs to link the IR form not the VPO
-    //      twice" -- the Form Logs "IR ID" column linking to this row used
-    //      to just point at the VPO's own old-form PDF a second time, since
-    //      the shell IR had no document of its own). Built with the same
-    //      buildIncidentReportBasePdfBytes() a real approval uses (no
-    //      attachments to merge here, so pdf-lib isn't needed) -- non-fatal
-    //      if it fails (a pdfmake load hiccup, say): the migrated VPO itself
-    //      is what actually matters, so this is caught and logged rather
-    //      than failing the whole row over a secondary summary document.
-    //   3. The actual vpos row, with the OLD id preserved as vpo_number
-    //      exactly as scraped (Coleby: "Keep their original old numbers as-
-    //      is") instead of going through next_vpo_numbering() --
-    //      building_seq/project_total_at_creation are left null since this
-    //      never touches that live counter either (only the IR side now
-    //      consumes real numbering, not the VPO side).
-    //   4. The original old PDF itself, filed into Project Files under VPO
-    //      Without Signature -- same default subfolder a freshly auto-
-    //      generated VPO gets (2026-10-05: reversed from an earlier version
-    //      that filed these into With Signature on the reasoning that an old
-    //      form's blank signature line was "approved another way... Normal";
-    //      Coleby asked for Without Signature instead, so this no longer
-    //      special-cases a migrated record's folder at all).
-    // Any missing text field becomes "N/A" here (Coleby: "if there is no
-    // info for that input put N/A"); a missing price/date -- which can't be
-    // "N/A", they're a number/date column -- fall back to 0 / today.
     async function createLegacyVpoFromRow(row) {
         const staff = getLegacyStaffProfile();
         const staffId = staff?.id || staff?.uid || null;
@@ -1286,42 +976,19 @@
                 price,
                 buildings,
                 unit_numbers: "N/A",
-                person_making_report: "N/A", // Coleby: old form's "Requested By" is just the vendor's own name again, not a real person -- "Leave it N/A"
+                person_making_report: "N/A",
                 reason_for_report: reasonForReport,
                 who_caused_issue: "N/A",
                 submitted_by: staffId,
                 submitted_by_name: staffName,
-                // Marks this row as a "Submit Old Forms" shell rather than a
-                // real submitted report -- now that it gets a real,
-                // live-numbered ir_number (see finalize_incident_report_
-                // approval() call below), that's no longer something
-                // ir_number alone can tell you. delete_vpo_with_cleanup/
-                // delete_bc_with_cleanup read this flag to know it's safe
-                // to cascade-delete this row once nothing references it
-                // anymore (sql/supabase-bc-vpo-setup.sql) -- a real IR is
-                // never touched, whatever else happens to it.
                 is_legacy_migration: true,
             })
             .select()
             .single();
         if (insertIrError) throw insertIrError;
 
-        // Everything from here through the VPO insert either finishes this
-        // record or must not leave the shell IR behind -- a thrown error in
-        // this block deletes insertedIr before re-throwing. Before this fix,
-        // a failure here (e.g. finalize_incident_report_approval erroring
-        // out) left the already-inserted shell IR committed and orphaned at
-        // pending_approval, with nothing to clean it up -- it just sat on
-        // Account Activity forever looking like a real report needing
-        // approval, and a retry created a second, successful shell right
-        // alongside it rather than replacing it (confirmed 2026-10-05: two
-        // "(Pending)" ghosts on Account Activity for amounts that already
-        // had real, finished VPO records in Form Logs).
         let vpoRow;
         try {
-            // Same RPC/flow a real approval uses (see approveIncidentReport()
-            // in js/account-activity.js) -- grabs this project's next real
-            // ir_number and stamps the row approved in one atomic step.
             const { data: approvedIr, error: approveError } = await window.supabaseClient
                 .rpc("finalize_incident_report_approval", { p_id: insertedIr.id });
             if (approveError) throw approveError;
@@ -1380,10 +1047,6 @@
                     .eq("id", insertedIr.id);
                 if (irLinkError) throw irLinkError;
             } catch (irPdfErr) {
-                // Non-fatal -- see the comment above. Form Logs' "IR ID" column
-                // just falls back to its own "not filed yet" unlinked state for
-                // this row (same as a real IR whose filing failed) rather than
-                // this failing the whole migrated record.
                 console.warn(`Couldn't generate/file a summary Incident Report PDF for the shell IR behind ${row.oldId}:`, irPdfErr);
             }
 
@@ -1413,11 +1076,6 @@
             if (vpoError) throw vpoError;
             vpoRow = insertedVpo;
         } catch (createErr) {
-            // The shell IR never became a real VPO -- delete it so it
-            // doesn't sit on Account Activity forever as a stuck "needs
-            // approval" ghost. Best-effort: if the cleanup delete itself
-            // fails, the original error is still what the row's
-            // Status/retry should show, not the cleanup failure.
             try {
                 await window.supabaseClient.from(IR_TABLE).delete().eq("id", insertedIr.id);
             } catch (cleanupErr) {
@@ -1438,9 +1096,6 @@
                 subSubfolderOverride: "vpo_without_signature",
             });
         } catch (fileErr) {
-            // Same "the record itself is safe even if filing fails" handling
-            // as confirmBc()/confirmVpo() in js/account-activity.js -- the
-            // VPO already exists at this point either way.
             console.error(`${row.oldId} was created but its old PDF couldn't be filed:`, fileErr);
             throw new Error(`${row.oldId} was created, but filing its PDF failed: ${fileErr.message || "please retry later from Project Files."}`);
         }
@@ -1448,13 +1103,6 @@
         return vpoRow;
     }
 
-    // Same shape as createLegacyVpoFromRow() above -- shell IR (now with a
-    // real, live-numbered ir_number via finalize_incident_report_approval()),
-    // best-effort IR summary PDF, then the actual back_charges row (mirroring
-    // confirmBc()'s insert in js/account-activity.js, with the OLD id
-    // preserved as bc_number exactly as scraped instead of next_bc_number()),
-    // then the original old PDF filed into Project Files under BC Without
-    // Signature (same reversal as VPO above, 2026-10-05).
     async function createLegacyBcFromRow(row) {
         const staff = getLegacyStaffProfile();
         const staffId = staff?.id || staff?.uid || null;
@@ -1486,9 +1134,6 @@
             .single();
         if (insertIrError) throw insertIrError;
 
-        // Same cleanup-on-failure shape as createLegacyVpoFromRow() above --
-        // see its comment for why: a failure anywhere in here must not leave
-        // the shell IR committed and orphaned at pending_approval.
         let bcRow;
         try {
             const { data: approvedIr, error: approveError } = await window.supabaseClient
@@ -1617,9 +1262,6 @@
         let successCount = 0;
         let failCount = 0;
 
-        // Sequential on purpose -- each row's Status needs to update live as
-        // it finishes (not all at once at the end), and there's no upside to
-        // racing several inserts against the same project at once here.
         for (const row of creatableRows) {
             setLegacyBatchRowStatus(row.rowKey, "creating");
             try {
@@ -1644,9 +1286,6 @@
             messageEl.className = failCount ? "auth-message error" : "auth-message success";
         }
 
-        // Picks up the newly-created VPOs (and their shell IRs, which show
-        // up as approved rows on this same page's own IR card) without a
-        // full page reload.
         if (successCount) await loadFormLogsData(currentProject.id);
     }
 
@@ -1658,8 +1297,6 @@
     });
     document.getElementById("formLogsLegacyParseBtn")?.addEventListener("click", readSelectedLegacyFiles);
     document.getElementById("formLogsLegacyCreateAllBtn")?.addEventListener("click", runLegacyCreateAll);
-
-    /* ---------- init ---------- */
 
     window.addEventListener("project-shell:ready", async (event) => {
         const { project, error } = event.detail;

@@ -1,29 +1,3 @@
-/* ===========================================================
-   DRAWS — data + math (2026-11-16)
-
-   The numbers behind Accounting › Draws / Budget, the draw PDF/Excel
-   and the Overview's draw tile. No DOM here.
-
-   Model (sql/supabase-draws-setup.sql):
-     budget_sections → budget_lines (total_budget, equity_budget, retainage_pct)
-     draws (#16, #17… plus one opening-balance draw for the workbook history)
-     draw_lines (equity_this_period, loan_this_period, stored_materials)
-
-   Same rules as the AIA workbook's continuation sheet:
-     loan budget        = total − equity budget
-     completed to date  = equity to date + loan to date   (cols E+F+J+K)
-     stored             = materials presently stored (col L) on THIS draw
-     retainage          = retainage % × completed & stored, per line
-     this period splits = equity first until the line's equity budget is
-                          used, then loan
-   Summary (the Application for Payment page):
-     4  completed & stored to date
-     5  retainage
-     6  earned less retainage           (4 − 5)
-     7  less previous draws             (line 6 as of the previous draw)
-     8  current payment due              (6 − 7)
-     9  balance to finish incl. retainage (contract − 6)
-=========================================================== */
 (function () {
     "use strict";
 
@@ -38,8 +12,6 @@
     function staffName() { const p = profile(); return (p && (p.full_name || p.username)) || "Staff"; }
     function staffId() { const p = profile(); return (p && p.id) || null; }
 
-    /* ---------- access ---------- */
-
     async function access(projectId) {
         const none = { view: false, edit: false, submit: false, manage_budget: false, ready: false };
         try {
@@ -50,8 +22,6 @@
             return none;
         }
     }
-
-    /* ---------- loading ---------- */
 
     async function load(projectId) {
         const [sec, lines, draws, invoices] = await Promise.all([
@@ -68,8 +38,6 @@
             if (dl.error) throw dl.error;
             drawLines = dl.data || [];
         }
-        // Invoices with no PO count once fully approved (PM, then Accounting —
-        // 2026-12-06). Older invoices have no approval_status and count as before.
         const invoiceRows = (invoices.error ? [] : (invoices.data || [])).filter(i => !i.approval_status || i.approval_status === "approved");
         return buildState({
             sections: sec.data || [],
@@ -80,10 +48,6 @@
         });
     }
 
-    // Approved / paid vendor pay requests (purchase orders, 2026-12-06) show up
-    // like invoices: one row per pay request × budget line, dated when
-    // Accounting approved it. Retention releases aren't new work, so they're
-    // left out. Ids start "pr:" so they're never written to project_invoices.
     async function payRequestRows(projectId) {
         try {
             const prs = await client().from("pay_requests").select("id, po_id, request_number, status, invoice_number, invoice_file_id, acct_decided_at, submitted_at, draw_id")
@@ -152,7 +116,6 @@
                 stored_materials: num(dl.stored_materials)
             });
         });
-        // groups in sheet order
         const groups = [];
         const seen = new Map();
         lines.forEach(l => {
@@ -162,11 +125,8 @@
         return { ...raw, sectionsById, lines, groups, draws, linesByDraw };
     }
 
-    /* ---------- math ---------- */
-
     function drawIndex(state, drawId) { return state.draws.findIndex(d => d.id === drawId); }
 
-    // Equity / loan through the END of the draw at index i (inclusive).
     function toDate(state, lineId, uptoIndex) {
         let equity = 0, loan = 0;
         for (let i = 0; i <= uptoIndex; i++) {
@@ -177,7 +137,6 @@
         return { equity: r2(equity), loan: r2(loan) };
     }
 
-    // One continuation-sheet row for a line, as of draw `drawId`.
     function lineRow(state, line, drawId) {
         const i = drawIndex(state, drawId);
         const prev = i > 0 ? toDate(state, line.id, i - 1) : { equity: 0, loan: 0 };
@@ -216,7 +175,6 @@
         return s;
     }
 
-    // Everything for one draw: rows, group totals, and the summary page.
     function sheet(state, drawId) {
         const rows = state.lines.map(l => lineRow(state, l, drawId));
         const byLine = new Map(rows.map(r => [r.line.id, r]));
@@ -250,7 +208,6 @@
         };
     }
 
-    // Latest numbers for the Draws tab tiles (as of the newest draw).
     function overall(state) {
         const last = state.draws[state.draws.length - 1];
         if (!last) {
@@ -264,11 +221,6 @@
         return { totals: sh.totals, loanDrawn: r2(loanDrawn), equityIn: r2(equityIn), retainage: sh.totals.retainage, last };
     }
 
-    /* ---------- invoices → draw ---------- */
-
-    // Invoices that belong in a draw: tagged to a line, dated after the
-    // previous draw's period and on/before this one's, not already in
-    // another draw.
     function invoiceWindow(state, draw) {
         const i = drawIndex(state, draw.id);
         const prev = i > 0 ? state.draws[i - 1] : null;
@@ -285,7 +237,6 @@
         return { tagged: all.filter(x => x.budget_line_id), untagged: all.filter(x => !x.budget_line_id) };
     }
 
-    // Split an amount for a line: equity first, then loan.
     function split(state, line, drawId, amount) {
         const i = drawIndex(state, drawId);
         const prev = i > 0 ? toDate(state, line.id, i - 1) : { equity: 0, loan: 0 };
@@ -294,7 +245,6 @@
         return { equity: r2(equity), loan: r2(amount - equity) };
     }
 
-    // { lineId → { work, stored, invoices: [...] } } from the invoice window
     function prefill(state, draw) {
         const out = new Map();
         invoiceWindow(state, draw).tagged.forEach(inv => {
@@ -307,8 +257,6 @@
         return out;
     }
 
-    /* ---------- writes ---------- */
-
     async function createDraw(state, projectId, { drawNumber, periodTo }) {
         const { data: draw, error } = await client().from("draws").insert({
             project_id: projectId,
@@ -320,7 +268,6 @@
             created_by_name: staffName()
         }).select().single();
         if (error) throw error;
-        // fill from invoices
         const tmpState = { ...state, draws: [...state.draws, draw] };
         const rows = [];
         prefill(tmpState, draw).forEach((v, lineId) => {
@@ -336,7 +283,6 @@
         return draw;
     }
 
-    // Re-pull "this period" from invoices (draft only); keeps stored edits only where no invoice says otherwise.
     async function refillFromInvoices(state, draw) {
         const fill = prefill(state, draw);
         const existing = state.linesByDraw.get(draw.id) || new Map();
@@ -354,8 +300,6 @@
         if (error) throw error;
     }
 
-    // Save one line's amounts. `amount` is this period's total work; split
-    // equity-first unless explicit equity/loan are given.
     async function saveLine(state, draw, line, { amount, equity, loan, stored }) {
         let e = equity, l = loan;
         if (amount !== undefined) { const sp = split(state, line, draw.id, num(amount)); e = sp.equity; l = sp.loan; }
@@ -383,8 +327,6 @@
         return data[0];
     }
 
-    // Lock the window's tagged invoices to this draw (best effort — an
-    // invoice the person can't edit just stays matched by date).
     async function stampInvoices(state, draw) {
         const tagged = invoiceWindow(state, draw).tagged.filter(i => !i.draw_id);
         const ids = tagged.filter(i => i.source !== "pay_request").map(i => i.id);
@@ -410,7 +352,6 @@
         if (!data || !data.length) throw new Error("You don't have permission to edit this invoice.");
     }
 
-    // Suggest a line for an untagged invoice from the vendor's past tags.
     function suggestLine(state, inv) {
         const k = String(inv.vendor_name || "").trim().toLowerCase();
         const counts = new Map();
@@ -422,8 +363,6 @@
         counts.forEach((c, id) => { if (c > n) { n = c; best = id; } });
         return best;
     }
-
-    /* ---------- budget writes ---------- */
 
     async function saveBudgetLine(projectId, line) {
         const payload = {

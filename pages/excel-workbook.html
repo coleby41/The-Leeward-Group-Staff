@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -140,7 +138,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -356,7 +353,6 @@
 </main>
 
 
-<!-- Add / Edit Workbook Modal -->
 <div class="popup-overlay hidden" id="uploadModalOverlay">
     <div class="popup workbook-popup">
 
@@ -413,7 +409,6 @@
 </div>
 
 
-<!-- Delete Workbook Confirmation Modal -->
 <div class="popup-overlay hidden" id="deleteWorkbookConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -445,7 +440,6 @@
 </div>
 
 
-<!-- Workbook Preview Modal -->
 <div class="popup-overlay hidden" id="previewModalOverlay">
     <div class="popup workbook-preview-popup">
         <div class="workbook-preview-header">
@@ -460,10 +454,6 @@
 </div>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -529,11 +519,6 @@
 <script>
 
 
-/* ===========================
-   SIGN OUT
-=========================== */
-
-
 const signOutButton =
     document.getElementById("signOutButton");
 
@@ -563,11 +548,6 @@ if (signOutButton) {
 
 
 
-/* ===========================
-   ELEMENTS
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
@@ -583,11 +563,6 @@ const brandInitials =
 
 
 
-
-
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
 
 
 function updateStaffName(profile) {
@@ -693,11 +668,6 @@ function updateStaffName(profile) {
 
 
 
-/* ===========================
-   NAV ACCESS
-=========================== */
-
-
 function updateNavAccess(profile) {
 
 
@@ -757,11 +727,6 @@ function updateNavAccess(profile) {
 
 
 
-
-
-/* ===========================
-   LOAD PROFILE
-=========================== */
 
 
 const storedProfile =
@@ -824,22 +789,11 @@ window.addEventListener("DOMContentLoaded", function() {
     }
 
 
-    // Notifications are handled by the shared notifications.js
-    // (loaded via <script src> below), which self-initializes.
-
     initWorkbookSearch();
 
 
 });
 
-
-/* ===========================
-   WORKBOOK SEARCH
-   Filters whatever cards workbook-library.js
-   renders into #workbookGrid, matching against
-   each card's visible text content. Works
-   regardless of the card's internal markup.
-=========================== */
 
 function initWorkbookSearch() {
 
@@ -860,7 +814,6 @@ function initWorkbookSearch() {
 
     function getCards() {
 
-        // Each direct child of the grid is treated as one workbook card.
         return Array.from(grid.children);
 
     }
@@ -892,9 +845,6 @@ function initWorkbookSearch() {
         });
 
 
-        // Only show "no results" if there ARE cards but none match.
-        // If the grid itself is empty (no workbooks uploaded yet),
-        // let workbookEmptyState handle that instead.
         const hasCards =
             cards.length > 0;
 
@@ -913,9 +863,6 @@ function initWorkbookSearch() {
     searchInput.addEventListener("input", applyFilter);
 
 
-    // Re-apply the current filter whenever the grid's contents
-    // change (e.g. after workbook-library.js finishes loading
-    // workbooks asynchronously).
     const observer = new MutationObserver(applyFilter);
 
     observer.observe(grid, { childList: true });

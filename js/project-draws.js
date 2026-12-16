@@ -1,18 +1,3 @@
-/* ===========================================================
-   ACCOUNTING › DRAWS + BUDGET (pages/project-accounting.html) — 2026-11-16
-
-   Draws tab   — "Draw #N is ready to review" callout, three numbers,
-                 every draw, budget by group. Opening a draw shows the
-                 editor: current payment due, four numbers, invoices that
-                 still need a budget line, and budget groups that open to
-                 their lines. Draft amounts save as you type (on blur).
-   Budget tab  — every budget line by group; import from the AIA workbook
-                 (js/draws-import.js); add / edit lines.
-
-   Math + data: js/draws-core.js. PDF/Excel: js/draws-export.js.
-   Permissions come from draws_access() (Accounting / Super Admin, or the
-   project's PM). Tabs stay hidden for everyone else.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -57,10 +42,8 @@
         if (!state) return;
         renderDraws();
         renderBudget();
-        if (window.AccountingInvoices) window.AccountingInvoices.refresh(); // show "Add to draw" on invoices
+        if (window.AccountingInvoices) window.AccountingInvoices.refresh();
     }
-
-    /* ===================== DRAWS TAB ===================== */
 
     function renderDraws() {
         const root = $("drawsRoot");
@@ -142,8 +125,6 @@
         const sh = D().sheet(state, last.id);
         return sh.groups.map(g => `<div class="dr-group-bar"><div><span>${esc(g.name)}</span><small>${pct(g.totals.percent)}</small></div>${bar(g.totals.percent)}</div>`).join("");
     }
-
-    /* ---------- editor ---------- */
 
     function renderEditor(root) {
         const draw = state.draws.find(d => d.id === openDrawId);
@@ -240,8 +221,6 @@
             </div>`;
     }
 
-    /* ---------- draw actions ---------- */
-
     function currentDraw() { return state.draws.find(d => d.id === openDrawId); }
 
     async function run(label, fn) {
@@ -324,8 +303,6 @@
         });
     }
 
-    /* ===================== BUDGET TAB ===================== */
-
     function renderBudget() {
         const root = $("budgetRoot");
         if (!state.lines.length) {
@@ -369,8 +346,6 @@
                 <div class="dr-row dr-row--total dr-row--budget"><span>Total</span><span>${money(total)}</span><span>${money(equity)}</span><span>${money(total - equity)}</span><span></span><span></span></div>
             </section>`;
     }
-
-    /* ---------- import ---------- */
 
     function openImport() {
         importParsed = null;
@@ -429,8 +404,6 @@
             $("drImportConfirm").disabled = false;
         }
     }
-
-    /* ---------- add / edit a line ---------- */
 
     function openLine(line) {
         editingLine = line || null;
@@ -496,8 +469,6 @@
         } catch (e) { $("drLineMsg").textContent = (e && e.message) || "Couldn't delete."; }
     }
 
-    /* ---------- shared confirm popup ---------- */
-
     let confirmFn = null;
     function confirmPopup(title, text, okLabel, fn) {
         confirmFn = fn;
@@ -523,11 +494,8 @@
         }
     }
 
-    /* ---------- "Add to draw" from the invoice menu (Invoices tab) ---------- */
-
     let tagInv = null, tagDone = null;
 
-    // The draft draw this invoice would land in (by date), if there is one.
     function draftFor(inv) {
         if (!state) return null;
         return state.draws.find(d => d.status === "draft" && !d.is_opening_balance &&
@@ -576,7 +544,6 @@
         try {
             const draft = draftFor(inv);
             const amt = Number(inv.total_due) || 0;
-            // Take it off its old line in the draft first…
             if (draft && inv.budget_line_id) {
                 const old = state.lines.find(l => l.id === inv.budget_line_id);
                 if (old) {
@@ -590,7 +557,6 @@
                 .update({ budget_line_id: lineId, is_stored_material: stored }).eq("id", inv.id).select("id");
             if (error) throw error;
             if (!data || !data.length) throw new Error("You don't have permission to edit this invoice.");
-            // …then onto the new line.
             if (draft && lineId) {
                 const line = state.lines.find(l => l.id === lineId);
                 const r = D().lineRow(state, line, draft.id);
@@ -608,8 +574,6 @@
         }
     }
 
-    // After Edit invoice saves a new budget line / stored flag: move the
-    // amount on the open draft draw (if the invoice falls in one).
     async function syncInvoice(before, after) {
         if (!state || !before || !after) return;
         if (before.budget_line_id === after.budget_line_id && !!before.is_stored_material === !!after.is_stored_material && Number(before.total_due) === Number(after.total_due)) return;
@@ -642,12 +606,9 @@
         syncInvoice
     };
 
-    /* ---------- wiring ---------- */
-
     function wire() {
         $("drawsRoot").addEventListener("click", e => { const b = e.target.closest("[data-dr]"); if (b) { e.preventDefault(); onAction(b); } });
         $("drawsRoot").addEventListener("change", e => { const el = e.target.closest("[data-dr-field]"); if (el && el.dataset.drField !== "tagline") onChange(el); });
-        // Templates (2026-12-06, js/acct-templates.js)
         $("budgetRoot").addEventListener("click", async e => {
             const t = e.target.closest("[data-tpl-budget]");
             if (!t || !window.AcctTemplates) return;
@@ -680,7 +641,7 @@
     async function init(p) {
         project = p;
         can = await D().access(project.id);
-        if (!can.view) return; // tabs stay hidden
+        if (!can.view) return;
         document.querySelectorAll('[data-acct-tab="draws"], [data-acct-tab="budget"]').forEach(b => { b.hidden = false; });
         if (window.AccountingTabs) window.AccountingTabs.refreshFromHash();
         await reload();

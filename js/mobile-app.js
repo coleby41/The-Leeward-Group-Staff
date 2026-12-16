@@ -1,21 +1,3 @@
-/* ===========================
-   MOBILE APP BAR (phones only)
-
-   Adds an app-style bottom tab bar on phone-width screens (styles.css
-   hides it above 768px, so desktop and tablets never see it). Loaded on
-   every page that has the sidebar, right after script.js.
-
-   The tabs are built FROM the sidebar's own links rather than hardcoded
-   URLs, so:
-     - a tab only shows if its sidebar link exists and isn't hidden by
-       nav-access.js / permissions (same visibility rules, no duplication)
-     - project pages keep their ?id=... automatically, because
-       project-shell.js has already rewritten those sidebar hrefs
-   "More" opens a bottom sheet (see MORE SHEET below) listing every page
-   this person can see, again read live from the sidebar. On company pages
-   its "Customize tab bar" link lets each person pick their own 4 tabs
-   (saved on that device; see CUSTOMIZE below).
-=========================== */
 (function () {
     "use strict";
 
@@ -24,9 +6,6 @@
 
     const isProjectPage = Boolean(document.getElementById("projectSwitcher"));
 
-    // Default company bar, in order. Up to 4 tabs + More. The `fallback`
-    // ones only show if one of the main ones is hidden for this person.
-    // Anyone can replace this with their own pick (CUSTOMIZE below).
     const COMPANY_TABS = [
         { page: "dashboard.html", label: "Home" },
         { page: "project-home.html", label: "Projects" },
@@ -36,7 +15,6 @@
         { page: "account-activity.html", label: "Activity", fallback: true },
     ];
 
-    // Short tab-bar labels (the sidebar's names are too long for a tab).
     const SHORT_LABELS = {
         "dashboard": "Home",
         "project-home": "Projects",
@@ -53,7 +31,7 @@
         "workgroups": "Groups",
     };
 
-    const CUSTOM_TABS_KEY = "mobileTabbarCustom"; // JSON array of page names, e.g. ["dashboard","vendors"]
+    const CUSTOM_TABS_KEY = "mobileTabbarCustom";
 
     function loadCustomTabs() {
         try {
@@ -66,7 +44,7 @@
         try {
             if (list && list.length) localStorage.setItem(CUSTOM_TABS_KEY, JSON.stringify(list.slice(0, 4)));
             else localStorage.removeItem(CUSTOM_TABS_KEY);
-        } catch { /* private browsing etc.: the bar just stays default */ }
+        } catch {  }
     }
 
     const PROJECT_TABS = [
@@ -85,8 +63,6 @@
 
     const currentPage = baseName(window.location.pathname) || "index";
 
-    // The sidebar link for a page (top-level or inside a group like Company
-    // docs / IT Tools), keyed by page basename.
     function findSidebarLink(page) {
         const want = baseName(page);
         return [...sidebar.querySelectorAll("a.nav-item:not(.nav-parent), a.subnav-item")].find(a => {
@@ -95,13 +71,10 @@
         }) || null;
     }
 
-    // A grouped link has no icon of its own; use its group's.
     function groupParentOf(link) {
         return link.closest(".nav-item-group")?.querySelector(".nav-parent") || null;
     }
 
-    // nav-access.js hides links with display:none on the link or a parent
-    // group; walk up to the sidebar checking for that.
     function isLinkVisible(link) {
         for (let el = link; el && el !== sidebar; el = el.parentElement) {
             if (el.hidden || getComputedStyle(el).display === "none") return false;
@@ -111,10 +84,6 @@
 
     let tabPages = new Set();
 
-    // Is the current page one of the sidebar's links, i.e. a page the More
-    // sheet covers? Covers grouped links (Company docs, IT Tools) too.
-    // Deliberately ignores visibility: if you're ON the page, it counts,
-    // even while a permission script still has its link hidden.
     function isInMoreSheet() {
         return [...sidebar.querySelectorAll("a.nav-item:not(.nav-parent), a.subnav-item")].some(a =>
             baseName(a.dataset.navPage || a.getAttribute("href")) === currentPage);
@@ -137,8 +106,6 @@
                 : COMPANY_TABS;
         const picked = [];
 
-        // Fallback tabs are listed last, so they only ever fill slots a
-        // hidden main tab left empty.
         for (const def of defs) {
             if (picked.length >= MAX_TABS) break;
             const link = findSidebarLink(def.page);
@@ -152,28 +119,21 @@
             const iconClass = linkIconClass(link, groupParentOf(link));
             const label = def.label || tabLabel(link);
             const active = baseName(def.page) === currentPage;
-            // href read live from the sidebar link (project pages rewrite it).
             return `<a class="mobile-tab${active ? " is-active" : ""}" href="${link.getAttribute("href") || "#"}"${active ? ' aria-current="page"' : ""}>
                 <span class="mobile-tab-icon ${iconClass}" aria-hidden="true"></span>
                 <span class="mobile-tab-label">${esc(label)}</span>
             </a>`;
         }).join("");
 
-        // On a page that's reached through the More sheet (not on the bar),
-        // More gets the active bubble instead of nothing being highlighted.
         const onTabPage = tabs.some(({ def }) => baseName(def.page) === currentPage);
         const moreActive = !onTabPage && isInMoreSheet();
 
-        // One glass pill that slides between tabs (see INDICATOR below).
         const next = `<span class="mobile-tab-indicator" aria-hidden="true"></span>` + html + `
             <button type="button" class="mobile-tab mobile-tab--more${moreActive ? " is-active" : ""}" aria-label="More pages"${moreActive ? ' aria-current="page"' : ""}>
                 <span class="mobile-tab-icon mobile-tab-icon--more" aria-hidden="true"></span>
                 <span class="mobile-tab-label">More</span>
             </button>`;
 
-        // The sidebar changes a few times while a page loads (permissions,
-        // project links). Only rebuild the bar if the tabs actually changed,
-        // so it doesn't flicker on every page.
         if (next === lastBarHtml) return;
         lastBarHtml = next;
         bar.innerHTML = next;
@@ -182,17 +142,8 @@
         placeIndicator(bar.querySelector(".mobile-tab.is-active"), false);
     }
 
-    /* ---------- INDICATOR ----------
-       The active tab's glass pill is a single element that moves:
-       - Tap a tab: the pill glides to it. Pages are separate loads, so
-         when this page goes away we note where the pill is (even
-         mid-glide) and the next page picks it up from that exact spot
-         and finishes the glide. Works on every page with the tab bar,
-         including pages opened from the More sheet (pill glides to More).
-       - Slide a finger along the bar (see SLIDE below): the pill follows
-         your finger; let go on a tab to open it. */
     const PILL_KEY = "mobileTabPill";
-    let pillCarried = false; // the first placement on a page continues the last page's glide
+    let pillCarried = false;
 
     function pillEl() { return bar.querySelector(".mobile-tab-indicator"); }
 
@@ -216,8 +167,8 @@
             let from = null;
             try { from = JSON.parse(sessionStorage.getItem(PILL_KEY) || "null"); sessionStorage.removeItem(PILL_KEY); } catch (e) {}
             if (from && Date.now() - from.t < 4000 && !reduceMotion()) {
-                setPill(from.left, from.width, false);          // where the last page left it
-                requestAnimationFrame(() => setPill(tab.offsetLeft, tab.offsetWidth, true)); // glide on
+                setPill(from.left, from.width, false);
+                requestAnimationFrame(() => setPill(tab.offsetLeft, tab.offsetWidth, true));
                 return;
             }
         }
@@ -228,7 +179,6 @@
         return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     }
 
-    // Leaving the page: remember where the pill is right now (mid-glide too).
     function savePill() {
         const pill = pillEl();
         if (!pill || pill.style.opacity === "0") return;
@@ -239,9 +189,8 @@
             sessionStorage.setItem(PILL_KEY, JSON.stringify({ left: r.left - b.left - bar.clientLeft, width: r.width, t: Date.now() }));
         } catch (e) {}
     }
-    window.addEventListener("pageswap", savePill);  // before the page-change snapshot (newer browsers)
+    window.addEventListener("pageswap", savePill);
     window.addEventListener("pagehide", savePill);
-    // Came back via the back button from the browser's page cache: just sit on the active tab.
     window.addEventListener("pageshow", e => { if (e.persisted) placeIndicator(bar.querySelector(".mobile-tab.is-active"), false); });
 
     function markActive(tab) {
@@ -258,11 +207,6 @@
 
     window.addEventListener("resize", () => placeIndicator(bar.querySelector(".mobile-tab.is-active"), false));
 
-    /* ---------- LABEL CONTRAST ----------
-       The bar is clear glass, so its labels go white over dark content
-       (photos, dark cards, the blue hero) and dark over light content,
-       like iOS. Checks what's under three points of the bar when the
-       page scrolls (throttled) and toggles .on-dark. */
     function luminance(el) {
         for (; el && el !== document.documentElement; el = el.parentElement) {
             if (/^(IMG|VIDEO|CANVAS|PICTURE)$/.test(el.tagName)) return 0.35;
@@ -281,7 +225,7 @@
                 if (/url\(/.test(cs.backgroundImage)) return 0.35;
             }
         }
-        return 1; // page background is light
+        return 1;
     }
 
     function checkContrast() {
@@ -304,17 +248,11 @@
     }
     window.addEventListener("scroll", queueContrast, { passive: true });
     window.addEventListener("resize", queueContrast);
-    document.addEventListener("scroll", queueContrast, { passive: true, capture: true }); // inner scroll areas
+    document.addEventListener("scroll", queueContrast, { passive: true, capture: true });
     window.addEventListener("load", queueContrast);
     queueContrast();
 
-    /* ---------- SLIDE ----------
-       Press anywhere on the bar and slide sideways: the pill lifts and
-       follows your finger, the tab under it lights up, and letting go
-       opens that tab (letting go on More opens the More sheet; on the tab
-       you're already on, nothing happens). A plain tap still works as a
-       normal tap. */
-    let slide = null; // { x0, x, moved }
+    let slide = null;
 
     function tabs() { return [...bar.querySelectorAll(".mobile-tab")]; }
 
@@ -353,7 +291,6 @@
         const under = tabAt(x);
         tabs().forEach(t => t.classList.toggle("is-hover", t === under));
 
-        // Pill centered under the finger, kept inside the first/last tab.
         const list = tabs();
         const first = list[0], last = list[list.length - 1];
         const w = under.offsetWidth;
@@ -366,8 +303,8 @@
         if (!slide) return;
         const { moved, x } = slide;
         slide = null;
-        if (!moved) return; // plain tap: the normal click handles it
-        e.preventDefault();   // no click after a slide
+        if (!moved) return;
+        e.preventDefault();
         endSlide();
 
         const target = tabAt(x);
@@ -390,21 +327,6 @@
         endSlide();
         placeIndicator(bar.querySelector(".mobile-tab.is-active"), true);
     });
-
-    /* ===========================
-       MORE SHEET
-       Slides up from the bottom over a blurred (not darkened) page.
-       - Company pages: who you are, then every visible sidebar page that
-         isn't already on the tab bar as a list, grouped the same way the
-         sidebar groups them (Company docs, IT Tools...), then the
-         Customize tab bar link and the version.
-       - Project pages: the current project with a Switch button, the
-         project pages not on the tab bar as a list, then links back out to
-         the company side.
-       Built fresh on every open, so it always matches what nav-access.js
-       currently shows and the current ?id= hrefs.
-       Closes on: ✕, tapping the blurred area, Escape, swiping it down.
-    =========================== */
 
     function esc(str) {
         return String(str ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -436,16 +358,9 @@
         return link.getAttribute("target") === "_blank" ? ' target="_blank" rel="noopener"' : "";
     }
 
-    // "Version 1.0.1-RC-BETA": read from the sidebar footer so the menu
-    // always shows whatever the sidebar does.
-    // "Version x - Report Bug": the version text plus the sidebar's own
-    // Report Bug link (if the page has one).
     function versionHtml() {
         const el = sidebar.querySelector(".version");
         if (!el) return "";
-        // Every footer link (Release Notes, Report Bug), each keeping its
-        // own target — Release Notes stays in the portal, Report Bug opens Tally.
-        // "Get the App" is left out once you're already in the installed app.
         const inApp = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
         const links = Array.from(el.querySelectorAll("a[href]"))
             .filter(a => !(inApp && a.closest(".get-app-link")));
@@ -483,8 +398,6 @@
 
     const EXTERNAL = `<svg class="mobile-sheet-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"></path><path d="M20 4l-9 9"></path><path d="M18 14v6H4V6h6"></path></svg>`;
 
-    // One sidebar link as a list row (icon, label, badge, chevron).
-    // Subnav items have no icon of their own, so they borrow their group's.
     function linkRow(link, iconFrom) {
         const href = link.getAttribute("href") || "#";
         const active = baseName(href) === currentPage;
@@ -506,8 +419,6 @@
         </a>`;
     }
 
-    // "Install the app" row (js/install-app.js decides if it applies:
-    // phones only, and hidden once installed / running as the app).
     function installRow() {
         const show = !!(window.LeewardInstall && window.LeewardInstall.available());
         return `<button type="button" class="mobile-sheet-row mobile-sheet-row--install" data-install-app data-action="install"${show ? "" : " hidden"}>
@@ -523,8 +434,6 @@
         const groups = Array.isArray(profile?.workgroup) ? profile.workgroup.join(" · ") : (profile?.workgroup || "");
         const initials = (document.getElementById("brandInitials")?.textContent || name.split(/\s+/).map(w => w[0]).join("").slice(0, 2)).trim();
 
-        // Walk the sidebar in order: loose links collect into "Pages";
-        // each collapsible group (Company docs, IT Tools...) is its own section.
         const nav = sidebar.querySelector(".sidebar-nav") || sidebar;
         const sections = [];
         const loose = [];
@@ -563,18 +472,8 @@
             </div>`;
     }
 
-    /* ===========================
-       CUSTOMIZE (company tab bar)
-       Tap pages in the order you want them (up to 4); More always stays
-       last. Saved per device in localStorage. Only pages this person can
-       see are offered, and a saved page that later gets hidden by
-       permissions simply drops off the bar.
-    =========================== */
-
     let customDraft = [];
 
-    // Every page that can be a tab: visible sidebar links, in sidebar order,
-    // minus external sites (Company site opens a new tab).
     function customizablePages() {
         return [...sidebar.querySelectorAll("a.nav-item:not(.nav-parent), a.subnav-item")]
             .filter(a => isLinkVisible(a) && a.getAttribute("target") !== "_blank")
@@ -643,7 +542,6 @@
             .filter(a => isLinkVisible(a))
             .map(a => {
                 const page = baseName(a.dataset.navPage || a.getAttribute("href"));
-                // The schedule is desktop-only on phones (see project-timeline.html).
                 const extra = page === "project-timeline" ? `<span class="mobile-sheet-pill">Desktop</span>` : "";
                 return row(a.getAttribute("href") || "#", linkLabel(a), linkIconClass(a), extra);
             });
@@ -717,7 +615,6 @@
             if (i !== -1) customDraft.splice(i, 1);
             else if (customDraft.length < MAX_TABS) customDraft.push(page);
             else {
-                // Full: nudge instead of silently ignoring the tap.
                 const sub = sheet.querySelector(".mobile-sheet-head .mobile-sheet-sub");
                 if (sub) { sub.textContent = "4 tabs max. Tap one to remove it first."; sub.classList.add("is-warning"); }
                 return;
@@ -735,17 +632,10 @@
             closeSheet();
         } else if (action === "switch") {
             closeSheet();
-            // Let this tap finish first, or project-shell.js's "click outside
-            // closes it" handler would shut the dropdown right away.
             setTimeout(() => document.getElementById("projectSwitcherToggle")?.click(), 0);
         }
     });
 
-    /* ---------- Sheet height: half / full, drag the handle to resize ----------
-       Opens at half the screen and scrolls inside. Dragging the handle (or
-       the header) resizes it live; letting go snaps to half or full, and
-       dragging well below half closes it. Tapping the handle toggles
-       half <-> full. */
     let sheetMode = "half";
 
     function sheetHeights() {
@@ -761,11 +651,10 @@
         if (!animate) requestAnimationFrame(() => sheet.classList.remove("is-dragging"));
     }
 
-    let drag = null; // { startY, startH, moved }
+    let drag = null;
 
     sheet.addEventListener("touchstart", e => {
         if (!e.target.closest(".mobile-sheet-handle, .mobile-sheet-head")) return;
-        // Let buttons in the header (close, back, Switch) stay tappable.
         if (e.target.closest("button")) return;
         drag = { startY: e.touches[0].clientY, startH: sheet.getBoundingClientRect().height, moved: false };
         sheet.classList.add("is-dragging");
@@ -796,25 +685,14 @@
         else setSheetHeight(h > (half + full) / 2 ? "full" : "half", true);
     });
 
-    // Keyboard / mouse: clicking the handle also toggles half <-> full.
     sheet.addEventListener("click", e => {
         if (e.target.closest(".mobile-sheet-handle") && e.detail !== 0 && !("ontouchstart" in window)) {
             setSheetHeight(sheetMode === "half" ? "full" : "half", true);
         }
     });
 
-    // Rotating/resizing up past phone width while it's open: just close it.
     window.addEventListener("resize", () => { if (window.innerWidth > 768) closeSheet(); });
 
-    /* ===========================
-       SCROLL LOCK (phones)
-       While the More sheet, the notification panel, or any popup is open,
-       the page behind must not move. iPhone Safari ignores overflow:hidden
-       on <body> for touch scrolling, so the reliable way is to pin <body>
-       with position:fixed at the current scroll offset, then put the page
-       back exactly where it was on close. Scrolling INSIDE the sheet /
-       panel / popup still works (they're their own scroll areas).
-    =========================== */
     let lockedScrollY = null;
 
     function setScrollLocked(locked) {
@@ -859,9 +737,6 @@
     if (notifDropdown) lockObserver.observe(notifDropdown, { attributes: true, attributeFilter: ["class"] });
     window.addEventListener("resize", syncScrollLock);
 
-    // Re-render when the sidebar changes (nav-access.js hiding items after
-    // permissions load, project-shell.js filling in ?id= hrefs). Debounced so
-    // a burst of changes only rebuilds once.
     let pending = null;
     const observer = new MutationObserver(() => {
         clearTimeout(pending);

@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css?v=20261117b">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -144,7 +142,6 @@
 
 
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -445,8 +442,6 @@
 
 <main class="main-content pg-main">
 
-    <!-- Projects page — glass cards (2026-11-17, "Projects page — card
-         redesign" board). Old hero banner + stat tiles + list view removed. -->
     <div class="pg-head">
         <div>
             <h1 class="pg-title">Projects</h1>
@@ -502,10 +497,6 @@
 
 </main>
 
-<!-- Quick status/tracking edit — separate from the 10-step onboarding
-     wizard on purpose: status, PM, value, progress, and due date are things
-     a PM updates often and shouldn't have to click through the whole
-     wizard for. Opened from the status badge on a card/row. -->
 <div class="popup-overlay hidden" id="projectQuickEditOverlay">
     <div class="popup">
         <h2>Update project status</h2>
@@ -524,9 +515,6 @@
                 </select>
             </label>
 
-            <!-- 2026-11-16: status only. PM → Project Members, contract → onboarding
-                 (+ VPOs), progress + due date → calculated from the Project Timeline. -->
-
             <p class="auth-message" id="projectQuickEditMessage"></p>
 
         </form>
@@ -539,9 +527,6 @@
 </div>
 
 
-<!-- New / Edit Project Wizard — 10 skippable sections, back/next, and a
-     Save & Finish Later option so nothing typed is lost if it's closed
-     early. projects-page.js drives all the step content and state. -->
 <div class="popup-overlay hidden" id="projectWizardModalOverlay">
     <div class="popup workbook-popup project-wizard-popup">
 
@@ -579,7 +564,6 @@
 </div>
 
 
-<!-- Delete Project Confirmation -->
 <div class="popup-overlay hidden" id="deleteProjectConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -614,10 +598,6 @@
 
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -658,7 +638,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="/js/paint-cache.js"></script>
@@ -681,8 +660,6 @@
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
 
-<!-- New dashboard card scripts — none of the files above were modified.
-     dashboard-shared.js must load first; the rest can be in any order. -->
 <script src="/js/dashboard/dashboard.js"></script>
 <script src="/js/dashboard/task.js"></script>
 <script src="/js/dashboard/quicklinks.js"></script>
@@ -692,7 +669,6 @@
 <script src="/js/dashboard/calendar-card.js"></script>
 <script src="/js/dashboard/contact-card.js"></script>
 
-<!-- Project Overview grid + New Project Onboard wizard -->
 <script src="/js/project-fields.js"></script>
 <script src="/js/project-metrics.js"></script>
 <script src="/js/projects-page.js"></script>
@@ -702,11 +678,6 @@
 
 
 <script>
-
-
-/* ===========================
-   SIGN OUT -- MOVED TO ITS OWN FILE
-=========================== */
 
 
 const signOutButton =
@@ -738,11 +709,6 @@ if (signOutButton) {
 
 
 
-/* ===========================
-   ELEMENTS -
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
@@ -764,11 +730,6 @@ const brandInitials =
 
 
 
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
-
-
 function updateStaffName(profile) {
 
 
@@ -783,9 +744,6 @@ function updateStaffName(profile) {
 
 
 
-
-    // Update only the text
-    // so the bell does not disappear
 
     if (userNameElement) {
 
@@ -886,11 +844,6 @@ function updateStaffName(profile) {
 
 
 
-/* ===========================
-   NAV ACCESS
-=========================== */
-
-
 function updateNavAccess(profile) {
 
 
@@ -921,8 +874,6 @@ function updateNavAccess(profile) {
         document.getElementById("payrollToolsNavItem");
 
 
-    // Payroll Tools is visible to the Office and Accounting
-    // workgroups only (see permissions matrix).
     const shouldShowPayrollTools =
         window.isSupabaseUserInGroup
 
@@ -952,11 +903,6 @@ function updateNavAccess(profile) {
 
 
 
-
-
-/* ===========================
-   LOAD PROFILE
-=========================== */
 
 
 const storedProfile =
@@ -1017,10 +963,6 @@ window.addEventListener("DOMContentLoaded", function() {
 
 
     }
-
-
-    // Notifications are now handled by the shared notifications.js
-    // (loaded via <script src> below), which self-initializes.
 
 
 });

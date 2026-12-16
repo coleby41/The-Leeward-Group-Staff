@@ -1,50 +1,3 @@
--- ============================================================================
--- supabase-project-accounts-contacts-schema.sql
---
--- Adds the data model behind the new "Accounts / Contacts" project page:
---   1. project_contacts          — people (Property Owner, General
---      Contractor, Project Point of Contact, Utilities, Trash/Porta
---      Potties, County/City Office, or a free-form "Other" contact).
---      Backs both the six quick-access cards and the "All Contacts" tab.
---   2. project_organizations     — companies/agencies tied to the project
---      (GC's company, a subcontractor, a vendor, a utility company, a
---      government agency, etc). Backs the "Organizations" tab. Separate
---      from the existing vendor/Companies system (companies.js) on
---      purpose — that's an org-wide vendor directory; this is a light,
---      project-scoped reference list, same relationship project_files has
---      to the org-wide document system.
---   3. project_utility_accounts  — individual utility accounts (electric,
---      water, gas, trash, internet, ...), each with a provider/account
---      number. Backs the "Utility Accounts" tab. Distinct from the
---      Utilities Account Info wizard step on Project Details (which is
---      just two fixed fields, electric + water) — this is an open-ended
---      list, so a project with 4 utility accounts isn't squeezed into 2.
---   4. project_gov_offices       — government/permitting offices (Building
---      Dept, Fire Marshal, Health Dept, ...) beyond the single County/City
---      Office wizard field. Backs the "Government / Offices" tab.
---
--- All four follow the same "uploader/creator or project leadership can
--- edit/delete, any project member can add" shape as project_files
--- (supabase-project-files-schema.sql) — see project_files_update_owner_or_
--- leadership for the precedent.
---
--- PREREQUISITE: run this only after the full security re-architecture is
--- live (supabase-auth-rearchitecture-schema.sql + supabase-project-
--- members-backfill.sql + supabase-rls-lockdown.sql). This file calls
--- current_staff_id(), is_project_member(), and project_role() directly.
---
--- Every `create policy` below is preceded by `drop policy if exists` —
--- learned the hard way on supabase-project-dashboard-schema.sql, where
--- skipping that made the file impossible to safely re-run after a partial
--- failure (see ROLLOUT-RUNBOOK.md / the project doc for that bug). Safe to
--- run this file more than once.
--- ============================================================================
-
-
--- ============================================================================
--- 1. project_contacts
--- ============================================================================
-
 create table if not exists public.project_contacts (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -75,7 +28,6 @@ create policy "project_contacts_select_authenticated"
   on public.project_contacts for select
   to authenticated
   using (true);
-  -- 2026-08-31: widened — see supabase-open-project-access-to-all-staff.sql.
 
 drop policy if exists "project_contacts_insert_members" on public.project_contacts;
 create policy "project_contacts_insert_authenticated"
@@ -83,9 +35,6 @@ create policy "project_contacts_insert_authenticated"
   to authenticated
   with check (true);
 
--- 2026-08-31: update/delete widened from "creator or project leadership" to
--- any authenticated staff member. See
--- supabase-flatten-project-permissions-to-all-staff.sql.
 drop policy if exists "project_contacts_update_owner_or_leadership" on public.project_contacts;
 create policy "project_contacts_update_authenticated"
   on public.project_contacts for update
@@ -138,10 +87,6 @@ create trigger project_contacts_set_updated_at
   for each row execute function public.set_project_contacts_updated_at();
 
 
--- ============================================================================
--- 2. project_organizations
--- ============================================================================
-
 create table if not exists public.project_organizations (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -171,7 +116,6 @@ create policy "project_organizations_select_authenticated"
   on public.project_organizations for select
   to authenticated
   using (true);
-  -- 2026-08-31: widened — see supabase-open-project-access-to-all-staff.sql.
 
 drop policy if exists "project_organizations_insert_members" on public.project_organizations;
 create policy "project_organizations_insert_authenticated"
@@ -179,7 +123,6 @@ create policy "project_organizations_insert_authenticated"
   to authenticated
   with check (true);
 
--- 2026-08-31: widened — see supabase-flatten-project-permissions-to-all-staff.sql.
 drop policy if exists "project_organizations_update_owner_or_leadership" on public.project_organizations;
 create policy "project_organizations_update_authenticated"
   on public.project_organizations for update
@@ -232,10 +175,6 @@ create trigger project_organizations_set_updated_at
   for each row execute function public.set_project_organizations_updated_at();
 
 
--- ============================================================================
--- 3. project_utility_accounts
--- ============================================================================
-
 create table if not exists public.project_utility_accounts (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -262,7 +201,6 @@ create policy "project_utility_accounts_select_authenticated"
   on public.project_utility_accounts for select
   to authenticated
   using (true);
-  -- 2026-08-31: widened — see supabase-open-project-access-to-all-staff.sql.
 
 drop policy if exists "project_utility_accounts_insert_members" on public.project_utility_accounts;
 create policy "project_utility_accounts_insert_authenticated"
@@ -270,7 +208,6 @@ create policy "project_utility_accounts_insert_authenticated"
   to authenticated
   with check (true);
 
--- 2026-08-31: widened — see supabase-flatten-project-permissions-to-all-staff.sql.
 drop policy if exists "project_utility_accounts_update_owner_or_leadership" on public.project_utility_accounts;
 create policy "project_utility_accounts_update_authenticated"
   on public.project_utility_accounts for update
@@ -323,10 +260,6 @@ create trigger project_utility_accounts_set_updated_at
   for each row execute function public.set_project_utility_accounts_updated_at();
 
 
--- ============================================================================
--- 4. project_gov_offices
--- ============================================================================
-
 create table if not exists public.project_gov_offices (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -354,7 +287,6 @@ create policy "project_gov_offices_select_authenticated"
   on public.project_gov_offices for select
   to authenticated
   using (true);
-  -- 2026-08-31: widened — see supabase-open-project-access-to-all-staff.sql.
 
 drop policy if exists "project_gov_offices_insert_members" on public.project_gov_offices;
 create policy "project_gov_offices_insert_authenticated"
@@ -362,7 +294,6 @@ create policy "project_gov_offices_insert_authenticated"
   to authenticated
   with check (true);
 
--- 2026-08-31: widened — see supabase-flatten-project-permissions-to-all-staff.sql.
 drop policy if exists "project_gov_offices_update_owner_or_leadership" on public.project_gov_offices;
 create policy "project_gov_offices_update_authenticated"
   on public.project_gov_offices for update
@@ -414,11 +345,3 @@ create trigger project_gov_offices_set_updated_at
   before update on public.project_gov_offices
   for each row execute function public.set_project_gov_offices_updated_at();
 
-
--- ============================================================================
--- Done. Sanity checks to run after this migration:
---   select count(*) from public.project_contacts;           -- 0 on a fresh install
---   select count(*) from public.project_organizations;      -- 0 on a fresh install
---   select count(*) from public.project_utility_accounts;   -- 0 on a fresh install
---   select count(*) from public.project_gov_offices;        -- 0 on a fresh install
--- ============================================================================

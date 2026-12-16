@@ -1,24 +1,3 @@
-/* ===========================
-   HEADER MENU — "Hi, name" pill + account menu (Coleby, 2026-12-04)
-
-   Loaded on every page with the bell by js/notifications.js. Rebuilds the
-   header's user pill and bell dropdown from the markup every page already
-   has, so no page needs an HTML edit:
-
-     pill:  [photo/initials] Hi, Jordan Reed [2] [v]
-     menu:  Hi, Jordan Reed / View your profile  -> Account settings
-            Notifications [2]  (opens the list right here)
-            Help Center
-            Change Password
-            Sign Out
-
-   Existing pieces are MOVED, not copied, so everything already wired to
-   them keeps working: #headerUserName (pages set the name), .notification-count
-   (notifications.js / paint-cache.js set the number), #notificationList and
-   .mark-read-btn (notifications.js), #changePasswordBtn (change-password.js),
-   #signOutButton (each page), #notificationBell (script.js opens/closes the
-   menu with it; it's hidden and clicked for you).
-=========================== */
 (function () {
     const CHEV_DOWN = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
     const CHEV_RIGHT = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
@@ -45,10 +24,8 @@
         if (!pill || !wrapper || !bell || !dropdown || !nameEl || pill.classList.contains("hm-ready")) return;
         pill.classList.add("hm-ready");
 
-        // Top-left tile: hidden (your photo is in the pill now).
         document.getElementById("brandInitials")?.classList.add("hm-logo");
 
-        /* ---- the pill ---- */
         const toggle = document.createElement("button");
         toggle.type = "button";
         toggle.className = "hm-toggle";
@@ -65,10 +42,8 @@
         bell.classList.add("hm-hidden-bell");
         bell.setAttribute("tabindex", "-1");
         bell.setAttribute("aria-hidden", "true");
-        // script.js opens/closes the menu (and notifications.js refreshes it) on a bell click.
         toggle.addEventListener("click", (e) => { e.stopPropagation(); bell.click(); });
 
-        /* ---- the menu ---- */
         dropdown.classList.add("hm-menu");
         dropdown.setAttribute("role", "menu");
         const header = dropdown.querySelector(".notification-header");
@@ -132,13 +107,11 @@
 
         const rule = () => { const d = document.createElement("div"); d.className = "hm-rule"; return d; };
         const sec = document.createElement("div");
-        sec.className = "hm-sec"; // "Account" label; shown on phone only
+        sec.className = "hm-sec";
         sec.textContent = "Account";
         dropdown.replaceChildren(profile, notif, rule(), sec, ...items, ...(signOut ? [rule(), signOut] : []));
-        // Anything else that was in the old menu (the old blue banner, header, footer) is gone.
         header?.remove(); oldFooter?.remove();
 
-        /* ---- keep things in step ---- */
         const syncName = () => {
             const name = nameEl.textContent.trim() || "Staff";
             document.querySelectorAll(".hm-hi").forEach((el) => { el.textContent = `Hi, ${name}`; });
@@ -170,11 +143,9 @@
             if (e.key === "Escape" && dropdown.classList.contains("active")) { dropdown.classList.remove("active"); toggle.focus(); }
         });
 
-        try { const cached = localStorage.getItem("staffAvatarUrl"); if (cached) window.LeewardHeaderMenu.setPhoto(cached); } catch (_) { /* fine */ }
+        try { const cached = localStorage.getItem("staffAvatarUrl"); if (cached) window.LeewardHeaderMenu.setPhoto(cached); } catch (_) {  }
     }
 
-    // Your status dot on your photo (Staff Directory, 2026-12-04): green while
-    // the portal is open, red with a line during Do not disturb.
     let myStatus = "on";
     function paintStatus() {
         document.querySelectorAll(".hm-dot").forEach((d) => { d.className = d.className.replace(/\bhm-dot--(on|dnd|idle|off)\b/g, "").trim() + ` hm-dot--${myStatus}`; });
@@ -184,15 +155,13 @@
         const me = window.currentSupabaseProfile;
         if (!window.supabaseClient || !me) { if (attempt < 25) setTimeout(() => loadStatus(attempt + 1), 200); return; }
         const { data, error } = await window.supabaseClient.from("staff_presence").select("dnd_until").eq("staff_id", me.id).maybeSingle();
-        if (error) return; // not set up yet: stays green
+        if (error) return;
         myStatus = data?.dnd_until && new Date(data.dnd_until).getTime() > Date.now() ? "dnd" : "on";
         paintStatus();
     }
 
     window.LeewardHeaderMenu = {
-        // js/staff-directory.js calls this when you turn Do not disturb on or off.
         setStatus(key) { myStatus = key === "dnd" ? "dnd" : "on"; paintStatus(); },
-        // js/account-avatar.js calls this with your photo's URL ("" = initials).
         setPhoto(url) {
             const name = document.getElementById("headerUserName")?.textContent || "";
             document.querySelectorAll(".hm-avatar").forEach((el) => {
@@ -209,7 +178,6 @@
         },
     };
 
-    // Sidebar: "Staff Directory" under Vendors on every page (2026-12-04).
     function addDirectoryLink() {
         const sidebar = document.querySelector(".sidebar");
         if (!sidebar || sidebar.querySelector('a[href="/pages/staff-directory.html"]')) return;

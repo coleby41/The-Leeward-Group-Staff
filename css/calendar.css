@@ -1,14 +1,8 @@
-/* ============================================================================
-   Staff Calendar (pages/calendar.html, js/calendar-page.js) — 2026-11-20
-   Bold corporate + light glass. Light only, flat colors, no all-caps.
-============================================================================ */
-
 .cal-page { padding-bottom: 40px; }
 .cal-page .nc-back-link { display: inline-block; margin-bottom: 8px; }
 
 .cal-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 22px; align-items: start; }
 
-/* ---------- left panel ---------- */
 .cal-panel { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 22px; }
 .cal-create {
   display: inline-flex; align-items: center; gap: 10px; align-self: flex-start;
@@ -54,7 +48,6 @@
 .cal-check--all { font-weight: 700; border-bottom: 1px solid #dce2e8; margin-bottom: 4px; padding-bottom: 8px; }
 .cal-check--all input { position: static; opacity: 1; pointer-events: auto; width: 16px; height: 16px; accent-color: #14263a; margin: 0; }
 
-/* ---------- main ---------- */
 .cal-main {
   background: rgba(255, 255, 255, .78); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(20, 38, 58, .08); border-radius: 18px; padding: 16px 18px 18px;
@@ -83,7 +76,6 @@
 
 .cal-empty { color: #5f6e7d; padding: 40px 0; text-align: center; }
 
-/* chips + blocks */
 .cal-chip, .cal-block, .cal-arow { font-family: inherit; cursor: pointer; text-align: left; }
 .cal-chip {
   display: block; width: 100%; border: 0; border-radius: 6px; padding: 3px 7px; margin-top: 2px;
@@ -94,7 +86,6 @@
 .cal-chip.is-pending, .cal-block.is-pending { background: #fff; color: var(--c); outline: 2px dashed var(--c); outline-offset: -2px; }
 .cal-chip.is-faded, .cal-block.is-faded { opacity: .55; }
 
-/* month */
 .cal-mhead, .cal-mgrid { display: grid; grid-template-columns: repeat(var(--cols, 7), minmax(0, 1fr)); }
 .cal-mhead span { font-size: 12px; font-weight: 700; color: #5f6e7d; padding: 6px 8px; }
 .cal-mgrid { border-top: 1px solid #dce2e8; border-left: 1px solid #dce2e8; }
@@ -106,7 +97,6 @@
 .cal-more { border: 0; background: none; color: #5f6e7d; font: 700 12px/1 inherit; font-family: inherit; padding: 4px 6px; cursor: pointer; }
 .cal-more:hover { color: #085c98; }
 
-/* week / day */
 .cal-grid { --gutter: 56px; }
 .cal-grid-head, .cal-grid-allday { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); }
 .cal-dhead { border: 0; background: none; font-family: inherit; padding: 6px 0 8px; cursor: pointer; color: #14263a; display: flex; flex-direction: column; align-items: center; gap: 2px; }
@@ -136,7 +126,6 @@
 .cal-now { position: absolute; left: -1px; right: 0; height: 2px; background: #e11d2a; z-index: 2; pointer-events: none; }
 .cal-now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 999px; background: #e11d2a; }
 
-/* agenda */
 .cal-aday { display: grid; grid-template-columns: 130px 1fr; gap: 14px; padding: 12px 0; border-bottom: 1px solid #dce2e8; }
 .cal-aday h3 { margin: 6px 0 0; font-size: 14px; font-weight: 800; color: #14263a; }
 .cal-aday.is-today h3 { color: #085c98; }
@@ -150,7 +139,6 @@
 .cal-arow-title em { font-style: normal; font-size: 11px; color: #085c98; border: 1px dashed #085c98; border-radius: 999px; padding: 1px 7px; align-self: flex-start; }
 .cal-arow-title small { font-weight: 500; color: #5f6e7d; font-size: 12px; }
 
-/* ---------- popups: light glass ---------- */
 .cal-pop-overlay {
   position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center; padding: 18px;
   background: rgba(240, 244, 248, .45); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
@@ -262,11 +250,9 @@
 .cal-help-notes { margin: 0; padding-left: 18px; font-size: 13px; color: #5f6e7d; }
 .cal-help-notes li { margin: 4px 0; }
 
-/* Home: "Calender For You ›" link */
 .hm-cal-head-link { color: inherit; text-decoration: none; }
 .hm-cal-head-link:hover { color: #085c98; }
 
-/* ---------- phone ---------- */
 #calPanelScrim { display: none; }
 @media (max-width: 760px) {
   .cal-layout { grid-template-columns: 1fr; }
@@ -301,25 +287,21 @@
 }
 @media (min-width: 761px) { .cal-fab { display: none; } }
 
-/* ---------- Settings: its own page (pages/calendar-settings.html) ---------- */
 .cal-set-head { margin-bottom: 18px; }
 .cal-set-back { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; }
 .cal-set-head h1 { margin: 6px 0 0; font-size: 28px; font-weight: 800; color: #14263a; }
-/* Centered on the page (not hugging the left), 2026-11-20. */
 .cal-settings-page { max-width: 1080px; margin: 0 auto; }
 .cal-set-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; }
 .cal-set-nav { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 2px; border-left: 2px solid #14263a; padding-left: 4px; }
 .cal-set-nav a { color: #14263a; text-decoration: none; font-weight: 700; font-size: 14px; padding: 8px 12px; border-radius: 8px; }
 .cal-set-nav a:hover { background: rgba(8, 92, 152, .08); color: #085c98; }
 .cal-set-nav .cal-text-btn { padding: 8px 12px; margin-top: 8px; }
-/* No cards: sections sit right on the page, split by the navy rule. */
 .cal-set-body { display: flex; flex-direction: column; }
 .cal-set-card { margin: 0; padding: 0 0 30px; scroll-margin-top: 90px; }
 .cal-set-card:last-child { border-bottom: 0; padding-bottom: 4px; }
 .cal-set-card > h3 { font-size: 16px; }
 .cal-set-card .cal-form { gap: 12px; }
 
-/* Settings › Colors */
 .cal-colors { list-style: none; margin: 8px 0 0; padding: 0; }
 .cal-colors li { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid rgba(20, 38, 58, .06); }
 .cal-colors li:last-child { border-bottom: 0; }
@@ -350,12 +332,10 @@
 
 .cal-icon-link { display: inline-grid; place-items: center; text-decoration: none; }
 
-/* Not done and past due: shown on today (js/calendar-page.js dueItem) */
 .cal-chip.is-overdue { box-shadow: inset 3px 0 0 #e11d2a; }
 .cal-chip.is-overdue b:first-child { font-weight: 800; }
 .cal-arow.is-overdue .cal-arow-title small { color: #e11d2a; font-weight: 700; }
 
-/* ---------- Drag and drop (js/calendar-page.js wireDrag) ---------- */
 .is-draggable { cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .is-dragging { opacity: .35; }
 body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
@@ -372,7 +352,6 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; -webkit-us
 .cal-col.is-drop { background-color: rgba(8, 92, 152, .05); }
 .cal-mini-grid button.is-drop { background: #085c98; color: #fff; }
 
-/* Settings rows: label on the left, control on the right; saves on change. */
 .cal-set-head #setSaved { margin-top: 4px; }
 .cal-set-rows { display: flex; flex-direction: column; }
 .cal-set-row {
@@ -406,8 +385,6 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; -webkit-us
   .cal-set-row select { max-width: 100%; }
 }
 
-/* ---------- 2026-11-30: pinned "Back to Home", Create menu, your own calendars ---------- */
-/* Plain link, pinned at the far top-left right under the top nav; never moves. */
 .cal-page .cal-home-link {
   position: fixed; top: calc(var(--header-height, 74px) + 12px); left: 18px; z-index: 60;
   display: inline-block; margin: 0; padding: 4px 6px;
@@ -457,7 +434,6 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; -webkit-us
   .cal-panel { top: 0; position: fixed; }
 }
 @media (max-width: 760px) {
-  /* Phones: the calendar scrolls under it, so give it a strip of page color. */
   .cal-page .cal-home-link { left: 0; right: 0; top: var(--header-height, 74px); padding: 10px 18px; border-radius: 0; background: #f2f4f7; }
   .cal-page .cal-home-link:hover { background: #f2f4f7; }
 }

@@ -1,34 +1,3 @@
-// Contract Builder — staff actions (Coleby, 2026-11-19). Called from the
-// project's Accounts page with the signed-in staff member's session.
-//
-//   { action: "prefill", project_id, company_id }
-//       everything the Generate contract popup shows: vendor info + contacts,
-//       project info, the awarded bid (amount, scope, proposal), the Project
-//       Manager, W-9 status, PDFs to pick the plans from, and the saved draft.
-//   { action: "save", project_id, company_id, fields }
-//       saves the popup's choices, builds the PDF and returns a short-lived
-//       preview link + what's still missing. status: not_completed | ready
-//   { action: "send", project_id, company_id }
-//       builds the final contract from the saved choices (refused while
-//       anything is missing), files it in Project Files › Contracts &
-//       Procurement › Vendors and makes it the vendor's contract to sign in
-//       the Vendor Portal (initials on every page + signature).
-//   { action: "gc_sign", project_id, company_id, initials, title?, signature_png, agree }
-//       the project's Project Manager signs for Leeward after the vendor:
-//       initials on every page, signature, and the agreement date.
-//   { action: "request_proposal", project_id, company_id, poc_contact_id? }
-//       Exhibit E is missing: emails the vendor's point of contact (their
-//       Vendor Portal login; else the account holder) a sign-in link to
-//       upload their proposal on the project page. Asking again = a reminder
-//       (manual only). The upload lands in Exhibit E (vendor-api save_proposal).
-//       Needs sql/supabase-proposal-request.sql.  (2026-12-11)
-//
-// fields: { scope, amount, retainage, poc_contact_id, safety_contact_id,
-//           sov_file_id, plans_file_id, proposal_file_id }
-//
-// Needs sql/supabase-contract-builder-setup.sql.
-// Deploy:  supabase functions deploy contract-builder
-
 import { CORS_HEADERS, isValidEmail, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { createLoginLink, lang, normalizeEmail, notifyStaff, STAFF_PORTAL_URL, TEAM_INVITE_LINK_HOURS } from "../_shared/vendor-common.ts";
 import { renderProposalRequestEmail } from "../_shared/bid-email.ts";
@@ -46,14 +15,12 @@ const CATEGORY = "contracts_procurement";
 const SUBFOLDER = "vendors";
 const LINK_SECONDS = 60 * 10;
 const MAX_SIGNATURE_BYTES = 300 * 1024;
-// Where the plans usually live (offered first in the plans picker).
 const PLAN_FOLDERS = ["design_engineering", "permits_inspections"];
 
 const fail = (error: string, status = 400, extra: Row = {}) => json({ ok: false, error, ...extra }, status);
 const clean = (v: unknown, max = 300) => { const s = String(v ?? "").trim(); return s ? s.slice(0, max) : ""; };
 const isUuid = (v: unknown) => /^[0-9a-f-]{36}$/i.test(String(v || ""));
 
-// Any active staff member (same as uploading a contract on the Accounts page).
 async function requireStaff(req: Request, admin: Row) {
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return { error: fail("Please sign in again.", 401) };
@@ -63,9 +30,6 @@ async function requireStaff(req: Request, admin: Row) {
   if (!staff || staff.active === false) return { error: fail("This account can't do that.", 403) };
   return { staff, authUserId: userData.user.id as string };
 }
-
-// ---------------------------------------------------------------------------
-// Loading
 
 async function loadAll(admin: Row, projectId: string, companyId: number) {
   const [projectRes, companyRes, contactsRes, contractRes, pkgsRes, membersRes] = await Promise.all([
@@ -80,7 +44,6 @@ async function loadAll(admin: Row, projectId: string, companyId: number) {
   const project = projectRes.data, company = companyRes.data;
   if (!project || !company) return null;
 
-  // The awarded bid on this project (newest).
   let award: Row = null;
   const pkgIds = (pkgsRes.data || []).map((p: Row) => p.id);
   if (pkgIds.length) {
@@ -96,14 +59,12 @@ async function loadAll(admin: Row, projectId: string, companyId: number) {
     }
   }
 
-  // The vendor's contract PO + schedule of values (2026-12-06). When there is
-  // one, Exhibit B is generated from it, and only once the vendor accepted it.
   let sov: Row = null;
   {
     const { data: pos, error } = await admin.from("purchase_orders").select("*")
       .eq("project_id", projectId).eq("company_id", companyId).eq("kind", "contract").neq("status", "void")
       .order("created_at", { ascending: false }).limit(1);
-    if (error && !/purchase_orders/.test(error.message || "")) throw error;   // table not set up yet: old behavior
+    if (error && !/purchase_orders/.test(error.message || "")) throw error;
     const po = (pos || [])[0];
     if (po) {
       const [lr, cr] = await Promise.all([
@@ -116,7 +77,6 @@ async function loadAll(admin: Row, projectId: string, companyId: number) {
     }
   }
 
-  // Project Manager(s): Project Members with the Project Manager role.
   const pmAuthIds = (membersRes.data || []).map((m: Row) => m.user_id);
   let pms: Row[] = [];
   if (pmAuthIds.length) {
@@ -135,14 +95,11 @@ function vendorLegalName(c: Row): string {
 
 function contactName(c: Row | undefined): string { return c ? clean(c.Name) : ""; }
 
-// Fields as saved, with the awarded bid's scope / amount as defaults.
 function effectiveFields(all: Row, fields: Row) {
   const f = fields || {};
   const awardAmount = all.award?.amount;
   return {
     scope: clean(f.scope ?? all.award?.scope ?? "", 2000),
-    // "Whatever is approved": the awarded bid. Staff type it only when the
-    // vendor wasn't awarded through a bid invite.
     amount: awardAmount != null ? awardAmount : (f.amount === "" || f.amount == null ? null : Number(f.amount)),
     amount_from_bid: awardAmount != null,
     retainage: f.retainage === "" || f.retainage == null ? null : Number(f.retainage),
@@ -154,7 +111,6 @@ function effectiveFields(all: Row, fields: Row) {
   };
 }
 
-// What's still needed before the contract can be sent.
 function missingList(all: Row, fx: Row): string[] {
   const p = all.project, c = all.company;
   const poc = all.contacts.find((x: Row) => String(x.id) === String(fx.poc_contact_id));
@@ -176,7 +132,6 @@ function missingList(all: Row, fx: Row): string[] {
   need(fx.retainage != null && fx.retainage >= 0 && fx.retainage <= 100, "Retainage %");
   need(all.pms.length, "Project Manager (Project Members) — they sign for Leeward");
   if (all.sov) {
-    // Generated from the PO's schedule of values -- the vendor has to accept it first.
     if (!["active", "closed"].includes(all.sov.po.status)) m.push(`Exhibit B — the vendor hasn't accepted the schedule of values yet (${all.sov.po.po_number})`);
     else {
       const total = sovExhibit(all).total;
@@ -210,7 +165,7 @@ function contractData(all: Row, fx: Row): ContractData {
 }
 
 function kindOf(name: string, bytes: Uint8Array): ExhibitFile["kind"] | null {
-  if (bytes[0] === 0x25 && bytes[1] === 0x50) return "pdf";                 // %P
+  if (bytes[0] === 0x25 && bytes[1] === 0x50) return "pdf";
   if (bytes[0] === 0x89 && bytes[1] === 0x50) return "png";
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return "jpg";
   if (/\.pdf$/i.test(name)) return "pdf";
@@ -234,8 +189,6 @@ async function projectFile(admin: Row, projectId: string, id: string | null): Pr
   return { name: f.file_name, file: { bytes, kind } };
 }
 
-// Exhibit B data from the PO's SOV lines: groups (scope × building type) with
-// their draws per building, retention per draw, the Retention draw and totals.
 function sovExhibit(all: Row): SovExhibit {
   const { po, lines, changes } = all.sov;
   const chg = new Map<string, number>();
@@ -277,7 +230,6 @@ function sovExhibit(all: Row): SovExhibit {
   };
 }
 
-// Builds the PDF. Missing exhibits become a "MISSING" page in a preview.
 async function build(admin: Row, all: Row, fx: Row) {
   const pid = all.project.id;
   const exhibit = async (letter: string, name: string, id: string | null, missingText: string, firstPageOnly = false): Promise<Exhibit> => {
@@ -327,20 +279,15 @@ async function upsertContract(admin: Row, all: Row, patch: Row) {
   return data;
 }
 
-// ---------------------------------------------------------------------------
-// Actions
-
 async function prefill(admin: Row, all: Row) {
   const fx = effectiveFields(all, all.contract?.builder);
   const pid = all.project.id;
-  // PDFs to pick the plans from (plans folders first) and the proposal/SOV names.
   const { data: files, error } = await admin.from("project_files")
     .select("id, file_name, category, subfolder, created_at")
     .eq("project_id", pid).ilike("file_name", "%.pdf").order("created_at", { ascending: false }).limit(300);
   if (error) throw error;
   const plans = (files || []).sort((a: Row, b: Row) => Number(!PLAN_FOLDERS.includes(a.category)) - Number(!PLAN_FOLDERS.includes(b.category)));
   const nameOf = (id: string | null) => (id ? (files || []).find((f: Row) => f.id === id)?.file_name || null : null);
-  // Suggest a plans file when none is picked yet: a PDF in a plans folder whose name says plans/permit.
   if (!fx.plans_file_id) {
     const guess = plans.find((f: Row) => PLAN_FOLDERS.includes(f.category) && /plan|permit|cover|set|drawing/i.test(f.file_name));
     if (guess) fx.plans_file_id = guess.id;
@@ -365,12 +312,10 @@ async function prefill(admin: Row, all: Row) {
     pm: all.pms.length ? { names: all.pms.map((s: Row) => s.full_name || s.username) } : null,
     plan_files: plans.map((f: Row) => ({ id: f.id, name: f.file_name, folder: f.category })),
     fields: { ...fx, sov_file_name: nameOf(fx.sov_file_id), proposal_file_name: nameOf(fx.proposal_file_id) },
-    // Exhibit B from the PO's schedule of values (2026-12-06), when there is one.
     sov_po: all.sov ? { id: all.sov.po.id, po_number: all.sov.po.po_number, status: all.sov.po.status,
       accepted: ["active", "closed"].includes(all.sov.po.status), total: sovExhibit(all).total } : null,
     missing,
     status: k?.builder_status || null,
-    // Request proposal (2026-12-11): when it was asked for, and how often.
     proposal_request: k?.proposal_requested_at ? {
       requested_at: k.proposal_requested_at, reminded_at: k.proposal_reminded_at || k.proposal_requested_at,
       count: k.proposal_request_count || 1, by: k.proposal_requested_by_name || null, to: k.proposal_requested_to || null,
@@ -398,14 +343,12 @@ async function save(admin: Row, all: Row, body: Row, staff: Row) {
   const fx = effectiveFields(all, saved);
   const missing = missingList(all, fx);
   const { bytes, problems } = await build(admin, all, fx);
-  // Files that were picked but couldn't be used (missing ones are already listed).
   const readErrors = problems.filter((p) => /couldn't|isn't in this project|has to be/.test(p));
   const allMissing = [...missing, ...readErrors];
   const path = `${all.project.id}/${CATEGORY}/${SUBFOLDER}/drafts/contract-draft-${all.company.id}.pdf`;
   const { error: upError } = await admin.storage.from(DOCS_BUCKET).upload(path, bytes, { contentType: "application/pdf", upsert: true });
   if (upError) throw upError;
   const status = allMissing.length ? "not_completed" : "ready";
-  // A contract that was already sent keeps builder_status "sent" until it's sent again.
   const keepSent = all.contract?.builder_status === "sent" && all.contract?.file_id;
   await upsertContract(admin, all, {
     builder: saved, builder_status: keepSent ? "sent" : status, builder_missing: allMissing,
@@ -515,17 +458,12 @@ async function gcSign(admin: Row, all: Row, body: Row, staff: Row, authUserId: s
   return json({ ok: true, file_id: fileRow.id });
 }
 
-// ---------------------------------------------------------------------------
-// Request proposal (Exhibit E), 2026-12-11
-
 async function requestProposal(admin: Row, all: Row, body: Row, staff: Row) {
   const k = all.contract;
   if (k?.countersigned_file_id) return fail("This contract is already signed by both sides.", 409);
   const fx = effectiveFields(all, k?.builder);
   if (fx.proposal_file_id) return fail("This contract already has a proposal (Exhibit E).", 409);
 
-  // The vendor has to see this project in the Vendor Portal to upload it:
-  // an awarded bid here, or added to the project (vendor page › Manage Projects).
   if (!all.award) {
     const { data: asg, error } = await admin.from("vendor_project_assignments").select("id, hidden")
       .eq("project_id", all.project.id).eq("company_id", all.company.id);
@@ -535,7 +473,6 @@ async function requestProposal(admin: Row, all: Row, body: Row, staff: Row) {
     }
   }
 
-  // Point of contact (as picked in the popup) → their portal login; else the account holder.
   const pocId = body.poc_contact_id ?? fx.poc_contact_id;
   const poc = all.contacts.find((x: Row) => String(x.id) === String(pocId));
   const { data: users, error: uErr } = await admin.from("vendor_users").select("id, email, name, language, role, status")

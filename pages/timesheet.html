@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -139,7 +137,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -315,9 +312,6 @@
 
 
   <main class="main-content">
-    <!-- Time Clock redesign (2026-12-07): punch in/out with breaks, hours
-         ring, timecard and documents. js/timesheet.js fills it in; styles
-         are the tc- block at the end of css/styles.css. -->
     <div class="tc-page" id="tcPage" data-tab="clock">
       <div class="tc-head">
         <div>
@@ -337,7 +331,6 @@
         </div>
       </div>
 
-      <!-- Year-end form banner: shows until the person opens the form -->
       <button type="button" class="tc-banner" id="tcYearEndBanner" style="display:none;"></button>
 
       <div id="announcementsWrap" style="display:none;margin-bottom:16px;">
@@ -358,7 +351,6 @@
       <div id="timesheetCorrectionsBanner" class="correction-banner" style="display:none;"></div>
 
       <div id="timesheetGridWrap" style="display:none;">
-        <!-- CLOCK -->
         <section class="tc-panel tc-panel--clock" aria-label="Clock">
           <div class="tc-clock-grid">
             <div class="tc-glass tc-clock">
@@ -407,7 +399,6 @@
           </div>
         </section>
 
-        <!-- TIMECARD -->
         <section class="tc-panel tc-panel--timecard" aria-label="Timecard">
           <div class="tc-glass tc-card">
             <div class="tc-card-head">
@@ -430,7 +421,6 @@
         </section>
       </div>
 
-      <!-- TIME OFF -->
       <section class="tc-panel tc-panel--timeoff" aria-label="Time off">
         <div class="tc-glass tc-card tc-balance">
           <div class="tc-card-head"><h2>PTO balance</h2><span class="tc-muted" id="tcBalanceYear"></span></div>
@@ -448,7 +438,6 @@
         </div>
       </section>
 
-      <!-- MY INFO -->
       <section class="tc-panel tc-panel--info" aria-label="My info">
         <div class="tc-info-grid">
           <div class="tc-glass tc-card">
@@ -492,8 +481,6 @@
       </section>
     </div>
 
-    <!-- Day popup: punches for one day + overtime / PTO / note. Bottom
-         sheet on phones (slides down to close, no close button). -->
     <div class="popup-overlay hidden tc-day-overlay" id="tcDayOverlay">
       <div class="popup tc-day-popup" role="dialog" aria-modal="true" aria-labelledby="tcDayTitle">
         <div class="tc-day-popup-head">
@@ -524,7 +511,6 @@
       </div>
     </div>
 
-    <!-- Request time off -->
     <div class="popup-overlay hidden tc-day-overlay" id="tcReqOverlay">
       <form class="popup tc-day-popup" role="dialog" aria-modal="true" aria-labelledby="tcReqTitle" id="tcReqForm">
         <div class="tc-day-popup-head">
@@ -551,7 +537,6 @@
       </form>
     </div>
 
-    <!-- Set the punch-out time for a shift left open on an earlier day -->
     <div class="popup-overlay hidden tc-day-overlay" id="tcFixOverlay">
       <div class="popup tc-day-popup" role="dialog" aria-modal="true" aria-labelledby="tcFixTitle">
         <div class="tc-day-popup-head"><h2 id="tcFixTitle">When did you punch out?</h2><button type="button" class="menu-btn tc-only-desk" id="tcFixClose" aria-label="Close">✕</button></div>
@@ -566,10 +551,6 @@
     </div>
   </main>
 </div>
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">

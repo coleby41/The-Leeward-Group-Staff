@@ -1,28 +1,3 @@
-// Staff Calendar (Coleby, 2026-11-20) — pages/calendar.html.
-// Events, people (invite / assign), answers, busy checks and the private
-// calendar link for Google / Apple. Tables: my_calendar_events,
-// calendar_event_people, calendar_feed_tokens, calendar_settings
-// (sql/supabase-my-calendar-setup.sql + sql/supabase-staff-calendar-setup.sql).
-//
-// Signed-in staff (POST, Authorization: Bearer <session>):
-//   { action: "save", event: {...}, people: [{ staff_id, role: "invite"|"assign" }] }
-//       create / update (organizer only). New people get a bell + phone
-//       notification; people taken off and people on a moved event are told too.
-//   { action: "delete", id }                      organizer only; everyone is told
-//   { action: "respond", id, response: "accepted"|"declined"|"conflict" }
-//       an invitee answers; the organizer is told ("conflict" says with what,
-//       so they can move it)
-//   { action: "busy", staff_ids, start, end, exclude_id? }
-//       who's busy then, with what (portal events by title; Google /
-//       Outlook / iCloud events as "Busy")
-//   { action: "suggest", staff_ids, minutes, from?, exclude_id? }
-//       the next free times for everyone (your working hours, next 10 days)
-//   { action: "feed_token" | "feed_off" | "feed_status" }   your private calendar link
-// Google / Apple Calendar (no sign-in):
-//   GET ?feed=<token>   your portal events as an .ics calendar
-//
-// Deploy:  supabase functions deploy staff-calendar --no-verify-jwt
-
 import { CORS_HEADERS, json, serviceClient } from "../_shared/bid-common.ts";
 import { addDays, occurrencesBetween, timeLabel, zonedToUtc, zonedToday } from "../_shared/my-calendar.ts";
 
@@ -75,9 +50,6 @@ function whenText(ev: Row): string {
   return ev.repeat && ev.repeat !== "none" ? `${t} (repeats ${ev.repeat})` : t;
 }
 
-/* ---------------- busy ---------------- */
-
-// Everything that keeps each person busy between two moments.
 async function busyFor(admin: Row, staffIds: string[], from: Date, to: Date, excludeId?: string | null) {
   const out = new Map<string, { title: string; start: Date; end: Date; source: string }[]>();
   staffIds.forEach((id) => out.set(id, []));
@@ -116,7 +88,6 @@ async function busy(admin: Row, body: Row) {
   return json({ ok: true, busy: result });
 }
 
-// Next free times for everyone, inside the asker's working hours.
 async function suggest(admin: Row, body: Row, staff: Row) {
   const ids = [...new Set([staff.id, ...(Array.isArray(body.staff_ids) ? body.staff_ids : []).filter(isUuid)])].slice(0, 50);
   const minutes = Math.min(Math.max(Number(body.minutes) || 60, 15), 8 * 60);
@@ -142,8 +113,6 @@ async function suggest(admin: Row, body: Row, staff: Row) {
   }
   return json({ ok: true, times: out, minutes });
 }
-
-/* ---------------- save / delete / respond ---------------- */
 
 function cleanEvent(e: Row) {
   const allDay = Boolean(e.all_day);
@@ -189,8 +158,6 @@ async function save(admin: Row, body: Row, staff: Row) {
     before = data;
   }
   const row: Row = { ...ev, organizer_attends };
-  // Which of the organizer's own calendars it goes on (2026-11-30). Only set
-  // when the page sends it, so older pages don't wipe it; null = "My events".
   if (body.event && "calendar_id" in body.event) {
     row.calendar_id = null;
     if (isUuid(body.event.calendar_id)) {
@@ -223,7 +190,6 @@ async function save(admin: Row, body: Row, staff: Row) {
     if (p.role !== wanted.get(s)) await admin.from("calendar_event_people").update({ role: wanted.get(s), response: "pending", responded_at: null }).eq("event_id", saved.id).eq("staff_id", s);
   }
 
-  // Notifications.
   const when = whenText(saved);
   const by = nameOf(staff);
   const invited = added.filter((s) => wanted.get(s) === "invite");
@@ -233,7 +199,6 @@ async function save(admin: Row, body: Row, staff: Row) {
   await notify(admin, removed, `Removed: ${before?.title || saved.title}`, `${by} took you off this event.`, null);
   const timeChanged = before && ["start_date", "start_time", "end_date", "end_time", "all_day", "repeat", "repeat_until"].some((k) => String(before[k] ?? "") !== String((saved as Row)[k] ?? ""));
   if (timeChanged && kept.length) {
-    // A new time: anyone who had a conflict or declined gets asked again.
     await admin.from("calendar_event_people").update({ response: "pending", responded_at: null })
       .eq("event_id", saved.id).in("staff_id", kept).in("response", ["conflict", "declined"]);
     await notify(admin, kept, `Moved: ${saved.title}`, `${by} changed the time · now ${when}.`, saved.id);
@@ -265,7 +230,6 @@ async function respond(admin: Row, body: Row, staff: Row) {
 
   let what = "";
   if (response === "conflict") {
-    // What's in the way (first occurrence).
     const occ = occurrencesBetween([ev], new Date(Date.now() - 86400000), new Date(Date.now() + 400 * 86400000))[0];
     if (occ) {
       const map = await busyFor(admin, [staff.id], occ.start, occ.end, ev.id);
@@ -281,8 +245,6 @@ async function respond(admin: Row, body: Row, staff: Row) {
   await notify(admin, [ev.staff_id], title, msg, ev.id);
   return json({ ok: true });
 }
-
-/* ---------------- private calendar link (ICS) ---------------- */
 
 const icsEsc = (s: unknown) => String(s ?? "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
 const fold = (line: string) => {

@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -15,19 +14,11 @@
   <link rel="stylesheet" href="/css/styles.css">
   <script src="/js/splash.js"></script>
   <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 <body class="auth-page auth-page--login">
-  <!-- Scheduled maintenance notice — remove this block once the 09/15/2026
-       maintenance window has passed. Static (not conditional like the
-       Supabase status banner below), since this is a planned notice rather
-       than a live status check. -->
 
-  <!-- Shown only when status.supabase.com reports Supabase itself is having
-       an incident (see js/supabase-status-banner.js) — hidden by default,
-       and stays hidden if the status check fails for any reason. -->
   <div id="supabaseStatusBanner" class="supabase-status-banner hidden" role="status">
     It looks like our server provider is having some issues. Login times and database entries may be experiencing longer wait times. For more information, <a href="https://status.supabase.com" target="_blank" rel="noopener noreferrer">read about it here</a>.
   </div>
@@ -74,17 +65,12 @@
           <p id="loginMessage" class="auth-message" role="status"></p>
         </form>
 
-        <!-- Phones only; js/install-app.js shows it when the app can be installed. -->
         <button type="button" class="install-app-btn" data-install-app hidden>
           <img src="/assets/icons/apple-touch-icon.png" alt="">
           Install the Leeward Staff app
         </button>
       </div>
 
-      <!-- Shown instead of the login form when a new/reset account signs in
-           for the first time (must_reset_password) — see login.js and
-           auth-guard.js (which redirects an existing session here with
-           ?mustReset=1 if it's still flagged). -->
       <div id="resetStep" style="display:none;">
         <h1>Set a new password</h1>
         <p>For security, please choose a new password before continuing.</p>
@@ -112,19 +98,6 @@
     </div>
   </div>
 
-  <!-- Shared popup shown while a sign-in or password-reset request is in
-       flight, instead of swapping loginMessage's/resetMessage's text through
-       "Signing in..."/"Access granted..."/etc. (see login.js's
-       showLoadingPopup()/hideLoadingPopup()) -- and, once a request settles
-       with an error, swapped in place into an error state (spinner replaced
-       by a warning icon, the error text in red, and an Okay button to
-       dismiss -- see showErrorPopup()/loginErrorOkayBtn's click handler)
-       instead of leaving the error as plain text under the form. Shared by
-       both forms since only one is ever submitting at a time. Reuses the
-       app's standard .popup-overlay/.popup modal shell. The loading state
-       itself stays non-dismissible (no close button/outside-click handler)
-       since it's a brief, automatic state; the error state adds the Okay
-       button because that one needs the person to actually acknowledge it. -->
   <div id="loginLoadingOverlay" class="popup-overlay hidden">
     <div class="popup login-loading-popup">
       <div class="login-loading-spinner" id="loginLoadingSpinner"></div>

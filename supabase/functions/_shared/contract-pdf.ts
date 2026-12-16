@@ -1,20 +1,3 @@
-// Contract Builder — builds the Leeward subcontract PDF (2026-11-19).
-//
-//   buildContractPdf(data, exhibits)  -> { bytes, layout }
-//       the contract (wording from contract-template.ts, vendor/project data
-//       filled in), then Exhibits B, C, D1, D2, E, F. Every exhibit page gets
-//       "Exhibit X- Name" at the top ("Exhibit X- continued" after its first
-//       page) and "Int: ___ Int: ___" at the bottom.
-//   stampVendor(bytes, layout, ...)   vendor initials on every page + signature
-//   stampGc(bytes, layout, ...)       Project Manager initials + signature,
-//                                     and fills in the agreement date
-//
-// `layout` remembers where every Init: blank, signature line and date blank
-// is, so signing stamps onto the exact spot. Saved with the contract row.
-//
-// Contract pages are numbered "Page X of N" (N = contract pages only; the
-// exhibits aren't counted). Footer date = TEMPLATE_REVISION.
-
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, degrees, rgb } from "npm:pdf-lib@1.17.1";
 import { CONTRACT_TEMPLATE, TEMPLATE_REVISION } from "./contract-template.ts";
 
@@ -29,8 +12,8 @@ export interface Slot { p: number; x: number; y: number; w: number }
 export interface ContractLayout {
   revision: string;
   contract_pages: number;
-  pages: { label: string; init: Slot[] }[];     // init[0] = vendor, init[1] = Leeward
-  slots: Record<string, Slot>;                   // agree_day, agree_month, agree_year, v_sig, v_name, v_date, gc_sig, gc_date
+  pages: { label: string; init: Slot[] }[];
+  slots: Record<string, Slot>;
 }
 
 export interface ContractData {
@@ -39,26 +22,16 @@ export interface ContractData {
   PROJECT_NAME: string; PROJECT_LOCATION: string; SCOPE: string;
   SUM: string; SUM_WORDS: string; RETAINAGE: string; RETAINAGE_WORDS: string;
   SAFETY_REP: string; OWNER_ENTITY: string;
-  // lien waivers
   SITE_ADDRESS: string; SITE_CITY: string; SITE_STATE_NAME: string; SITE_STATE: string; COUNTY: string; LENDER: string;
 }
 
-// One exhibit's pages. Files are PDFs (all pages, or just the first) or images.
 export interface ExhibitFile { bytes: Uint8Array; kind: "pdf" | "png" | "jpg"; firstPageOnly?: boolean }
 export interface Exhibit { letter: string; name: string; files?: ExhibitFile[]; generate?: "D1" | "D2"; missing?: string; sov?: SovExhibit }
 
-// Exhibit B built from the accepted schedule of values (2026-12-06), in the
-// same layout as Leeward's SOV workbook: one block per scope × building
-// type, Draw 1..n per building with its retention and "draw less retention",
-// the Retention draw, then per building × qty and the project total.
 export interface SovRow { draw: string; description: string; full: number; retention: number; less: number }
 export interface SovGroup { title: string; note?: string | null; qty: number; rows: SovRow[]; retentionLabel?: string | null; retentionTotal: number; perBuilding: number; extended: number }
 export interface SovExhibit { heading: string[]; groups: SovGroup[]; total: number }
 
-// ---------------------------------------------------------------------------
-// Text helpers
-
-// The standard PDF fonts only know WinAnsi characters.
 const WIN_ANSI_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
 function safe(text: unknown): string {
   return String(text ?? "")
@@ -93,13 +66,11 @@ export function numberWords(n: number): string {
   }
   return out.join(" ");
 }
-// 105000 -> "One Hundred Five Thousand Dollars and No Cents"
 export function dollarWords(amount: number): string {
   const cents = Math.round(amount * 100) % 100;
   const dollars = Math.floor(Math.round(amount * 100) / 100);
   return `${numberWords(dollars)} Dollar${dollars === 1 ? "" : "s"} and ${cents ? `${numberWords(cents)} Cent${cents === 1 ? "" : "s"}` : "No Cents"}`;
 }
-// 5 -> "five", 2.5 -> "two and one-half"
 export function percentWords(p: number): string {
   const whole = Math.floor(p), frac = Math.round((p - whole) * 100) / 100;
   const w = whole ? numberWords(whole).toLowerCase() : "zero";
@@ -125,9 +96,6 @@ export function stateName(value: unknown): string {
   return STATE_NAMES[s.toUpperCase()] || s;
 }
 
-// ---------------------------------------------------------------------------
-// Paragraph engine
-
 interface Fonts { reg: PDFFont; bold: PDFFont; ital: PDFFont }
 interface Piece { text: string; b: boolean; u: boolean; slot?: string; w?: number }
 type Word = Piece[];
@@ -136,10 +104,10 @@ interface Flow {
   pdf: PDFDocument;
   fonts: Fonts;
   size: number;
-  lead: number;          // line height multiplier
+  lead: number;
   left: number; right: number; top: number; bottom: number;
   page: PDFPage | null;
-  pageIndex: number;     // index in pdf
+  pageIndex: number;
   y: number;
   newPage: () => void;
   slots: Record<string, Slot>;
@@ -150,7 +118,6 @@ function pieceWidth(f: Flow, p: Piece, size: number): number {
   return (p.b ? f.fonts.bold : f.fonts.reg).widthOfTextAtSize(p.text, size);
 }
 
-// Runs -> words. A word can mix styles ("Lien Waivers" + ":").
 function toWords(runs: Row[], data: Record<string, string>): Word[] {
   const words: Word[] = [];
   let cur: Word = [];
@@ -173,11 +140,9 @@ function toWords(runs: Row[], data: Record<string, string>): Word[] {
 
 function wordWidth(f: Flow, w: Word, size: number) { return w.reduce((s, p) => s + pieceWidth(f, p, size), 0); }
 
-// Draws one paragraph block. Returns nothing; moves f.y down.
 function drawParagraph(f: Flow, block: Row, data: Record<string, string>) {
   const size = block.size || f.size;
   if (block.pre) {
-    // A caption line drawn as-is (spacing kept), e.g. "(NAME)      (TITLE)".
     f.y -= block.before || 0;
     f.y -= size * f.lead;
     f.page!.drawText(safe(block.pre), { x: f.left + (block.ind ?? 0), y: f.y + size * 0.25, size, font: f.fonts.reg, color: INK });
@@ -189,16 +154,13 @@ function drawParagraph(f: Flow, block: Row, data: Record<string, string>) {
   const x0 = f.left + ind;
   const maxW = f.right - x0;
   const words = toWords(block.r, data);
-  // A touch wider than the font's space (Times' is narrow next to bold words).
   const space = f.fonts.reg.widthOfTextAtSize(" ", size) * 1.2;
 
-  // Break into lines (a word longer than a line is split by characters).
   const lines: Word[][] = [];
   let line: Word[] = [], lineW = 0;
   for (let w of words) {
     let ww = wordWidth(f, w, size);
     while (ww > maxW && w.length === 1 && !w[0].slot && w[0].text.length > 1) {
-      // split an over-long single-style word
       let cut = w[0].text.length - 1;
       while (cut > 1 && pieceWidth(f, { ...w[0], text: w[0].text.slice(0, cut) }, size) > maxW) cut--;
       if (line.length) { lines.push(line); line = []; lineW = 0; }
@@ -214,7 +176,6 @@ function drawParagraph(f: Flow, block: Row, data: Record<string, string>) {
   if (!lines.length) lines.push([]);
 
   f.y -= block.before || 0;
-  // Keep a numbered heading with at least two lines of what follows.
   const needed = lh * Math.min(lines.length, 2) + (block.lab && /^\d\.$/.test(block.lab) ? lh * 3 : 0);
   if (f.y - needed < f.bottom) f.newPage();
 
@@ -236,7 +197,6 @@ function drawParagraph(f: Flow, block: Row, data: Record<string, string>) {
     else if (block.a === "j" && !last && ln.length > 1) gap = space + (maxW - natural) / (ln.length - 1);
     ln.forEach((w, wi) => {
       if (wi) {
-        // underline the gap too when both sides are underlined
         const prev = ln[wi - 1][ln[wi - 1].length - 1], next = w[0];
         if (prev.u && next.u) page.drawLine({ start: { x, y: baseline - 1.6 }, end: { x: x + gap, y: baseline - 1.6 }, thickness: 0.6, color: INK });
         x += gap;
@@ -260,7 +220,6 @@ function hline(page: PDFPage, x: number, y: number, w: number) {
   page.drawLine({ start: { x, y }, end: { x: x + w, y }, thickness: 0.7, color: INK });
 }
 
-// The signature block (IN WITNESS WHEREOF ... page).
 function drawSignatureBlock(f: Flow, data: Record<string, string>) {
   const { reg, bold } = f.fonts;
   const L = f.left;
@@ -297,16 +256,12 @@ function drawSignatureBlock(f: Flow, data: Record<string, string>) {
   f.y = y - 40;
 }
 
-// ---------------------------------------------------------------------------
-// Exhibit page decoration
-
 function exhibitHeader(page: PDFPage, fonts: Fonts, text: string) {
   const { width, height } = page.getSize();
   const size = 11;
   const w = fonts.bold.widthOfTextAtSize(text, size);
   page.drawText(text, { x: (width - w) / 2, y: height - 28, size, font: fonts.bold, color: INK });
 }
-// "Int: ______ Int: ______" bottom right; returns the two blanks.
 function initFooter(page: PDFPage, fonts: Fonts, pageIndex: number): Slot[] {
   const { width } = page.getSize();
   const size = 10, blank = 54, y = 24;
@@ -324,9 +279,6 @@ function initFooter(page: PDFPage, fonts: Fonts, pageIndex: number): Slot[] {
   }
   return slots;
 }
-
-// ---------------------------------------------------------------------------
-// Lien waivers (Exhibits D1 and D2), wording from Leeward's example contract.
 
 function waiverD1(d: ContractData): Row[][] {
   const P = d.PROJECT_NAME, O = d.OWNER_ENTITY;
@@ -410,9 +362,6 @@ function waiverD2(d: ContractData): Row[][] {
   return [page1, page2];
 }
 
-// ---------------------------------------------------------------------------
-// Build
-
 export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]): Promise<{ bytes: Uint8Array; layout: ContractLayout; problems: string[] }> {
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Subcontractor Agreement - ${safe(data.SUB_NAME)} - ${safe(data.PROJECT_NAME)}`);
@@ -430,7 +379,6 @@ export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]):
   const values = data as unknown as Record<string, string>;
   const problems: string[] = [];
 
-  // 1. The contract.
   const f: Flow = {
     pdf, fonts: helv, size: 9.5, lead: 1.32, left: 54, right: 558, top: 738, bottom: 78,
     page: null, pageIndex: -1, y: 0, slots: {},
@@ -450,7 +398,6 @@ export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]):
     page.drawText("Subcontractor Agreement", { x: 54, y: 30, size: 8, font: helv.ital });
     const label = `Page ${i + 1} of ${contractPages}`;
     page.drawText(label, { x: 306 - helv.reg.widthOfTextAtSize(label, 9) / 2, y: 40, size: 9, font: helv.reg });
-    // "Init: ____  Init: ____" like the original, bottom right.
     const slots: Slot[] = [];
     let x = 400;
     for (let k = 0; k < 2; k++) {
@@ -462,7 +409,6 @@ export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]):
     pages.push({ label: `Page ${i + 1}`, init: slots });
   }
 
-  // 2. Exhibits.
   for (const ex of exhibits) {
     const title = `Exhibit ${ex.letter}- ${ex.name}`;
     const startCount = pdf.getPageCount();
@@ -495,7 +441,7 @@ export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]):
         const wf: Flow = {
           pdf, fonts: times, size: 11.5, lead: idx === 0 ? 1.45 : 1.3, left: 72, right: 540, top: 740, bottom: 60,
           page, pageIndex: pdf.getPageCount() - 1, y: 740, slots: {},
-          newPage() { /* each waiver page is laid out to fit one page */ this.y = this.bottom + 1; },
+          newPage() {  this.y = this.bottom + 1; },
         };
         for (const b of blocks) drawParagraph(wf, b, values);
         const num = String(idx + 1);
@@ -521,7 +467,6 @@ export async function buildContractPdf(data: ContractData, exhibits: Exhibit[]):
       try { embedded = await pdf.embedPages(indices.map((i) => src.getPage(i))); }
       catch { problems.push(`Exhibit ${ex.letter}: the PDF couldn't be read`); continue; }
       embedded.forEach((emb, k) => {
-        // Honor the source page's /Rotate (scanned plans are often rotated).
         const rot = ((src.getPage(indices[k]).getRotation().angle % 360) + 360) % 360;
         const sideways = rot === 90 || rot === 270;
         const shownW = sideways ? emb.height : emb.width, shownH = sideways ? emb.width : emb.height;
@@ -551,13 +496,10 @@ function usd(n: number): string {
   return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-// Draws Exhibit B pages. Columns follow the workbook: Draw | Description |
-// Full Draw | Retention | Draw Less Retention (all per building), then the
-// group's per-building total × Qty Bldg = extended.
 function drawSovExhibit(sov: SovExhibit, newPage: () => PDFPage, fonts: Fonts) {
   const { reg, bold } = fonts;
   const L = 48, R = 564, top = 742, bottom = 60;
-  const col = { draw: L, desc: L + 52, full: 380, ret: 458, less: R };   // right edges for the money columns
+  const col = { draw: L, desc: L + 52, full: 380, ret: 458, less: R };
   const grey = rgb(0.93, 0.94, 0.96), line = rgb(0.75, 0.78, 0.82);
   let page = newPage();
   let y = top;
@@ -565,20 +507,17 @@ function drawSovExhibit(sov: SovExhibit, newPage: () => PDFPage, fonts: Fonts) {
   const center = (t: string, size: number, f = bold) => { const tt = safe(t); page.drawText(tt, { x: 306 - f.widthOfTextAtSize(tt, size) / 2, y, size, font: f, color: INK }); };
   const fit = (t: string, f: PDFFont, size: number, max: number) => { let tt = safe(t); while (tt.length > 3 && f.widthOfTextAtSize(tt, size) > max) tt = tt.slice(0, -2); return tt; };
 
-  // Heading: owner entity, Exhibit "B" Schedule of Values, vendor, scope.
   sov.heading.filter(Boolean).forEach((h, i) => { center(h, i === 1 ? 12 : 11, bold); y -= i === 1 ? 17 : 15; });
   y -= 10;
 
   for (const g of sov.groups) {
     const need = 34 + 14 * (g.rows.length + (g.retentionLabel ? 1 : 0)) + 40;
     if (y - need < bottom && y < top - 40) { page = newPage(); y = top; }
-    // Group title bar
     page.drawRectangle({ x: L - 4, y: y - 5, width: R - L + 8, height: 17, color: grey });
     page.drawText(fit(g.title, bold, 9.5, 400), { x: L, y, size: 9.5, font: bold, color: INK });
     right(`Qty Bldg ${g.qty}`, R, y, bold, 9);
     y -= 17;
     if (g.note) { page.drawText(fit(g.note, reg, 8, R - L), { x: L, y, size: 8, font: reg, color: rgb(0.3, 0.35, 0.4) }); y -= 12; }
-    // Column heads
     const hs = 7.5;
     page.drawText("Draw", { x: col.draw, y, size: hs, font: bold, color: INK });
     page.drawText("Description", { x: col.desc, y, size: hs, font: bold, color: INK });
@@ -609,7 +548,6 @@ function drawSovExhibit(sov: SovExhibit, newPage: () => PDFPage, fonts: Fonts) {
   right(usd(sov.total), col.less, y, bold, 11);
 }
 
-// Fits a source page/image between the exhibit header and the Int: footer.
 function placeInFrame(page: PDFPage, w: number, h: number, draw: (x: number, y: number, w: number, h: number) => void) {
   const { width, height } = page.getSize();
   const box = { x: 30, y: 44, w: width - 60, h: height - 44 - 40 };
@@ -617,9 +555,6 @@ function placeInFrame(page: PDFPage, w: number, h: number, draw: (x: number, y: 
   const dw = w * s, dh = h * s;
   draw(box.x + (box.w - dw) / 2, box.y + (box.h - dh) / 2, dw, dh);
 }
-
-// ---------------------------------------------------------------------------
-// Signing
 
 function fitText(font: PDFFont, text: string, max: number, size: number): number {
   let s = size;
@@ -648,9 +583,6 @@ export function shortDate(d: Date): string {
   return d.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" });
 }
 
-// The vendor's initials go on the first Init: blank of every page (contract
-// and exhibits); their signature, printed name/title and date on the
-// signature page.
 export async function stampVendor(bytes: Uint8Array, layout: ContractLayout, s: { initials: string; signaturePng: Uint8Array; name: string; title: string | null; when: Date }): Promise<PDFDocument> {
   const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const font = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -662,8 +594,6 @@ export async function stampVendor(bytes: Uint8Array, layout: ContractLayout, s: 
   return pdf;
 }
 
-// The Project Manager signs for Leeward: second Init: blank of every page,
-// the Leeward signature line and date, and the agreement date on page 1.
 export async function stampGc(bytes: Uint8Array, layout: ContractLayout, s: { initials: string; signaturePng: Uint8Array; name: string; when: Date }): Promise<PDFDocument> {
   const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const font = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -673,7 +603,6 @@ export async function stampGc(bytes: Uint8Array, layout: ContractLayout, s: { in
   const sig = layout.slots.gc_sig;
   if (sig) drawInSlot(pdf, reg, { ...sig, y: sig.y - 13 }, s.name, 7);
   drawInSlot(pdf, reg, layout.slots.gc_date, shortDate(s.when), 10);
-  // "this ___ day of ___, 20__"
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", day: "numeric", month: "long", year: "numeric" }).formatToParts(s.when);
   const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
   const day = Number(get("day"));
@@ -690,7 +619,6 @@ export async function stampGc(bytes: Uint8Array, layout: ContractLayout, s: { in
   return pdf;
 }
 
-// A record page at the end (who signed, when, from where).
 export async function addAuditPage(pdf: PDFDocument, heading: string, intro: string, rows: [string, string][], signaturePng?: Uint8Array) {
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);

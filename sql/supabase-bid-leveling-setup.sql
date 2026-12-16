@@ -1,52 +1,13 @@
--- ============================================================================
--- supabase-bid-leveling-setup.sql  (2026-11-24)
---
--- Bid Leveling: the portal version of the V2026 Bid Workbook.
---   pages/project-bid-leveling.html + js/project-bid-leveling.js (staff)
---   Vendor Portal invite page (vendors enter one price per building for each
---   cost code in their package -- no breakdown).
---
--- How it fits with Bid Invites (sql/supabase-vendor-portal-setup.sql):
---   * A project's BUILDINGS (bid_areas) are set up once: each building type
---     with how many buildings, building #s, units, GBSF, leasable SF, plus the
---     site-wide sections (Site Work, Hardscape & Landscape, Amenities).
---   * An invite package (bid_packages) now lists the COST CODES and AREAS the
---     vendors price (cost_codes, area_ids). Old packages without them still
---     work the old way: one total + PDF.
---   * A vendor's prices are per building, per area, per cost code
---     (bid_invite_prices). bid_invites.bid_amount is kept = the vendor's total
---     (price x number of buildings), so Compare/Award/contracts keep working.
---   * Budget, estimate and the negotiation reduction live on bid_lines
---     (one per area + cost code).
---   * Award stays per package (the existing bid-invites "award" action).
---     bid_invites.awarded_amount = the vendor's total after the negotiation
---     reductions; the contract builder uses it when it's set.
---
--- Access: the same two Bid Invites permissions. Seeing Bid Leveling needs
--- vendors.send_bid_invites or projects.manage_bid_invites; changing it needs
--- projects.manage_bid_invites. Vendors never touch these tables directly
--- (vendor-api Edge Function, service role).
---
--- PREREQUISITE: supabase-vendor-portal-setup.sql (it has been run).
--- Safe to re-run. Run in Supabase -> SQL Editor.
--- ============================================================================
-
-
--- 1. Cost codes (company-wide list, from the workbook's "Bid Sheet Data") -------
-
 create table if not exists public.bid_cost_codes (
-  code text primary key,                      -- '3002'
-  description text not null,                  -- 'Foundations - Turn-Key'
-  division_code text not null,                -- '03'
-  division_name text not null,                -- 'Concrete'
+  code text primary key,
+  description text not null,
+  division_code text not null,
+  division_name text not null,
   sort_order int not null default 0,
   active boolean not null default true,
   created_at timestamptz not null default now()
 );
 
--- Seeded from V2026 Bid Workbook - Temp - 06.10.2026.xlsm. Spelling fixed
--- (Concreate, Masonary, Genreal, Treatnent...); 5005 was listed twice.
--- New codes added later (e.g. from "+ Add line") keep their own wording.
 insert into public.bid_cost_codes (code, description, division_code, division_name, sort_order) values
   ('1001', 'Const. Clean - Interior', '01', 'General Conditions', 0),
   ('1002', 'Const. Clean - Site', '01', 'General Conditions', 10),
@@ -139,41 +100,36 @@ insert into public.bid_cost_codes (code, description, division_code, division_na
 on conflict (code) do nothing;
 
 
--- 2. Buildings: building types + site-wide sections ----------------------------
-
 create table if not exists public.bid_areas (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
   kind text not null default 'building'
     check (kind in ('building', 'site_work', 'hardscape', 'amenities')),
-  name text not null,                         -- 'Pool House', '24 Unit 1BR & 2BR', 'Site Work'
+  name text not null,
   building_count int not null default 1 check (building_count >= 0),
-  building_numbers text,                      -- '3, 4, 5'
-  units int not null default 0 check (units >= 0),          -- per building
-  gbsf numeric(12, 2) not null default 0 check (gbsf >= 0), -- per building
+  building_numbers text,
+  units int not null default 0 check (units >= 0),
+  gbsf numeric(12, 2) not null default 0 check (gbsf >= 0),
   leasable_sf numeric(12, 2) not null default 0 check (leasable_sf >= 0),
-  enabled boolean not null default true,      -- site-wide sections can be turned off
+  enabled boolean not null default true,
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 create index if not exists bid_areas_project_id_idx on public.bid_areas (project_id);
--- One row per site-wide section per project.
 create unique index if not exists bid_areas_one_section_idx
   on public.bid_areas (project_id, kind) where kind <> 'building';
 
-
--- 3. Bid lines: budget / estimate / negotiation per area + cost code -----------
 
 create table if not exists public.bid_lines (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
   area_id uuid not null references public.bid_areas(id) on delete cascade,
   cost_code text not null references public.bid_cost_codes(code) on update cascade,
-  budget numeric(14, 2),                      -- per building
-  estimate numeric(14, 2),                    -- per building, for reference only
-  reduction numeric(14, 2),                   -- negotiation: asked off the vendor's price, per building
+  budget numeric(14, 2),
+  estimate numeric(14, 2),
+  reduction numeric(14, 2),
   notes text,
   updated_by_name text,
   created_at timestamptz not null default now(),
@@ -184,20 +140,16 @@ create table if not exists public.bid_lines (
 create index if not exists bid_lines_project_id_idx on public.bid_lines (project_id);
 
 
--- 4. What each package covers ------------------------------------------------
-
 alter table public.bid_packages add column if not exists cost_codes text[];
 alter table public.bid_packages add column if not exists area_ids uuid[];
 
-
--- 5. Vendor prices: one per building, per area, per cost code -------------------
 
 create table if not exists public.bid_invite_prices (
   id uuid primary key default gen_random_uuid(),
   invite_id uuid not null references public.bid_invites(id) on delete cascade,
   area_id uuid not null references public.bid_areas(id) on delete cascade,
   cost_code text not null references public.bid_cost_codes(code) on update cascade,
-  amount numeric(14, 2) not null check (amount >= 0),   -- per building
+  amount numeric(14, 2) not null check (amount >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (invite_id, area_id, cost_code)
@@ -206,15 +158,8 @@ create table if not exists public.bid_invite_prices (
 create index if not exists bid_invite_prices_invite_id_idx on public.bid_invite_prices (invite_id);
 create index if not exists bid_invite_prices_area_id_idx on public.bid_invite_prices (area_id);
 
--- The contract amount after negotiation (set by Bid Leveling right before it
--- awards). Null = use bid_amount, as before.
 alter table public.bid_invites add column if not exists awarded_amount numeric(14, 2);
 
-
--- 6. Keep bid_invites.bid_amount = the vendor's total ---------------------------
--- total = sum(price per building x number of buildings in that area).
--- Re-run whenever a price changes or an area's building count changes, so
--- "we added a building" never needs a re-bid.
 
 create or replace function public.recalc_bid_invite_total(p_invite_id uuid)
 returns void
@@ -231,7 +176,6 @@ begin
   from public.bid_invite_prices p
   join public.bid_areas a on a.id = p.area_id
   where p.invite_id = p_invite_id;
-  -- Only invites priced line by line; an old-style single total is left alone.
   if n > 0 then
     update public.bid_invites set bid_amount = total where id = p_invite_id;
   end if;
@@ -295,15 +239,11 @@ create trigger bid_invite_prices_touch_updated_at before update on public.bid_in
   for each row execute function public.touch_bid_updated_at();
 
 
--- 7. Row level security ---------------------------------------------------------
-
 alter table public.bid_cost_codes enable row level security;
 alter table public.bid_areas enable row level security;
 alter table public.bid_lines enable row level security;
 alter table public.bid_invite_prices enable row level security;
 
--- Cost codes: any active staff member can read them; Bid managers can add
--- new ones (from "+ Add line").
 drop policy if exists "bid_cost_codes_select" on public.bid_cost_codes;
 create policy "bid_cost_codes_select" on public.bid_cost_codes for select to authenticated
   using (public.is_active_staff());
@@ -315,8 +255,6 @@ create policy "bid_cost_codes_update" on public.bid_cost_codes for update to aut
   using (public.has_permission('projects.manage_bid_invites'))
   with check (public.has_permission('projects.manage_bid_invites'));
 
--- Areas, lines and prices: see with either bid permission, change with
--- projects.manage_bid_invites. (The invite wizard only reads areas.)
 do $$
 declare
   t text;
@@ -333,11 +271,3 @@ begin
   end loop;
 end $$;
 
-
--- 8. Sanity checks (read-only) ---------------------------------------------------
--- Expect 88 cost codes:
---   select count(*) from public.bid_cost_codes;
--- Every invite priced line by line, and its total:
---   select i.company_name, i.bid_amount, count(p.*) as prices
---   from public.bid_invites i join public.bid_invite_prices p on p.invite_id = i.id
---   group by i.id order by i.company_name;

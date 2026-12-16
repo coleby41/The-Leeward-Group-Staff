@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -142,7 +140,6 @@
 
 
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -466,9 +463,6 @@
         <p class="aa-toolbar-hint">As Super Admin/IT, you can view any staff member's activity here.</p>
     </div>
 
-    <!-- Two pie charts summarizing whoever's activity is currently being
-         viewed (the staff picker above, or just yourself) — see
-         renderActivityCharts() in js/account-activity.js. -->
     <div class="aa-charts-row">
         <div class="card aa-section aa-chart-card">
             <div class="card-header">
@@ -484,9 +478,6 @@
         </div>
     </div>
 
-    <!-- Only ever shown while viewing your OWN activity — approving/
-         rejecting is something only the assigned person can do, not
-         something Super Admin/IT can do on someone else's behalf. -->
     <div class="card aa-section hidden" id="aaNeedsApprovalSection">
         <div class="card-header aa-approval-head">
             <h2 class="card-title">Needs Your Approval</h2>
@@ -496,12 +487,6 @@
         <p class="aa-empty-note hidden" id="aaNeedsApprovalEmpty">Nothing waiting on your approval right now.</p>
     </div>
 
-    <!-- Reports assigned to you that you've already approved/rejected --
-         "Needs Your Approval" only ever shows pending ones, but you can
-         still delete a report you decided on from here (Coleby: "the
-         person that approves the forms needs to be able to delete the
-         form" — not just while it's still pending). Only ever shown while
-         viewing your own activity, same reasoning as the section above. -->
     <div class="card aa-section hidden" id="aaDecidedSection">
         <div class="card-header">
             <h2 class="card-title">Reports You've Decided</h2>
@@ -533,8 +518,6 @@
 </main>
 
 
-<!-- Reject — the currently assigned approver only (enforced server-side by
-     the incident_reports trigger regardless of what this popup shows). -->
 <div class="popup-overlay hidden" id="aaRejectOverlay">
     <div class="popup">
         <div class="modal-icon-header">
@@ -560,8 +543,6 @@
 </div>
 
 
-<!-- Change date — the assigned approver fixes a wrong date instead of
-     rejecting (2026-12-03). Enforced server-side by set_incident_report_date(). -->
 <div class="popup-overlay hidden" id="aaDateOverlay">
     <div class="popup aa-date-popup" role="dialog" aria-modal="true" aria-labelledby="aaDateTitle">
         <h2 id="aaDateTitle">Change the report date</h2>
@@ -582,9 +563,6 @@
 </div>
 
 
-<!-- VPO / BC mockup (2026-12-03): the approver sees the real template
-     filled from the report before deciding. Built in the browser only:
-     nothing is saved, no number is used, closing throws it away. -->
 <div class="popup-overlay hidden" id="aaMockOverlay">
     <div class="popup popup--corporate aa-mock-popup" role="dialog" aria-modal="true" aria-labelledby="aaMockTitle">
         <div class="aa-files-popup-header aa-mock-head">
@@ -611,9 +589,6 @@
 </div>
 
 
-<!-- Merge VPO mockups (2026-12-03): pick reports with checkboxes, pick the
-     client/vendor once, download one merged PDF + a .zip of separate PDFs.
-     Nothing is saved and no numbers are used. -->
 <div class="popup-overlay hidden" id="aaMergeOverlay">
     <div class="popup popup--corporate aa-merge-popup" role="dialog" aria-modal="true" aria-labelledby="aaMergeTitle">
         <div class="aa-files-popup-header aa-mock-head">
@@ -648,11 +623,6 @@
 </div>
 
 
-<!-- "Is this a BC or a VPO?" -- shown right after an incident report is
-     approved (see openBcVpoChoicePopup() in js/account-activity.js). No
-     close button and no backdrop-dismiss on purpose, per Coleby: "it must
-     be a VPO or a BC" -- the only way out is BC, VPO, or the Reject panel
-     below (which requires a reason and is logged on the report). -->
 <div class="popup-overlay hidden" id="aaBcVpoChoiceOverlay">
     <div class="popup popup--corporate">
         <div class="aa-files-popup-header">
@@ -687,11 +657,6 @@
 </div>
 
 
-<!-- BC: Who to Charge / Who to CR Back -- everything else on the BC is
-     auto-populated from the incident report itself, per Coleby: "all that
-     info should come from the IR form except the to be charge and the
-     credit." Cancel here returns to the choice popup above, not a plain
-     dismiss -- same "must end in BC, VPO, or a logged Reject" rule. -->
 <div class="popup-overlay hidden" id="aaBcOverlay">
     <div class="popup popup--corporate">
         <div class="aa-files-popup-header">
@@ -732,9 +697,6 @@
 </div>
 
 
-<!-- VPO: just the vendor -- everything else auto-populates from the
-     incident report, same pattern as BC. Cancel returns to the choice
-     popup, same rule as BC's Cancel above. -->
 <div class="popup-overlay hidden" id="aaVpoOverlay">
     <div class="popup popup--corporate">
         <div class="aa-files-popup-header">
@@ -750,9 +712,6 @@
                 <span id="aaVpoTemplateStatusText">Checking template…</span>
             </div>
 
-            <!-- Client / Vendor to adjust budget (2026-12-03): a searchable
-                 list of clients + this project's Accounts-page vendors, with
-                 Create new › Client (legal name) or › Vendor (onboarding). -->
             <div class="auth-field aa-party-field">
                 <span class="aa-party-label" id="aaVpoPartyLabel">Client / Vendor to adjust budget</span>
                 <div id="aaVpoParty"></div>
@@ -770,9 +729,6 @@
 </div>
 
 
-<!-- "Show All" -- every form submitted by this staff member, opened from
-     the Form Submissions card once there are more than the 4 shown there
-     (see openFormsPopup() in js/account-activity.js). -->
 <div class="popup-overlay hidden" id="aaFormsOverlay">
     <div class="popup popup--corporate" id="aaFormsPopup">
         <div class="aa-files-popup-header">
@@ -788,10 +744,6 @@
 </div>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -831,7 +783,6 @@
     </div>
 </div>
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -853,17 +804,10 @@
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
 
-<!-- pdf-lib merges the attachments; pdfmake builds the base Incident
-     Report page — same two libraries form-template.html already loads,
-     pinned to the same versions for consistency. -->
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/pdfmake.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/vfs_fonts.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 
-<!-- pizzip + docxtemplater fill the BC/VPO .docx templates (the
-     {FIELD_NAME} tags) -- see js/bc-vpo-docs.js. window.PizZip and
-     window.docxtemplater (the constructor itself, not a namespace) are
-     the globals docxtemplater's own browser quickstart documents. -->
 <script src="https://cdn.jsdelivr.net/npm/pizzip@3.1.7/dist/pizzip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/docxtemplater@3.47.1/build/docxtemplater.min.js"></script>
 

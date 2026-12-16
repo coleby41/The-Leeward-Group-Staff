@@ -1,26 +1,3 @@
-/* ===========================
-   NOTIFICATIONS (Supabase) — shared across every page with the bell icon.
-   Uses window.supabaseClient, exposed globally by supabase-auth.js.
-
-   This used to be copy-pasted inline into ~8 different pages (dashboard,
-   payroll-tools, venders, manage-employees, new-project, excel-workbook,
-   form-template, timesheet), plus a couple of pages (my-tasks, projects)
-   that had the bell markup but no loading logic wired at all. The
-   "Mark as read" button existed on every page but was never actually
-   wired to anything anywhere.
-
-   Read state used to live in localStorage (readNotificationIds), which
-   meant it didn't follow a person across devices/browsers, and clicking
-   the bell just silently marked things read without the button doing
-   anything. Both are fixed here:
-     - Read state is now tracked server-side in `notification_reads`
-       (see supabase-notification-reads-setup.sql), keyed to the signed-in
-       staff_users row, so it's consistent everywhere that person signs in.
-     - Once something is marked read, it's dropped from `currentNotifications`
-       entirely (not just hidden from the badge count) — it won't come back
-       on this page or any other until a new notification is created.
-=========================== */
-
 let currentNotifications = [];
 
 function notifyEscapeHtml(str) {
@@ -49,7 +26,7 @@ async function loadNotifications() {
         .from("notifications")
         .select("*")
         .order("created_at", { ascending: false })
-        .limit(50); // enough for an accurate badge; the dropdown only SHOWS the newest 2
+        .limit(50);
 
     query = userId
         ? query.or(`user_id.is.null,user_id.eq.${userId}`)
@@ -72,17 +49,10 @@ async function loadNotifications() {
         else readIds = new Set((readRows || []).map(r => r.notification_id));
     }
 
-    // Already-read notifications simply don't show up anymore, on any page.
     currentNotifications = all.filter(n => !readIds.has(n.id));
     renderNotifications();
     toastNewNotifications();
 }
-
-/* ---------- yellow "new notification" toast (js/toast.js) ----------
-   Pops once per notification per browser: IDs that have already been
-   toasted are remembered in localStorage, so reloading or changing pages
-   doesn't re-pop the same ones. More than 3 new at once collapses into a
-   single "You have N new notifications" toast instead of a wall of them. */
 
 const TOASTED_KEY = "toastedNotificationIds";
 
@@ -96,8 +66,6 @@ function toastNewNotifications() {
     const fresh = currentNotifications.filter(n => !toasted.has(n.id));
     if (!fresh.length) return;
 
-    // The Good Morning page already lists these in full — count them as
-    // seen so they don't pop as toasts there OR on the next page.
     if (window.suppressNotificationToasts) {
         fresh.forEach(n => toasted.add(n.id));
         try { localStorage.setItem(TOASTED_KEY, JSON.stringify([...toasted].slice(-200))); } catch {}
@@ -115,7 +83,6 @@ function toastNewNotifications() {
     }
 
     fresh.forEach(n => toasted.add(n.id));
-    // Keep only the most recent 200 so this never grows forever.
     try { localStorage.setItem(TOASTED_KEY, JSON.stringify([...toasted].slice(-200))); } catch {}
 }
 
@@ -132,9 +99,6 @@ function notifyTimeAgo(iso) {
     return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-// Picks the round icon on the left from the notification's wording:
-// approved/submitted/complete = green check, rejected/denied = red X,
-// form/document/file = blue doc, anything else = blue bell.
 function notifyIconType(n) {
     const t = `${n.title || ""} ${n.message || ""}`.toLowerCase();
     if (/reject|denied|declin|fail|overdue|expired/.test(t)) return "danger";
@@ -143,9 +107,6 @@ function notifyIconType(n) {
     return "bell";
 }
 
-// Blue "Showing your last 2 notifications" banner under the header, which
-// links to the notification center. Injected here so the 19 pages that share
-// the bell markup don't each need an HTML edit.
 function ensureDropdownBanner() {
     const dropdown = document.getElementById("notificationDropdown");
     const list = document.getElementById("notificationList");
@@ -174,8 +135,6 @@ function renderNotifications() {
     const countEl = document.querySelector(".notification-count");
     const total = currentNotifications.length;
 
-    // Remember the count so the next page shows the right badge right away
-    // (js/paint-cache.js restores it before the page first paints).
     const staffId = getNotificationsStaffId();
     if (staffId) { try { sessionStorage.setItem(`notifCount:${staffId}`, String(total)); } catch (e) {} }
 
@@ -211,8 +170,6 @@ function renderNotifications() {
     if (empty) empty.style.display = "none";
     list.classList.add("notif-card");
 
-    // Dropdown only shows the 2 most recent unread — everything else lives in
-    // the notification center (pages/notifications.html) via the banner.
     currentNotifications.slice(0, DROPDOWN_LIMIT).forEach(n => {
         const row = document.createElement("div");
         row.className = "notif-row" + (n.link_url ? " notif-row--link" : "");
@@ -231,7 +188,6 @@ function renderNotifications() {
             </div>
             ${n.link_url ? '<span class="notif-chevron" aria-hidden="true"></span>' : ""}
         `;
-        // Whole row is clickable (the chevron), not just "View it here".
         if (n.link_url) {
             row.addEventListener("click", function (e) {
                 if (e.target.closest("a")) return;
@@ -242,8 +198,6 @@ function renderNotifications() {
     });
 }
 
-// The actual "Mark as read" button in the dropdown header. Marks everything
-// currently shown as read for this staff member and removes it from view.
 async function markAllNotificationsRead() {
     if (!currentNotifications.length) return;
 
@@ -277,10 +231,6 @@ function wireMarkReadButton() {
     });
 }
 
-// Refresh whenever the bell is opened, so read state stays current across
-// tabs/devices now that it's server-side instead of per-browser localStorage.
-// notificationBell is declared with `const` at the top level of script.js,
-// which loads before this file, so it's already in scope here.
 function wireBellRefresh() {
     if (typeof notificationBell !== "undefined" && notificationBell) {
         notificationBell.addEventListener("click", function () {
@@ -289,9 +239,6 @@ function wireBellRefresh() {
     }
 }
 
-// The staff profile loads asynchronously after sign-in, so poll briefly
-// (same pattern used elsewhere in this app, e.g. timesheet.js) rather than
-// assuming it's ready the instant the DOM is.
 function initNotifications(attempts) {
     attempts = attempts || 0;
     const clientReady = !!window.supabaseClient;
@@ -313,8 +260,6 @@ function startNotifications() {
     wireMarkReadButton();
     wireBellRefresh();
     initNotifications();
-    // Re-check every 60s so new notifications pop up while a page stays open
-    // (no Supabase Realtime in this app — same interval as nav-approvals-badge.js).
     setInterval(function () {
         if (window.supabaseClient && getNotificationsStaffProfile()) loadNotifications();
     }, 60000);
@@ -326,19 +271,16 @@ if (document.readyState === "loading") {
     startNotifications();
 }
 
-// "Hi, name" pill + account menu, and your profile picture in it (2026-12-04).
 (function loadHeaderMenu() {
     ["/js/header-menu.js", "/js/account-avatar.js", "/js/presence.js"].forEach(function (src) {
         if (document.querySelector('script[src="' + src + '"]')) return;
         const s = document.createElement("script");
         s.src = src;
-        s.async = false; // header-menu.js first, then account-avatar.js
+        s.async = false;
         document.head.appendChild(s);
     });
 })();
 
-// Phone push notifications (2026-11-20): every page with the bell also loads
-// js/push-notifications.js (service worker, "Turn on" button, app badge).
 (function loadPushNotifications() {
     if (document.querySelector('script[src="/js/push-notifications.js"]')) return;
     const s = document.createElement("script");

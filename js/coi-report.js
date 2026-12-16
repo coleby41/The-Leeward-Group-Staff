@@ -1,21 +1,3 @@
-/* ===========================================================
-   COI COVERAGE REPORT (2026-11-30) — Project docs › coi-coverage-plan.md
-   Design: "COI Coverage Report" canvas (one project + all vendors).
-
-   One PDF: a summary of every vendor's General Liability coverage against
-   the days they were on site, then a copy of every certificate listed, in
-   the same order. Coverage only, no dollar amounts.
-
-     CoiReport.openProject(project)   Project › Accounts › Coverage report
-     CoiReport.openAll()              Vendors › Generate a report › COI coverage
-                                      (every vendor, Active projects only, every certificate)
-
-   Preview → Print, Download, or Save. Save files the PDF (saveReport):
-   one project → Files › 05 Contracts & Procurement › COI Vendor Report;
-   all vendors → Company Files › 01 Company Insurance › COI Vendor Mass Report.
-
-   Needs js/coi-coverage.js. Loads pdfmake and pdf-lib on demand.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -48,13 +30,9 @@
     }
     async function libs() {
         await loadScript(PDFMAKE_URL, () => typeof window.pdfMake !== "undefined");
-        // The fonts register themselves when vfs_fonts.js runs; pages that already
-        // load it (Vendors) have the script tag, others load it here once.
         if (!document.querySelector('script[src*="vfs_fonts.js"]')) await loadScript(VFS_URL, () => false).catch(() => {});
         await loadScript(PDF_LIB_URL, () => typeof window.PDFLib !== "undefined");
     }
-    // PDF.js (same version as js/file-preview.js): the last try for a COI the
-    // attaching library can't read. Draws its first page as a picture.
     const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build";
     async function pdfjs() {
         if (!window.pdfjsLib) await loadScript(`${PDFJS}/pdf.min.js`, () => Boolean(window.pdfjsLib));
@@ -66,8 +44,8 @@
         const doc = await lib.getDocument({ data: new Uint8Array(bytes.slice(0)) }).promise;
         try {
             const page = await doc.getPage(1);
-            const size = page.getViewport({ scale: 1 });           // PDF points
-            const view = page.getViewport({ scale: 2.5 });         // sharp enough to print
+            const size = page.getViewport({ scale: 1 });
+            const view = page.getViewport({ scale: 2.5 });
             const canvas = document.createElement("canvas");
             canvas.width = Math.ceil(view.width); canvas.height = Math.ceil(view.height);
             const ctx = canvas.getContext("2d");
@@ -91,9 +69,6 @@
         return `CCR-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
     }
 
-    /* ---------- one row per vendor per project ---------- */
-
-    // certs: this vendor's certificates on this project. site: { from, to } or null.
     function rowResult(certs, site, exempt) {
         if (exempt) return { key: "exempt", label: "Exempt", listed: [] };
         if (!site) return { key: "nodates", label: "No work dates", listed: certs.filter(c => c.status === "verified").sort((a, b) => String(a.gl_effective_on).localeCompare(String(b.gl_effective_on))) };
@@ -106,7 +81,6 @@
         return { key: "gap", label: overlapping.length ? "Gap" : unverified ? "Not verified" : "No certificate", listed: overlapping, gaps: cov.gaps };
     }
 
-    // Who's on the project: awarded bids + vendors added by hand (not hidden).
     async function workingPairs(projectId) {
         const pk = await db().from("bid_packages").select("id, project_id, name").neq("status", "draft").then(r => r.data || []);
         const pkgs = projectId ? pk.filter(p => String(p.project_id) === String(projectId)) : pk;
@@ -117,7 +91,7 @@
             (projectId ? db().from("vendor_project_assignments").select("company_id, project_id, scope, hidden").eq("project_id", projectId)
                 : db().from("vendor_project_assignments").select("company_id, project_id, scope, hidden")),
         ]);
-        const pairs = new Map();   // "company::project" → { company_id, project_id, scopes:Set }
+        const pairs = new Map();
         const add = (companyId, pid, scope) => {
             const k = `${companyId}::${pid}`;
             if (!pairs.has(k)) pairs.set(k, { company_id: Number(companyId), project_id: String(pid), scopes: new Set() });
@@ -126,7 +100,6 @@
         (inv.data || []).forEach(r => { const p = pkgById.get(String(r.package_id)); if (p && r.company_id != null) add(r.company_id, p.project_id, p.name); });
         const hidden = new Set((asg.data || []).filter(a => a.hidden).map(a => `${a.company_id}::${a.project_id}`));
         (asg.data || []).forEach(a => { if (!a.hidden) add(a.company_id, a.project_id, a.scope); });
-        // Vendors with an invoice on the project worked on it too (same as Accounts).
         const invRes = await (projectId
             ? db().from("project_invoices").select("vendor_id, project_id").eq("project_id", projectId)
             : db().from("project_invoices").select("vendor_id, project_id"));
@@ -135,7 +108,6 @@
         return [...pairs.values()];
     }
 
-    // Invited on this project but never awarded (they never worked on it).
     async function invitedOnly(projectId, pairs) {
         const { data: pk } = await db().from("bid_packages").select("id").eq("project_id", projectId);
         const ids = (pk || []).map(p => p.id);
@@ -174,12 +146,11 @@
             const certsAll = (certsRes.data || []).filter(c => Number(c.company_id) === pair.company_id && String(c.project_id) === pair.project_id);
             if (!work || !C().isDay(work.work_started_on)) {
                 missing.push(base);
-                // One project: everyone on the job goes in the table, even without work dates.
                 if (projectId) rows.push({ ...base, site: null, certs: certsAll, result: rowResult(certsAll, null, Boolean(co.COIExempt)) });
                 return;
             }
             const site = C().onSite(work, from, to);
-            if (!site) return;   // not on site during this period
+            if (!site) return;
             const certs = (certsRes.data || []).filter(c => Number(c.company_id) === pair.company_id && String(c.project_id) === pair.project_id);
             rows.push({ ...base, site, certs, result: rowResult(certs, site, Boolean(co.COIExempt)) });
         });
@@ -189,7 +160,6 @@
         return { rows, missing, skipped };
     }
 
-    // Supabase returns 1,000 rows at a time.
     async function all(table, columns, filter) {
         const out = [];
         for (let from = 0; ; from += 1000) {
@@ -203,10 +173,6 @@
         return out;
     }
 
-    // All-vendors report (Coleby, 2026-12-01): every vendor, checked on every
-    // ACTIVE project they're on (Onboarding, On Hold, Completed and Archived
-    // projects are left out). Vendors on no active project are still listed.
-    // Every certificate on file is attached, first page only.
     async function gatherAllVendors() {
         let companies, certs, projects;
         try {
@@ -254,15 +220,11 @@
                 rows.push(row);
                 firstRow = row;
             }
-            mine.forEach(c => attach.push({ row: firstRow, cert: c }));   // every certificate we have
+            mine.forEach(c => attach.push({ row: firstRow, cert: c }));
         });
         return { rows, attach, activeCount: active.length, vendorCount: vendors.length };
     }
 
-    /* ---------- certificate PDFs ---------- */
-
-    // Certificates to attach, in order. `rows` are report rows (their listed
-    // certificates) or, with `explicit`, a ready list of { row, cert }.
     async function certificatePdfs(rows, explicit, onStep) {
         const order = [];
         const seen = new Set();
@@ -284,14 +246,11 @@
                     if (res && res.ok) bytes = await res.arrayBuffer();
                 } catch (e) { console.warn("certificate download failed:", e); }
             }
-            // Only the first page of each certificate goes in (Coleby, 2026-12-01).
-            const pages = 1;   // unreadable PDFs are handled in build() and get a note page
+            const pages = 1;
             out.push({ ...o, file: f, bytes, pages });
         }
         return out;
     }
-
-    /* ---------- the summary pages (pdfmake) ---------- */
 
     function letterhead(logo, width) {
         const title = { text: "The Leeward Group, LLC", bold: true, fontSize: 20, color: "#595959", alignment: "center" };
@@ -475,11 +434,10 @@
     }
 
     async function pdfBytes(doc) {
-        const blob = await window.pdfMake.createPdf(doc).getBlob();   // pdfmake 0.3: a promise
+        const blob = await window.pdfMake.createPdf(doc).getBlob();
         return new Uint8Array(await blob.arrayBuffer());
     }
 
-    // Summary pages + every certificate, with "title / Page X of Y" on every page.
     async function build(makeDoc, args, title, busy) {
         const step = (from, to, label) => (i, n) => {
             if (!busy) return;
@@ -488,8 +446,6 @@
         };
         const certPdfs = await certificatePdfs(args.rows, args.attach, step(0.1, 0.65, (i, n) => `Downloading certificate ${i + 1} of ${n}…`));
         if (busy) { busy.progress(0.65); busy.set("Laying out the summary pages…"); }
-        // First pass to learn how many summary pages there are (the attachment
-        // list's page numbers depend on it), then the real one.
         const L = window.PDFLib;
         let summaryPages = 1;
         let bytes = null;
@@ -508,8 +464,6 @@
             page.drawText(`File: ${c.file ? c.file.file_name : "deleted"}`.slice(0, 95), { x: 50, y: 680, size: 10, font: helv, color: L.rgb(0.3, 0.3, 0.3) });
             page.drawText("Open it from the project's Files (Contracts & Procurement > Vendors) to print it.", { x: 50, y: 662, size: 10, font: helv, color: L.rgb(0.3, 0.3, 0.3) });
         };
-        // One certificate at a time: a locked or unusual PDF only costs its own
-        // page, never the whole report (2026-12-01).
         const attachStep = step(0.75, 0.98, (i, n) => `Attaching certificate ${i + 1} of ${n}…`);
         if (busy) busy.progress(0.75);
         for (const [ci, c] of certPdfs.entries()) {
@@ -519,7 +473,7 @@
             try {
                 const src = await L.PDFDocument.load(c.bytes, { ignoreEncryption: true });
                 if (src.getPageCount() > 0) {
-                    const [first] = await out.copyPages(src, [0]);   // first page only
+                    const [first] = await out.copyPages(src, [0]);
                     if (first) { out.addPage(first); done = true; }
                 }
             } catch (e) { console.warn("copy failed, trying embed:", c.file && c.file.file_name, e); }
@@ -553,8 +507,6 @@
         });
         return { bytes: await out.save(), pages: pages.length, certificates: certPdfs.length };
     }
-
-    /* ---------- preview, print, download, save ---------- */
 
     function previewPopup(state) {
         const blob = new Blob([state.bytes], { type: "application/pdf" });
@@ -600,8 +552,6 @@
                 doSave();
             }
         });
-        // Every report files itself as soon as it's built (2026-12-01).
-        // The button only matters if that fails: it becomes "Try saving again".
         const saveBtn = overlay.querySelector('[data-r="save"]');
         async function doSave() {
             if (state.saved || state.saving) return;
@@ -623,9 +573,6 @@
         doSave();
     }
 
-    // Save files the PDF where people can find it (2026-12-01):
-    //   one project  → that project's Files › 05 Contracts & Procurement › COI Vendor Report
-    //   all vendors  → Company Files › 01 Company Insurance › COI Vendor Mass Report
     async function saveReport(state, blob) {
         const who = staff().name;
         const day = C().today();
@@ -660,7 +607,6 @@
         if (error) console.warn("generated_reports:", error.message);
     }
 
-    // "Building the report" popup with a progress bar and time left.
     function busyPopup(text) {
         const o = document.createElement("div");
         o.className = "popup-overlay coi-report-pop";
@@ -684,7 +630,6 @@
         };
         return {
             set: t => { const p = o.querySelector("#coiBusyText"); if (p) p.textContent = t; },
-            // frac 0–1. Never goes backwards.
             progress: frac => {
                 shown = Math.max(shown, Math.min(1, frac));
                 const pct = Math.round(shown * 100);
@@ -728,7 +673,6 @@
         }
     }
 
-    // The all-vendors report: confirm first (it lists Active projects only).
     function confirmAll() {
         return new Promise(resolve => {
             const o = document.createElement("div");
@@ -758,14 +702,8 @@
         });
     }
 
-    /* ---------- once a day, company-wide (2026-12-01) ----------
-       The all-vendors report can be run once per calendar day (New York time)
-       by one person for the whole company. The run is claimed in
-       generated_reports before building; a unique index on run_day
-       (sql/supabase-coi-report-once-a-day.sql) stops two people claiming
-       the same day. If the build fails, the claim is given back. */
     const MASS_TZ = "America/New_York";
-    const nyToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: MASS_TZ }).format(new Date());   // YYYY-MM-DD
+    const nyToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: MASS_TZ }).format(new Date());
 
     async function todaysMassRun() {
         const { data, error } = await db().from("generated_reports")
@@ -780,7 +718,6 @@
         return /run_day/.test((err && err.message) || "") ? "Run sql/supabase-coi-report-once-a-day.sql in Supabase first." : null;
     }
 
-    // Fallback in-portal viewer when file-preview.js isn't on the page.
     function previewOnly(url, name) {
         const o = document.createElement("div");
         o.className = "popup-overlay coi-report-pop";
@@ -795,7 +732,6 @@
     }
 
     async function alreadyRunPopup(row) {
-        // Theo lives in help-buddies.js; load it if this page doesn't have it.
         await loadScript("/js/help-buddies.js", () => Boolean(window.HelpBuddies)).catch(() => {});
         const at = row && row.generated_at ? new Date(row.generated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: MASS_TZ }) : "";
         const who = (row && row.staff_name) || "Someone";
@@ -835,7 +771,6 @@
             if (e.target === o || e.target.closest('[data-c="no"]')) { done(); return; }
             const b = e.target.closest('[data-c="open"]');
             if (!b) return;
-            // file_path is "<bucket>/<path>". Opens in the portal's own preview, not a new tab.
             const slash = row.file_path.indexOf("/");
             const { data, error } = await db().storage.from(row.file_path.slice(0, slash)).createSignedUrl(row.file_path.slice(slash + 1), 600);
             if (error || !data) {
@@ -853,7 +788,6 @@
 
     async function openAll() {
         if (!C()) return;
-        // 1. Already run today? Say so before anything else.
         try {
             const row = await todaysMassRun();
             if (row) { await alreadyRunPopup(row); return; }
@@ -863,7 +797,6 @@
         }
         if (!(await confirmAll())) return;
 
-        // 2. Claim today. If someone else got there first, the unique index says no.
         const id = reportId();
         const who = staff();
         const claim = await db().from("generated_reports").insert({
@@ -875,7 +808,6 @@
             return;
         }
 
-        // 3. Build. If it fails, give the day back so someone can try again.
         const busy = busyPopup("Collecting every vendor and certificate…");
         try {
             await libs();

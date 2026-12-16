@@ -1,17 +1,3 @@
-/* ===========================================================
-   ACCOUNTING › HOME — the project's accounting summary (2026-12-06)
-   Design: https://claude.ai/artifact/WrYWHCGNfLfRkhHVQwBKWJ (Main board)
-
-   Waiting on you · money strip (budget, committed, billed, paid, approved
-   unpaid, left to commit) · cost to complete by budget group · cash needed
-   (approved, unpaid — vendors are paid within 30 days) · retainage held by
-   vendor · watch list · tools (CSV exports, QuickBooks coming).
-
-   Data: js/project-po.js (POs, pay requests — "project-po:loaded"),
-   js/draws-core.js (budget + draws), project_invoices (no-PO invoices),
-   bid_invites (awards with no PO yet). Shows what this person can see;
-   with no PO or draws access it shows invoices only.
-=========================================================== */
 (function () {
     "use strict";
     const $ = id => document.getElementById(id);
@@ -35,7 +21,6 @@
         drawsCan = dc || {};
         draws = null;
         if (drawsCan.view) { try { draws = await window.Draws.load(pid); } catch (e) { draws = null; } }
-        // Awarded bids, to spot ones with no PO yet.
         try {
             const { data: pkgs } = await sb().from("bid_packages").select("id, name").eq("project_id", pid);
             const ids = (pkgs || []).map(p => p.id);
@@ -55,7 +40,6 @@
         const pos = hasPo ? S.pos.filter(p => p.status !== "void") : [];
         const invApproved = invoices.filter(i => !i.approval_status || i.approval_status === "approved");
 
-        /* --- money --- */
         const budget = draws ? draws.lines.reduce((s, l) => s + l.total_budget, 0) : 0;
         const committed = r2(pos.reduce((s, p) => s + p.current, 0) + invApproved.reduce((s, i) => s + Number(i.total_due), 0));
         const billed = r2(pos.reduce((s, p) => s + p.billed, 0) + invApproved.reduce((s, i) => s + Number(i.total_due), 0));
@@ -64,7 +48,6 @@
         const owedInv = invApproved.filter(i => !i.paid && i.approval_status === "approved");
         const unpaid = r2(owedPr.reduce((s, r) => s + Number(r.net_amount), 0) + owedInv.reduce((s, i) => s + Number(i.total_due), 0));
 
-        /* --- waiting on you --- */
         const todo = [];
         prs.forEach(r => {
             const p = S.pos.find(x => x.id === r.po_id) || {};
@@ -81,7 +64,6 @@
         const draft = draws && drawsCan.edit ? [...draws.draws].reverse().find(d => d.status === "draft" && !d.is_opening_balance) : null;
         if (draft) todo.push({ tone: "blue", title: `Draw #${draft.draw_number} is a draft`, sub: `period to ${draft.period_to || "—"}`, amount: null, go: "draws" });
 
-        /* --- cost to complete by budget group --- */
         let groups = [];
         if (draws && draws.lines.length) {
             const byGroup = new Map();
@@ -95,7 +77,6 @@
             groups = [...byGroup.values()];
         }
 
-        /* --- cash needed (approved, unpaid; due 30 days after approval) --- */
         const now = Date.now();
         const buckets = [["Past due", -Infinity, 0], ["This week", 0, 7], ["Next week", 7, 14], ["In 2–3 weeks", 14, 28], ["Later", 28, Infinity]].map(([label, a, b]) => ({ label, a, b, amount: 0, n: 0 }));
         const due = (iso) => (iso ? new Date(iso).getTime() + 30 * day : now);
@@ -103,7 +84,6 @@
         owedInv.forEach(i => { const d = (due(i.acct_decided_at || i.created_at) - now) / day; const b = buckets.find(x => d >= x.a && d < x.b) || buckets[1]; b.amount += Number(i.total_due); b.n++; });
         const maxB = Math.max(1, ...buckets.map(b => b.amount));
 
-        /* --- retainage held by vendor --- */
         const held = new Map();
         if (hasPo) {
             const vendorOf = new Map(S.pos.map(p => [p.id, p.vendor_name]));
@@ -116,7 +96,6 @@
         const heldList = [...held.entries()].filter(([, a]) => a > 0.005).sort((a, b) => b[1] - a[1]);
         const heldTotal = heldList.reduce((s, [, a]) => s + a, 0);
 
-        /* --- watch list --- */
         const watch = [];
         groups.filter(g => g.committed > g.budget + 0.5 && g.budget > 0).forEach(g => watch.push({ tone: "red", tag: "Over budget", title: `${g.name} is over budget`, sub: `committed ${short(g.committed)} vs ${short(g.budget)} budget` }));
         pos.filter(p => p.status === "active" && p.current && p.billed / p.current >= 0.95).forEach(p => watch.push({ tone: "amber", tag: "Near 100%", title: `${p.vendor_name} is ${pct(p.billed / p.current)} billed`, sub: `${p.po_number} · ${money(p.current - p.billed)} left` }));
@@ -127,7 +106,6 @@
         const untaggedPo = hasPo ? S.lines.filter(l => !l.budget_line_id && !l.is_retention && !l.is_misc && S.pos.some(p => p.id === l.po_id && p.status !== "void")).length : 0;
         if (untaggedPo && draws && draws.lines.length) watch.push({ tone: "amber", tag: "Draws", title: `${untaggedPo} PO line${untaggedPo === 1 ? " has" : "s have"} no budget line`, sub: "Their billing won't feed the draws until a budget line is set" });
 
-        /* --- tiles --- */
         const tiles = [
             ["Budget", budget ? short(budget) : "—", draws ? `${draws.lines.length} budget lines` : "Set up on the Budget tab"],
             ["Committed", short(committed), budget ? `${pct(committed / budget)} of budget` : `${pos.length} POs`],
@@ -150,8 +128,6 @@
         }
 
         const kpi = ([l, v, s]) => `<div><span>${l}</span><strong>${v}</strong><small>${esc(s)}</small></div>`;
-        // Simplified (2026-12-06): waiting on you, three numbers, cash + retainage.
-        // The CSV reports sit in a small menu.
         const three = [tiles[0], tiles[1], tiles[2]];
         root.innerHTML = `<div class="ah">
             <div class="ah-top">
@@ -194,7 +170,6 @@
         root._groups = groups;
     }
 
-    /* ---------- CSV tools ---------- */
     function csv(name, rows) {
         const text = rows.map(r => r.map(v => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(",")).join("\r\n");
         const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" });

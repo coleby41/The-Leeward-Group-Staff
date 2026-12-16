@@ -1,20 +1,3 @@
-/* ===========================================================
-   ACCOUNT ACTIVITY (pages/account-activity.html)
-
-   Everyone's own page for their submitted forms + incident reports.
-   Super Admin/IT additionally get a staff picker (to view anyone's
-   activity). Who approves an incident report is set ONE TIME, globally,
-   from a button on pages/incident-report.html (see js/incident-report.js)
-   — there's no per-report assignment here anymore. Approving/rejecting is
-   still only ever done by whoever's currently assigned (enforced both here
-   and, for real, by the incident_reports trigger in
-   sql/supabase-incident-reports-setup.sql — this file's own checks are
-   just so the UI never offers a button that would fail anyway).
-
-   The actual PDF build/merge on approval lives in
-   js/incident-report-pdf.js (loaded before this file).
-=========================================================== */
-
 (function () {
     "use strict";
 
@@ -29,24 +12,12 @@
         allStaff: [],
         allProjects: [],
         projectFilesById: new Map(),
-        // Every report row rendered anywhere on the page gets cached here by
-        // id (see renderReportList()) so action buttons — preview, delete —
-        // can look up the FULL row (attachments included) from just the
-        // data-id on their button, without a second round trip.
         reportsById: new Map(),
-        // incident_report_events for the status timeline shown on each
-        // report's card — keyed by report id, see loadReportEventsFor().
         eventsByReportId: new Map(),
         pendingRejectReportId: null,
-        // Full form_submissions list for the currently-viewed staff member,
-        // cached here so the "Show All" popup can list everything even
-        // though the card itself only renders the first AA_FORMS_SHOWN (see
-        // loadAndRenderViewedSections() / openFormsPopup()).
         allForms: [],
-        // BC/VPO popup, opened right after an incident report is approved
-        // -- see openBcVpoChoicePopup() below.
         pendingBcVpoReport: null,
-        allVendors: [], // Companies, loaded lazily the first time the BC popup opens
+        allVendors: [],
     };
 
     function incidentReportsCan(permissionKey) {
@@ -63,8 +34,6 @@
         return window.currentSupabaseProfile
             || (() => { try { return JSON.parse(localStorage.getItem("staffProfile") || "null"); } catch { return null; } })();
     }
-
-    /* ---------- lookups ---------- */
 
     function projectFor(id) { return state.allProjects.find(p => String(p.id) === String(id)); }
 
@@ -90,13 +59,9 @@
         rejected: { label: "Rejected", cls: "aa-status--rejected" },
     };
 
-    /* ---------- notifications ---------- */
-
     async function notify(userId, title, message, type, linkUrl, linkLabel) {
         if (!userId) return;
         try {
-            // supabase-js returns { error } instead of throwing -- check it so a
-            // failed insert (e.g. RLS) actually shows in the console.
             const { error } = await window.supabaseClient.from("notifications").insert({
                 user_id: userId, title, message, type,
                 link_url: linkUrl || null, link_label: linkLabel || null,
@@ -106,8 +71,6 @@
             console.warn("Couldn't send notification:", err);
         }
     }
-
-    /* ---------- data loading ---------- */
 
     async function loadAllStaff() {
         const { data, error } = await window.supabaseClient
@@ -126,9 +89,6 @@
         state.allProjects = data || [];
     }
 
-    // Batch-loads the project_files rows a set of incident reports point
-    // at (project_file_id), so "View filed PDF" links don't need one query
-    // per row. Merges into the shared cache rather than replacing it.
     async function loadProjectFilesFor(reports) {
         const ids = [...new Set(reports.filter(r => r.project_file_id).map(r => r.project_file_id))]
             .filter(id => !state.projectFilesById.has(id));
@@ -142,15 +102,6 @@
         (data || []).forEach(row => state.projectFilesById.set(row.id, row));
     }
 
-    // Batch-loads the FULL status timeline (incident_report_events) behind
-    // a set of reports and OVERWRITES the cache for each one every time --
-    // unlike loadProjectFilesFor() above (a project_files row, once filed,
-    // never changes), a report's event list keeps growing every time it's
-    // rejected/resubmitted/approved, so a "skip it, already cached" guard
-    // here would silently freeze the timeline at whatever it looked like
-    // the first time this report was ever rendered — Coleby: "the timeline
-    // needs the whole history." Always re-fetching everything currently on
-    // screen is cheap enough at this app's scale to just always be correct.
     async function loadReportEventsFor(reports) {
         const ids = [...new Set(reports.map(r => r.id))];
         if (!ids.length) return;
@@ -170,8 +121,6 @@
         });
     }
 
-    /* ---------- staff picker (Super Admin / IT only) ---------- */
-
     function populateStaffPicker() {
         const wrap = document.getElementById("aaStaffPickerWrap");
         const select = document.getElementById("aaStaffPicker");
@@ -190,12 +139,6 @@
         });
     }
 
-    /* ---------- report row rendering ---------- */
-
-    // Filename-style title used everywhere a report shows up (Needs Your
-    // Approval, Incident Reports, and — for form_submissions — Form
-    // Submissions): "Incident Report - IR-TP-001.pdf" once it has a real
-    // number, or a clear "(Pending)" placeholder before it's approved.
     function reportTitle(report) {
         const project = projectFor(report.project_id);
         return report.ir_number
@@ -211,11 +154,6 @@
         date_changed: "Date Changed",
     };
 
-    // The horizontal status timeline (Submitted -> Rejected -> Resubmitted
-    // -> Approved) shown on each report's own card, built from
-    // incident_report_events (see loadReportEventsFor()). Starts appearing
-    // right after the first submission, and while a report is waiting on a
-    // decision the last step reads "Waiting Approval" per Coleby's mockup.
     function reportTimelineHtml(report, events) {
         if (!events || !events.length) return "";
 
@@ -244,16 +182,6 @@
         return `<div class="aa-timeline">${stepsHtml}</div>`;
     }
 
-    // Attachment chips used to render right on each report's card (with a
-    // "See more" popup, then a per-attachment hide toggle once Coleby
-    // wanted to keep a specific file attached but off the card). Removed
-    // entirely per his follow-up: "i just dont want that to be seen at all
-    // the aprover will see the atched in the report when they go to review
-    // the pdf... just trying to clean it up by getting ride of information
-    // not needed." The approver already sees every attachment merged into
-    // the PDF via View PDF / View filed PDF (previewReportPdf() /
-    // viewFiledReportPdf()) — the card itself no longer lists them at all.
-
     function reportRowHtml(report, opts) {
         opts = opts || {};
         state.reportsById.set(String(report.id), report);
@@ -279,10 +207,6 @@
         lines.push(`<p class="aa-report-detail">${detailBits.join(" &middot; ")}</p>`);
 
         if (report.reason_for_report) {
-            // reason_for_report may hold rich-text HTML from the "Reason for
-            // Report" editor (pages/incident-report.html) -- strip it down
-            // to plain text before truncating for this preview line, so
-            // formatting doesn't show up as literal tags.
             const reasonPreview = window.IncidentReportPdf.richTextToPlainText(report.reason_for_report);
             if (reasonPreview) {
                 lines.push(`<p class="aa-report-reason">${aaEscapeHtml(truncate(reasonPreview, 140))}</p>`);
@@ -299,11 +223,8 @@
 
         lines.push(reportTimelineHtml(report, state.eventsByReportId.get(String(report.id))));
 
-        lines.push(`</div>`); // .aa-report-row-main
+        lines.push(`</div>`);
 
-        // Actions, consolidated (2026-12-03): the main one or two stay as
-        // buttons; everything else goes in a ⋮ menu. Menu items keep their
-        // old classes, so wireRowActions() handles them the same way.
         const id = aaEscapeHtml(report.id);
         const main = [];
         const more = [];
@@ -311,9 +232,7 @@
             if (incidentReportsCan("incident_reports.reject")) main.push(`<button type="button" class="auth-button auth-button--red aa-reject-btn" data-id="${id}">Reject</button>`);
             if (incidentReportsCan("incident_reports.approve")) main.push(`<button type="button" class="auth-button aa-approve-btn" data-id="${id}">Approve</button>`);
             more.push(`<button type="button" class="pav-menu-item aa-preview-btn" data-id="${id}">View PDF</button>`);
-            // The approver can fix just the date instead of rejecting.
             more.push(`<button type="button" class="pav-menu-item aa-change-date-btn" data-id="${id}">Change date</button>`);
-            // See the VPO or BC this would become, before deciding (nothing saved).
             more.push(`<button type="button" class="pav-menu-item aa-mock-btn" data-id="${id}" data-kind="vpo">Preview VPO</button>`);
             more.push(`<button type="button" class="pav-menu-item aa-mock-btn" data-id="${id}" data-kind="bc">Preview BC</button>`);
         }
@@ -340,8 +259,8 @@
             </button>`);
             lines.push(`<div class="pav-menu aa-menu hidden" role="menu">${more.join("")}</div>`);
         }
-        lines.push(`</div>`); // .aa-report-row-actions
-        lines.push(`</div>`); // .aa-report-row
+        lines.push(`</div>`);
+        lines.push(`</div>`);
 
         return lines.join("");
     }
@@ -373,14 +292,8 @@
         `;
     }
 
-    /* ---------- activity charts ---------- */
-
     const AA_CHART_COLORS = ["#1E76BD", "#F2A93B", "#5DBB63", "#8E6FCE", "#4FB8AF", "#C77DA0", "#D9534F", "#8C8C8C"];
 
-    // Plain CSS conic-gradient pie -- no charting library needed for two
-    // small summary charts. `slices` is [{ label, value, color }]; color
-    // can be a hex value or a var(--token) reference, both work fine
-    // inside conic-gradient().
     function buildPieChartHtml(slices, emptyLabel) {
         const nonZero = slices.filter(s => s.value > 0);
         const total = nonZero.reduce((sum, s) => sum + s.value, 0);
@@ -411,12 +324,6 @@
         `;
     }
 
-    // Two pie charts, per Coleby's mockup: one covering every form the
-    // currently-viewed person has submitted (each Form Submissions title
-    // its own slice, plus Incident Reports as one more slice so it reads
-    // as "all the forms"), and one breaking their Incident Reports down by
-    // status specifically. Scoped to whoever's activity is currently being
-    // viewed -- same person the rest of this page is already scoped to.
     function renderActivityCharts(myReports, forms) {
         const allFormsEl = document.getElementById("aaAllFormsChart");
         if (allFormsEl) {
@@ -444,8 +351,6 @@
             irStatusEl.innerHTML = buildPieChartHtml(slices, "No incident reports submitted yet.");
         }
     }
-
-    /* ---------- section loaders ---------- */
 
     async function loadAndRenderViewedSections() {
         const isMe = String(state.viewedStaffId) === String(state.myStaffId);
@@ -494,11 +399,6 @@
             needsApprovalSection?.classList.add("hidden");
         }
 
-        // Already-decided reports assigned to you -- "Needs Your Approval"
-        // above only ever shows pending ones, but you can still delete a
-        // report you approved/rejected from here (Coleby: the approver
-        // needs to be able to delete the form, not just while it's still
-        // pending on them).
         const decidedSection = document.getElementById("aaDecidedSection");
         if (isMe) {
             decidedSection?.classList.remove("hidden");
@@ -517,8 +417,6 @@
         }
     }
 
-    /* ---------- row action wiring ---------- */
-
     function wireRowActions(container) {
         container.querySelectorAll(".aa-approve-btn").forEach(btn => btn.addEventListener("click", () => approveReport(btn.dataset.id, btn)));
         container.querySelectorAll(".aa-reject-btn").forEach(btn => btn.addEventListener("click", () => openRejectPopup(btn.dataset.id)));
@@ -529,11 +427,8 @@
         container.querySelectorAll(".aa-view-form-btn").forEach(btn => btn.addEventListener("click", () => viewFormSubmissionPdf(btn.dataset.path)));
         container.querySelectorAll(".aa-preview-btn").forEach(btn => btn.addEventListener("click", () => previewReportPdf(btn.dataset.id, btn)));
         container.querySelectorAll(".aa-delete-report-btn").forEach(btn => btn.addEventListener("click", () => deleteReport(btn.dataset.id, btn)));
-        // ⋮ menus: open under the button, close on any outside tap, Esc or scroll.
         container.querySelectorAll(".aa-more-btn").forEach(btn => btn.addEventListener("click", (e) => {
             e.stopPropagation();
-            // The card's glass effect would throw off a fixed-position menu,
-            // so the menu is moved to the page itself the first time it opens.
             const menu = btn._aaMenu || (btn._aaMenu = btn.nextElementSibling);
             const open = menu.classList.contains("hidden");
             closeAaMenus();
@@ -550,7 +445,6 @@
     }
 
     function closeAaMenus() {
-        // A menu moved to <body> whose card was redrawn is left behind: drop it.
         document.querySelectorAll("body > .aa-menu").forEach(m => { if (!m._aaOwner || !document.body.contains(m._aaOwner)) m.remove(); });
         document.querySelectorAll(".aa-menu").forEach(m => m.classList.add("hidden"));
         document.querySelectorAll(".aa-more-btn").forEach(b => b.setAttribute("aria-expanded", "false"));
@@ -562,12 +456,6 @@
         window.addEventListener("scroll", closeAaMenus, true);
     }
 
-    /* ---------- "show all" form submissions popup ---------- */
-
-    // Same "very corporate" popup.popup--corporate treatment as the
-    // attachments "See more" popup above, reused for the full Form
-    // Submissions list (Coleby: "Form Submissions still shows all, please
-    // make it only show 4 and then add the show all").
     function openFormsPopup() {
         const forms = state.allForms || [];
 
@@ -599,11 +487,6 @@
         document.body.classList.remove("popup-active");
     }
 
-    // Lets the assigned approver see the report as a PDF before deciding
-    // (Coleby: "the person that is approving the form needs to see the form
-    // PDF version, but do not add a ID to it yet") — builds the same merged
-    // PDF approving would file, but with no ir_number, so the footer reads
-    // "IR-PENDING" instead of stamping a real one.
     async function previewReportPdf(reportId, btnEl) {
         const report = state.reportsById.get(String(reportId));
         if (!report) return;
@@ -622,13 +505,6 @@
         }
     }
 
-    // Lets the assigned approver delete a report (Coleby: "the person that
-    // approves the form needs to be able to delete the form"). Removes the
-    // filed PDF's actual bytes from Storage first (the RPC below can only
-    // clean up the DB rows — Postgres itself can't reach into Storage),
-    // then calls delete_incident_report_with_cleanup(), whose AFTER DELETE
-    // trigger also reclaims the IR number if this was the latest one for
-    // its project, so the next report filed doesn't leave a gap.
     async function removeStorageObjects(rows) {
         const byBucket = {};
         (Array.isArray(rows) ? rows : []).forEach(r => {
@@ -644,7 +520,6 @@
 
     async function deleteReport(reportId, btnEl) {
         if (!incidentReportsCan("incident_reports.delete_filed_report")) return;
-        // 2026-12-12: deleting an IR now also deletes any VPO/BC made from it.
         if (!window.confirm("Delete this incident report? Any VPO or BC made from it will be deleted too. This can't be undone.")) return;
 
         const report = state.reportsById.get(String(reportId));
@@ -657,8 +532,6 @@
             }
             const { data: removed, error } = await window.supabaseClient.rpc("delete_incident_report_with_cleanup", { p_id: reportId });
             if (error) throw error;
-            // The RPC hands back every filed document it unlinked (this IR's
-            // + its VPOs'/BCs') so their actual Storage objects go too.
             await removeStorageObjects(removed);
             await refreshEverything();
         } catch (error) {
@@ -676,10 +549,6 @@
     }
 
     async function viewFiledReportPdf(reportId) {
-        // The row list this button lives in was rendered from data that
-        // already went through loadProjectFilesFor(), so this is a cache
-        // hit in the normal case — a fresh lookup only happens if it
-        // somehow isn't (e.g. the row was rendered before the file existed).
         const { data: report } = await window.supabaseClient.from(INCIDENT_REPORTS_TABLE).select("project_file_id").eq("id", reportId).single();
         if (!report?.project_file_id) return;
         let fileRow = state.projectFilesById.get(report.project_file_id);
@@ -695,11 +564,7 @@
         window.FilePreview.open({ name: fileRow.file_name || "Incident Report.pdf", url: signed.signedUrl });
     }
 
-    /* ---------- reject popup ---------- */
-
     function openRejectPopup(reportId) {
-        // Defense in depth -- the Reject button that triggers this is
-        // already hidden without this permission, so this silently no-ops.
         if (!incidentReportsCan("incident_reports.reject")) return;
         state.pendingRejectReportId = reportId;
         document.getElementById("aaRejectReasonInput").value = "";
@@ -745,13 +610,6 @@
             if (btn) btn.disabled = false;
         }
     }
-
-    /* ---------- change date (approver, 2026-12-03) ----------
-       If the date is the only mistake, the approver fixes it here instead of
-       rejecting. set_incident_report_date() (sql/supabase-incident-report-
-       approver-date.sql) checks it's the approver, the report is waiting,
-       and the day isn't in the future, then logs "Date Changed" on the
-       report's history. */
 
     function todayIsoNY() {
         return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
@@ -812,13 +670,6 @@
             if (btn) btn.disabled = false;
         }
     }
-
-    /* ---------- searchable Client / Vendor picker (2026-12-03) ----------
-       Used by Create VPO ("Client / Vendor to adjust budget") and by the
-       VPO/BC mockups. Options are { type: 'client' | 'vendor', id, name, sub }.
-       Create new (VPO only): Client = just the legal name, saved to the
-       clients table (sql/supabase-vpo-clients.sql); Vendor = a note to add
-       them through vendor onboarding, with a link to Vendors › Add Vendor. */
 
     async function loadClients() {
         const { data, error } = await window.supabaseClient.from("clients").select("id, legal_name").order("legal_name", { ascending: true });
@@ -929,7 +780,7 @@
                 if (!list.classList.contains("hidden")) { e.stopPropagation(); open(false); }
             }
         });
-        list.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the box
+        list.addEventListener("mousedown", (e) => e.preventDefault());
         list.addEventListener("click", (e) => {
             const opt = e.target.closest(".aa-pick-opt");
             if (opt) { choose(shown[Number(opt.dataset.i)]); return; }
@@ -938,7 +789,6 @@
         clearBtn.addEventListener("click", () => { choose(null); input.focus(); });
         root.addEventListener("focusout", () => setTimeout(() => { if (!root.contains(document.activeElement)) open(false); }, 0));
 
-        // Create new › Client (legal name) or › Vendor (onboarding).
         const createKinds = cfg.createKinds || ["client", "vendor"];
         function showCreate(kind) {
             kind = createKinds.includes(kind) ? kind : createKinds[0];
@@ -1004,13 +854,6 @@
 
         return { get: () => selected, set: choose, refresh: render, focus: () => input.focus() };
     }
-
-    /* ---------- VPO / BC mockup (2026-12-03) ----------
-       The approver sees the real template filled from the report before
-       deciding. Built in the browser only: nothing saved, no number used
-       ("MOCKUP" where the number goes), every page marked MOCKUP with the
-       footer "Not for official use." Closing it throws it away. The Word
-       file is shown with docx-preview (loaded only when needed). */
 
     function loadScriptOnce(src, ready) {
         if (ready()) return Promise.resolve();
@@ -1085,9 +928,6 @@
             const scratch = document.createElement("div");
             await viewer.renderAsync(new Blob([filled.bytes]), scratch, null, { inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true, experimental: false });
             if (run !== mockRun || !state.mock) return;
-            // Every page: a gray MOCKUP watermark far behind the text (like a
-            // Word / Google Docs watermark) and "Not for official use." at the
-            // bottom. Both print.
             scratch.querySelectorAll("section.docx").forEach(sec => {
                 sec.classList.add("aa-mock-page");
                 const foot = document.createElement("div"); foot.className = "aa-mock-foot"; foot.textContent = "Not for official use.";
@@ -1105,10 +945,6 @@
         }
     }
 
-    // Saves the mockup as the real Word file (2026-12-03): the exact
-    // document the VPO/BC would be, plus a real Word watermark (gray
-    // MOCKUP behind the text) and "Not for official use." in the footer.
-    // Closer to the real thing than the in-portal preview.
     function downloadMockup() {
         const m = state.mock;
         const msg = document.getElementById("aaMockMessage");
@@ -1128,23 +964,13 @@
         }
     }
 
-    // Captures each rendered page (as shown) and adds it to one or more
-    // pdf-lib documents. Pictures Word crops/stretches (the logo) are
-    // pre-cropped first so they land where they show on screen.
     async function addPagesToPdf(pdfOrList, pages) {
         const pdfs = Array.isArray(pdfOrList) ? pdfOrList : [pdfOrList];
             for (const sec of pages) {
-                // Word crops and stretches pictures (like the logo) with CSS
-                // clip-path + transform, which the capture can't draw. So each
-                // such picture is pre-cropped to exactly what's on screen and
-                // put back in the same spot in the copy that gets captured.
                 const fixes = [];
                 const secBox = sec.getBoundingClientRect();
                 sec.querySelectorAll("img").forEach((img, i) => {
                     const cs = getComputedStyle(img);
-                    // Crop as [top, right, bottom, left] fractions measured from
-                    // the top-left corner. Word's rect() form, or the inset()
-                    // form the browser reports it as.
                     let crop = null;
                     const rectM = /rect\(([^)]+)\)/.exec(img.style.clipPath || "") || /rect\(([^)]+)\)/.exec(cs.clipPath || "");
                     const insetM = /inset\(([^)]+)\)/.exec(cs.clipPath || "");
@@ -1165,7 +991,7 @@
                         c.getContext("2d").drawImage(img, img.naturalWidth * left, img.naturalHeight * top, img.naturalWidth * (right - left), img.naturalHeight * (bottom - top), 0, 0, c.width, c.height);
                         img.dataset.mockFix = String(i);
                         fixes.push({ i, url: c.toDataURL("image/png"), left: box.x - secBox.left, top: box.y - secBox.top, w: box.w, h: box.h });
-                    } catch (_) { /* leave this one as is */ }
+                    } catch (_) {  }
                 });
                 const canvas = await window.html2canvas(sec, {
                     scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false,
@@ -1182,7 +1008,6 @@
                 });
                 sec.querySelectorAll("img[data-mock-fix]").forEach(im => im.removeAttribute("data-mock-fix"));
                 const dataUrl = canvas.toDataURL("image/png");
-                // CSS px → PDF points (72 per inch, 96 px per inch).
                 const w = sec.offsetWidth * 0.75, h = sec.offsetHeight * 0.75;
                 for (const pdf of pdfs) {
                     const png = await pdf.embedPng(dataUrl);
@@ -1197,12 +1022,6 @@
         await document.fonts.ready;
     }
 
-    // Renders a filled template into `host` with the mockup marks.
-    // docx-preview draws a floating picture (like the logo) where its anchor
-    // sits in the text, so in a centered title line it lands in the middle.
-    // Word places it from the margin/page instead. This re-reads each
-    // picture's position from the .docx and moves it to where Word puts it
-    // (left/right only; up/down already matches). 2026-12-04.
     function fixFloatingPictures(host, bytes) {
         try {
             const xml = new window.PizZip(bytes).file("word/document.xml")?.asText();
@@ -1212,19 +1031,16 @@
             const PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture";
             const body = dom.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "body")[0];
             if (!body) return;
-            // Every picture in the body in order, inline or floating.
             const wraps = [...body.getElementsByTagNameNS(WP, "*")]
                 .filter(n => (n.localName === "anchor" || n.localName === "inline") && n.getElementsByTagNameNS(PIC, "pic").length);
             const sections = [...host.querySelectorAll("section.docx")];
             const drawn = sections.flatMap(sec => [...sec.querySelectorAll("article img")]
                 .map(img => img.parentElement)
                 .filter(d => d && d.tagName === "DIV" && d.style.position === "relative" && d.style.display === "inline-block"));
-            if (drawn.length !== wraps.length) return; // can't match them up safely
+            if (drawn.length !== wraps.length) return;
             const emuPx = (v) => (Number(v) || 0) / 9525;
             wraps.forEach((w, i) => {
                 if (w.localName !== "anchor") return;
-                // A floating picture takes no room in the line in Word, so
-                // the text beside it (the title) stays where it is.
                 drawn[i].style.verticalAlign = "top";
                 const ph = w.getElementsByTagNameNS(WP, "positionH")[0];
                 if (!ph) return;
@@ -1273,8 +1089,6 @@
         return [...host.querySelectorAll("section.docx")];
     }
 
-    // Finalized BC/VPO → PDF (2026-12-04). Same look as the mockup PDF but
-    // with no watermark or footer.
     async function finalDocxToPdf(bytes) {
         await pdfLibs();
         const host = document.createElement("div");
@@ -1303,9 +1117,6 @@
         setTimeout(() => URL.revokeObjectURL(a.href), 8000);
     }
 
-    // Saves the preview exactly as shown (watermark and footer included) as a
-    // PDF, one page per document page (2026-12-03). Each page is captured as
-    // a picture and placed on a letter-size PDF page, all in the browser.
     async function downloadMockupPdf() {
         const m = state.mock;
         const docEl = document.getElementById("aaMockDoc");
@@ -1331,11 +1142,6 @@
             msg.textContent = err?.message || "Couldn't make the PDF. Please try again."; msg.className = "auth-message error";
         } finally { btn.disabled = false; btn.textContent = label; }
     }
-
-    /* ---------- Merge VPO mockups (2026-12-03) ----------
-       Pick reports with checkboxes, pick the client/vendor ONCE, and get one
-       merged PDF of every VPO mockup plus a .zip with one PDF per report.
-       Nothing is saved, no numbers are used: same rules as one mockup. */
 
     function mergeReportsList() {
         return [...state.reportsById.values()]
@@ -1367,7 +1173,6 @@
         document.getElementById("aaMergeAll").checked = false;
         updateMergeCount();
 
-        // Clients + the vendors on every project these reports belong to.
         const projectIds = [...new Set(reports.map(r => String(r.project_id)))];
         await Promise.all([loadClients(), ...projectIds.map(id => loadProjectVendors(id))]);
         createPicker(document.getElementById("aaMergeParty"), {
@@ -1422,7 +1227,6 @@
         const label = bar.querySelector(".aa-merge-progress-text");
         bar.classList.remove("hidden");
         say("");
-        // Rendered off screen, one report at a time.
         const host = document.createElement("div");
         host.className = "aa-mock-doc aa-mock-offscreen";
         document.body.appendChild(host);
@@ -1479,17 +1283,11 @@
     function closeMockup() {
         state.mock = null; mockRun++;
         document.getElementById("aaMockOverlay").classList.add("hidden");
-        document.getElementById("aaMockDoc").innerHTML = "";   // thrown away
+        document.getElementById("aaMockDoc").innerHTML = "";
         document.getElementById("aaMockPickers").innerHTML = "";
         document.body.classList.remove("popup-active");
     }
 
-    /* ---------- approve + file ---------- */
-
-    // Shared by the main Approve action and the "Retry filing" button —
-    // builds the merged PDF, uploads it into the project's Incident Report
-    // folder, and files it in project_files. Assumes `report` is already
-    // status === 'approved' with a real ir_number.
     async function fileApprovedReport(report, btnEl) {
         const project = projectFor(report.project_id);
         const mergedBytes = await window.IncidentReportPdf.buildMergedIncidentReportPdf(report, project, report.ir_number, window.supabaseClient);
@@ -1549,14 +1347,6 @@
         }
     }
 
-    /* ---------- BC / VPO decision (asked right after approval) ----------
-       No dismiss button, no backdrop-click-to-close -- Coleby: "it must be
-       a VPO or a BC". The only ways out of this popup are choosing BC,
-       choosing VPO, or confirming the Reject panel with a reason (which
-       is logged on the report, see confirmBcVpoReject() below). Cancel on
-       either the BC or the VPO popup comes back here rather than fully
-       dismissing, so the same rule holds all the way through. */
-
     function openBcVpoChoicePopup(report) {
         state.pendingBcVpoReport = report;
         hideBcVpoRejectPanel();
@@ -1580,9 +1370,6 @@
         hideBcVpoChoicePopup();
         openVpoPopup(report);
     }
-
-    /* ---------- "doesn't need a BC or VPO" -- requires a reason, logged
-       onto the incident report as bc_vpo_decision = 'rejected'. ---------- */
 
     function showBcVpoRejectPanel() {
         document.getElementById("aaBcVpoRejectReasonInput").value = "";
@@ -1625,8 +1412,6 @@
         }
     }
 
-    /* ---------- BC popup: Who to Charge / Who to CR Back ---------- */
-
     async function loadAllVendors() {
         try {
             const { data, error } = await window.supabaseClient
@@ -1647,13 +1432,6 @@
             .join("");
     }
 
-    /* ---------- BC/VPO template status + inline "replace template" upload
-       -- lives in the BC/VPO popups themselves rather than a separate
-       settings page, since this is the only place a project user/admin
-       needs to touch it (see js/bc-vpo-docs.js for the resolution rules:
-       project-specific template if one's been uploaded, else the company
-       default). ---------- */
-
     const BC_VPO_LABEL = { bc: "Back Charge", vpo: "VPO" };
 
     async function refreshBcVpoTemplateStatus(kind, projectId) {
@@ -1668,11 +1446,6 @@
             } else if (status.source === "default") {
                 statusEl.textContent = `Using the company default ${label} template (${status.fileName}).`;
             } else {
-                // No project or company-default template uploaded yet -- falls
-                // back to the built-in template shipped with the app itself
-                // (see js/bc-vpo-docs.js's KIND.bundledPath), so this is just
-                // informational, not a blocker. Uploading one now happens
-                // from Form Settings on the Incident Report page, not here.
                 statusEl.textContent = `Using the built-in ${label} template (${status.fileName}) — upload a project-specific one from Form Settings on the Incident Report page to replace it.`;
             }
         } catch (err) {
@@ -1697,9 +1470,6 @@
         refreshBcVpoTemplateStatus("bc", report.project_id);
     }
 
-    // "Back", not a real cancel -- returns to the choice popup rather than
-    // dismissing outright, so the BC/VPO/Reject decision still has to be
-    // made one way or another.
     function closeBcPopup() {
         document.getElementById("aaBcOverlay").classList.add("hidden");
         const report = state.pendingBcVpoReport;
@@ -1714,15 +1484,10 @@
                 .update({ bc_vpo_decision: decision, bc_vpo_decision_at: new Date().toISOString() })
                 .eq("id", reportId);
         } catch (err) {
-            // Non-fatal -- the BC/VPO record itself is what matters; this
-            // is just the audit trail on the incident report.
             console.warn("Couldn't record bc_vpo_decision on the report:", err);
         }
     }
 
-    // BC-<project_code>-### -- mirrors the IR-<project_code>-### scheme.
-    // Throws (with a message meant to be shown to the user) if the project
-    // has no project_code set, same guardrail as IR approval already has.
     async function bcNumberFor(projectId, project) {
         if (!project?.project_code) {
             throw new Error("This project has no Project Code set — open its Edit Project wizard (Job Name step) and set one before creating a BC.");
@@ -1777,10 +1542,6 @@
 
             await recordBcVpoDecision(report.id, "bc");
 
-            // The BC record itself is already safely in the database at this
-            // point -- a failure filling/filing the template from here on
-            // shouldn't read as "the BC wasn't created". It was; only the
-            // filing failed, and that's worth a distinct message.
             let filingNote;
             try {
                 const filed = await window.BcVpoDocs.fillAndFile("bc", {
@@ -1805,7 +1566,6 @@
             document.body.classList.remove("popup-active");
             state.pendingBcVpoReport = null;
             alert(`${bcNumber} created.${filingNote}`);
-            // Purchase orders (2026-12-06): move the money between the vendors' PO lines.
             if (window.POApply) window.POApply.bc(bcRow).catch(err => console.warn("Back charge not applied to a PO:", err));
             await refreshEverything();
         } catch (error) {
@@ -1817,15 +1577,12 @@
         }
     }
 
-    /* ---------- VPO popup: just the vendor -- everything else comes off the IR ---------- */
-
     async function openVpoPopup(report) {
         state.pendingBcVpoReport = report;
 
         const messageEl = document.getElementById("aaVpoMessage");
         if (messageEl) { messageEl.textContent = ""; messageEl.className = "auth-message"; }
 
-        // Client / Vendor to adjust budget (2026-12-03).
         state.vpoParty = null;
         await Promise.all([loadClients(), loadProjectVendors(report.project_id)]);
         state.vpoPicker = createPicker(document.getElementById("aaVpoParty"), {
@@ -1842,7 +1599,6 @@
         refreshBcVpoTemplateStatus("vpo", report.project_id);
     }
 
-    // "Back", not a real cancel -- same reasoning as closeBcPopup() above.
     function closeVpoPopup() {
         document.getElementById("aaVpoOverlay").classList.add("hidden");
         const report = state.pendingBcVpoReport;
@@ -1850,10 +1606,6 @@
         else document.body.classList.remove("popup-active");
     }
 
-    // VPO-<project_code>-<building>-<seq for that building>-<project total
-    // AS OF THIS VPO's CREATION>. The last segment is a fixed snapshot,
-    // confirmed with Coleby -- it counts up over time but never rewrites
-    // an already-issued VPO's number.
     async function vpoNumberFor(projectId, project, buildingNumber) {
         if (!project?.project_code) {
             throw new Error("This project has no Project Code set — open its Edit Project wizard (Job Name step) and set one before creating a VPO.");
@@ -1872,21 +1624,17 @@
         };
     }
 
-    // Draws (2026-11-16): a filed VPO adds a line to the project's budget
-    // (Accounting › Budget) so the contract and the next draw include it —
-    // same idea as the CO1, CO2… lines in the AIA workbook. Only when the
-    // project already has a budget; lines go in a "VPOs" group.
     async function addVpoToBudget(vpo) {
         const sb = window.supabaseClient;
         if (!vpo || vpo.price == null || !Number(vpo.price)) return;
         const { data: any, error: anyErr } = await sb.from("budget_lines").select("id, sort_order").eq("project_id", vpo.project_id).order("sort_order", { ascending: false }).limit(1);
-        if (anyErr || !any || !any.length) return; // no budget on this project (or Draws not set up)
+        if (anyErr || !any || !any.length) return;
         let sectionId = null;
         const { data: sec } = await sb.from("budget_sections").select("id").eq("project_id", vpo.project_id).is("parent_id", null).eq("name", "VPOs").maybeSingle();
         if (sec) sectionId = sec.id;
         else {
             const { data: made } = await sb.from("budget_sections").insert({ project_id: vpo.project_id, name: "VPOs", cost_type: "hard", sort_order: 9999 }).select("id").single();
-            if (made) sectionId = made.id; // no budget permission → the line lands under "Other"
+            if (made) sectionId = made.id;
         }
         const what = String(vpo.change_in_scope || vpo.reason_for_report || "").trim().replace(/\s+/g, " ").slice(0, 80);
         const { data: line, error } = await sb.from("budget_lines").insert({
@@ -1931,8 +1679,6 @@
                 building_number: report.buildings || null,
                 building_seq: buildingSeq,
                 project_total_at_creation: projectTotal,
-                // A client keeps vendor_id empty; vendor_name holds the
-                // name either way so older screens still show who it's for.
                 vendor_id: party.type === "vendor" ? party.id : null,
                 vendor_name: party.name,
                 budget_party_type: party.type,
@@ -1953,7 +1699,6 @@
 
             await recordBcVpoDecision(report.id, "vpo");
 
-            // Same "record is safe even if filing fails" handling as confirmBc().
             let filingNote;
             try {
                 const filed = await window.BcVpoDocs.fillAndFile("vpo", {
@@ -1977,7 +1722,6 @@
             document.body.classList.remove("popup-active");
             state.pendingBcVpoReport = null;
             alert(`${vpoNumber} created.${filingNote}`);
-            // Purchase orders (2026-12-06): adjust the vendor's PO line by this VPO.
             if (window.POApply) window.POApply.vpo(vpoRow).catch(err => console.warn("VPO not applied to a PO:", err));
             await refreshEverything();
         } catch (error) {
@@ -2006,13 +1750,9 @@
         }
     }
 
-    /* ---------- refresh everything ---------- */
-
     async function refreshEverything() {
         await loadAndRenderViewedSections();
     }
-
-    /* ---------- init ---------- */
 
     function wirePopups() {
         document.getElementById("aaCancelRejectBtn")?.addEventListener("click", closeRejectPopup);
@@ -2044,8 +1784,6 @@
 
         document.getElementById("aaBcChoiceBtn")?.addEventListener("click", chooseBc);
         document.getElementById("aaVpoChoiceBtn")?.addEventListener("click", chooseVpo);
-        // No close button and no backdrop-dismiss wired here on purpose --
-        // see the comment on openBcVpoChoicePopup() above.
         document.getElementById("aaBcVpoRejectToggleBtn")?.addEventListener("click", showBcVpoRejectPanel);
         document.getElementById("aaBcVpoRejectCancelBtn")?.addEventListener("click", hideBcVpoRejectPanel);
         document.getElementById("aaBcVpoRejectConfirmBtn")?.addEventListener("click", confirmBcVpoReject);
@@ -2078,7 +1816,7 @@
         state.myName = (profile && (profile.full_name || profile.username)) || "Staff";
         state.viewedStaffId = state.myStaffId;
         if (window.Permissions) {
-            try { await window.Permissions.initPermissions(); } catch { /* incidentReportsCan() fails open regardless */ }
+            try { await window.Permissions.initPermissions(); } catch {  }
         }
         state.isAdmin = incidentReportsCan("incident_reports.view_all_activity");
 

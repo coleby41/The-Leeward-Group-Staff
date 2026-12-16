@@ -1,20 +1,3 @@
-// Vendor Portal: "New Vendor Portal Access Request" form. Public (deploy
-// with --no-verify-jwt).
-//
-//   { action: "w9_upload_url", file_name }  -> { path, token }
-//       A one-time upload slot for the applicant's W-9 (company-w9s bucket,
-//       applications/ folder). The portal uploads the PDF straight there.
-//   { action: "submit", ...fields, w9_path, lang }
-//       Two sections (2026-12-11): the vendor application (company, business
-//       address + where checks go, W-9) and the account holder application
-//       (first/last name, title, language, work email, mobile, office phone,
-//       two attestations). Needs sql/supabase-vendor-application-v2.sql.
-//       Saves the application, creates the applicant's (pending) portal
-//       login, emails them a confirmation with a sign-in link, and tells
-//       the staff who approve applications.
-//
-// Deploy:  supabase functions deploy vendor-apply --no-verify-jwt
-
 import { CORS_HEADERS, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { renderApplicationReceivedEmail, renderSignInEmail } from "../_shared/bid-email.ts";
 import {
@@ -65,11 +48,10 @@ async function submit(body: Row) {
     attest_accurate: body.attest_accurate === true,
     contact_title: clean(body.contact_title, 120),
     contact_email: normalizeEmail(body.contact_email),
-    contact_phone: clean(body.contact_phone, 40),   // mobile
+    contact_phone: clean(body.contact_phone, 40),
     ssn_fid: clean(body.ssn_fid, 20),
     w9_path: clean(body.w9_path, 400),
     language: lang(body.lang),
-    // Terms of Use accepted in the popup on Submit (2026-11-11). Version = js/terms.js VERSION.
     terms_version: clean(body.terms_version, 40),
     terms_accepted_at: new Date().toISOString(),
     terms_accepted_ip: clean(body._ip, 80),
@@ -93,15 +75,11 @@ async function submit(body: Row) {
 
   const admin = serviceClient();
 
-  // The W-9 has to really be there.
   const folder = f.w9_path!.split("/").slice(0, -1).join("/");
   const fileName = f.w9_path!.split("/").pop();
   const { data: listed } = await admin.storage.from(W9_BUCKET).list(folder, { search: fileName });
   if (!(listed || []).some((o: Row) => o.name === fileName)) return json({ ok: false, error: "w9_missing", fields: ["w9_path"] }, 400);
 
-  // Already has a login? Don't create a second application -- just send
-  // them a sign-in link (same answer either way, so this can't be used to
-  // check whether an email is registered).
   const existing = await findVendorUserByEmail(admin, f.contact_email);
   if (existing && (existing.status === "active" || existing.status === "pending")) {
     const link = await createLoginLink(admin, existing.id);
@@ -118,7 +96,6 @@ async function submit(body: Row) {
   const { data: application, error: appError } = await admin.from("vendor_applications").insert(f).select().single();
   if (appError) throw appError;
 
-  // A rejected applicant re-applying gets their old login row back.
   const userRow = {
     email: f.contact_email,
     name: f.contact_name,

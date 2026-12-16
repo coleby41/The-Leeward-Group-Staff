@@ -1,26 +1,3 @@
-/* ============================================================================
-   updates-card.js — "Company Updates" dashboard card
-   Requires this markup in dashboard.html (note: no "View all" link per spec):
-
-     <div class="card">
-       <div class="card-header">
-         <h2 class="card-title">📣 Company Updates</h2>
-       </div>
-       <div id="companyUpdatesList" class="info-list"></div>
-       <button type="button" id="makeUpdateBtn" class="auth-link" style="display:none; background:none; border:none; padding:0; cursor:pointer;">
-         Make a Company Update
-       </button>
-     </div>
-
-   Table: public.company_updates (title, description, author_id, author_name)
-
-   PERMISSIONS NOTE: "Only Super Admin / Owner / IT may create updates" is
-   enforced here by hiding/disabling the button for other roles. Because this
-   portal's custom auth means there's no server-side identity (see
-   supabase-dashboard-setup.sql comments), this is a UI-level gate only —
-   not a database-enforced one.
-============================================================================ */
-
 (function () {
   "use strict";
 
@@ -148,7 +125,7 @@
       }
 
       DS.closePopup(overlay);
-      window.showToast?.("Update posted."); // shared bottom-right popup (js/toast.js)
+      window.showToast?.("Update posted.");
       loadUpdates();
     });
   }

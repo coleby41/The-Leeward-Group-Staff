@@ -1,17 +1,3 @@
--- ============================================================================
--- Two-way delete: VPO/BC <-> Incident Report (2026-12-12)
--- Run once in the Supabase SQL Editor. Safe to re-run.
---
--- Before: deleting a VPO/BC only removed its IR if that IR was a migrated
--- "Legacy" shell. Now it removes the linked IR every time, unless another
--- VPO/BC still uses that same IR. The IR's number is reclaimed like a
--- normal IR delete, and the IR's filed PDF path is handed back to the page
--- so it can remove the file from Storage.
--- Also: deleting an IR now deletes every VPO/BC made from it (+ their filed
--- documents). Its return type changes, so it is dropped and re-created.
--- Same copy as sql/supabase-bc-vpo-setup.sql (sections 11 + 12).
--- ============================================================================
-
 drop function if exists public.delete_bc_with_cleanup(uuid);
 create function public.delete_bc_with_cleanup(p_id uuid)
 returns table(deleted_shell_ir_bucket text, deleted_shell_ir_storage_path text)
@@ -45,8 +31,6 @@ begin
       if v_ir.project_file_id is not null then
         select * into v_ir_file from public.project_files where id = v_ir.project_file_id;
       end if;
-      -- back_charges.incident_report_id is "on delete cascade" (section 3),
-      -- so deleting the IR takes this back_charges row with it too.
       delete from public.incident_reports where id = v_ir.id;
       if v_ir_file.id is not null then
         delete from public.project_files where id = v_ir_file.id;
@@ -95,8 +79,6 @@ begin
       if v_ir.project_file_id is not null then
         select * into v_ir_file from public.project_files where id = v_ir.project_file_id;
       end if;
-      -- vpos.incident_report_id is "on delete cascade" (section 5), so
-      -- deleting the IR takes this vpos row with it too.
       delete from public.incident_reports where id = v_ir.id;
       if v_ir_file.id is not null then
         delete from public.project_files where id = v_ir_file.id;
@@ -112,7 +94,6 @@ $$;
 
 grant execute on function public.delete_vpo_with_cleanup(uuid) to authenticated;
 
--- ---- IR -> VPO/BC ----
 drop function if exists public.delete_incident_report_with_cleanup(uuid);
 create function public.delete_incident_report_with_cleanup(p_id uuid)
 returns table(bucket text, storage_path text)
@@ -132,7 +113,6 @@ begin
     raise exception 'Only this report''s assigned approver can delete it.';
   end if;
 
-  -- the IR's own filed PDF + every linked VPO/BC's filed document
   select array_agg(fid) into v_file_ids from (
     select v_row.project_file_id as fid
     union all select project_file_id from public.vpos where incident_report_id = p_id
@@ -144,12 +124,8 @@ begin
     where pf.id = any(coalesce(v_file_ids, '{}'));
 
   delete from public.project_files where id = any(coalesce(v_file_ids, '{}'));
-  delete from public.incident_reports where id = p_id;  -- cascades to its vpos/back_charges
+  delete from public.incident_reports where id = p_id;
 end;
 $$;
 
 grant execute on function public.delete_incident_report_with_cleanup(uuid) to authenticated;
-
--- Check: both should be gone from the function text
---   select proname from pg_proc where proname in ('delete_bc_with_cleanup','delete_vpo_with_cleanup')
---     and prosrc like '%is_legacy_migration%';   -- expect 0 rows

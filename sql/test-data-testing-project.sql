@@ -1,24 +1,5 @@
--- ============================================================================
--- Test data for "TESTING PROJECT - DO NOT PUT REAL DATA"
--- id 7dcf2d22-f6be-4c25-b6d0-5723b9c0aeb0
---
--- Fills every table the archive export reads so each Records PDF has rows:
--- timeline, contacts, utilities, vendors, contracts, invoices, incident
--- reports + VPOs + back charges, bid packages + invites, budget, draws,
--- to-dos and project team.
---
--- Safe to run more than once: it first removes the rows it added last time
--- (everything it adds is stamped "Test data"). It never touches real
--- projects. Vendors and staff are borrowed from your existing Companies and
--- staff_users tables (nothing new is created there).
---
--- Run in the Supabase SQL editor.
--- ============================================================================
-
 begin;
 
--- Incident reports normally force "pending approval" and need a default
--- approver. Turn those two triggers off just for this script.
 alter table public.incident_reports disable trigger incident_reports_set_defaults;
 alter table public.incident_reports disable trigger incident_reports_log_submitted;
 
@@ -44,7 +25,6 @@ begin
     raise exception 'Test project % not found', p;
   end if;
 
-  -- ---- Borrow 6 vendors and up to 3 staff ---------------------------------
   select array_agg(id order by id), array_agg("Name" order by id)
     into v_id, v_name
     from (select id, "Name" from public."Companies" where "Name" is not null order by id limit 6) c;
@@ -58,22 +38,20 @@ begin
            where auth_user_id is not null and full_name is not null
            order by full_name limit 3) s;
 
-  -- ---- Clear last run's rows ----------------------------------------------
-  delete from public.incident_reports        where project_id = p and submitted_by_name = tag;  -- VPOs + BCs cascade
-  delete from public.draws                   where project_id = p and created_by_name = tag;   -- draw lines cascade
+  delete from public.incident_reports        where project_id = p and submitted_by_name = tag;
+  delete from public.draws                   where project_id = p and created_by_name = tag;
   delete from public.project_invoices        where project_id = p and created_by_name = tag;
   delete from public.budget_lines            where project_id = p and created_by_name = tag;
   delete from public.budget_sections         where project_id = p and name in ('Hard costs', 'Soft costs', 'VPOs (test)');
-  delete from public.bid_packages            where project_id = p and created_by_name = tag;   -- invites cascade
+  delete from public.bid_packages            where project_id = p and created_by_name = tag;
   delete from public.schedule_tasks          where project_id = p and created_by_name = tag;
   delete from public.schedule_phases         where project_id = p and created_by_name = tag;
   delete from public.project_contacts        where project_id = p and created_by_name = tag;
   delete from public.project_utility_accounts where project_id = p and created_by_name = tag;
   delete from public.vendor_project_assignments where project_id = p and added_by_name = tag;
   delete from public.project_vendor_contracts where project_id = p and uploaded_by_name = tag;
-  delete from public.project_todo_items      where project_id = p and created_by_name = tag;   -- sub-items cascade
+  delete from public.project_todo_items      where project_id = p and created_by_name = tag;
 
-  -- ---- Project basics -----------------------------------------------------
   update public.projects
      set contract_value = coalesce(contract_value, 1850000),
          start_date     = coalesce(start_date, date '2025-03-03'),
@@ -81,7 +59,6 @@ begin
          plan_locked_by_name = coalesce(plan_locked_by_name, tag)
    where id = p;
 
-  -- ---- Timeline -----------------------------------------------------------
   insert into public.schedule_phases (project_id, name, phase_type, description, sort_order, created_by_name)
   values (p, 'Pre-construction', 'pre_construction', 'Design, permits, budget', 1, tag) returning id into ph_pre;
   insert into public.schedule_phases (project_id, name, phase_type, description, sort_order, created_by_name)
@@ -109,7 +86,6 @@ begin
     (p, ph_close,'task',      'Punch list',              '2026-01-26', '2026-02-13', '2026-01-12', '2026-01-30', 'complete', 100, 'medium', s_name[2], null,     null,      1, tag),
     (p, ph_close,'milestone', 'Certificate of occupancy',null,         '2026-02-20', null,         '2026-02-06', 'complete', 100, 'urgent', null,      null,     null,      2, tag);
 
-  -- ---- Contacts + utilities ----------------------------------------------
   insert into public.project_contacts (project_id, contact_type, full_name, title, company_name, phone, email, notes, created_by_name) values
     (p, 'property_owner',      'Jordan Test',   'Owner',             'Test Holdings LLC',    '910-555-0101', 'jordan@example.com',  'Prefers email', tag),
     (p, 'point_of_contact',    'Riley Sample',  'Site super',        'The Leeward Group',    '910-555-0102', 'riley@example.com',   null,            tag),
@@ -122,7 +98,6 @@ begin
     (p, 'water',    'Test Water Auth','TEST-W-2002', '123 Test St, Wilmington, NC', 'M-55502', 'transferred', '2025-03-10', '2026-02-27', '800-555-0111', tag),
     (p, 'trash',    'Test Waste',     'TEST-T-3003', '123 Test St, Wilmington, NC', null,      'closed',      '2025-04-01', '2026-02-13', '800-555-0112', tag);
 
-  -- ---- Vendors on project + contracts ------------------------------------
   for i in 1..6 loop
     insert into public.vendor_project_assignments (company_id, project_id, scope, added_by_name, coi_requested_at, coi_received_at)
     values (v_id[i], p,
@@ -139,7 +114,6 @@ begin
     on conflict (project_id, company_id) do nothing;
   end loop;
 
-  -- ---- Budget -------------------------------------------------------------
   insert into public.budget_sections (project_id, name, cost_type, sort_order) values (p, 'Hard costs', 'hard', 1) returning id into sec_hard;
   insert into public.budget_sections (project_id, name, cost_type, sort_order) values (p, 'Soft costs', 'soft', 2) returning id into sec_soft;
   insert into public.budget_sections (project_id, name, cost_type, sort_order) values (p, 'VPOs (test)', 'hard', 3) returning id into sec_vpo;
@@ -159,7 +133,6 @@ begin
   insert into public.budget_lines (project_id, section_id, description, total_budget, equity_budget, retainage_pct, sort_order, source, created_by_name)
   values (p, sec_soft, 'Permits & fees',      38000,  38000, 0, 2, 'manual', tag) returning id into bl_permit;
 
-  -- ---- Incident reports -> VPOs and back charges --------------------------
   insert into public.incident_reports
     (project_id, report_date, price, buildings, unit_numbers, person_making_report, reason_for_report, change_in_scope,
      who_caused_issue, status, submitted_by_name, assigned_approver_name, decided_at, ir_number)
@@ -197,7 +170,6 @@ begin
   values (ir2, p, 'BC-TEST-001', v_id[5], v_name[5], v_id[3], v_name[3], 'TESTING PROJECT', '2025-08-11', 2650, '1', '102',
           'Riley Sample', 'Framing damaged by plumbing crew', 'Replace two damaged studs and header', tag);
 
-  -- ---- Draws --------------------------------------------------------------
   insert into public.draws (project_id, draw_number, period_to, application_date, status, submitted_at, submitted_by_name, funded_at, funded_amount, created_by_name)
   values (p, 1, '2025-05-31', '2025-06-05', 'funded',    '2025-06-05 10:00-04', tag, '2025-06-16 12:00-04', 198000, tag) returning id into d1;
   insert into public.draws (project_id, draw_number, period_to, application_date, status, submitted_at, submitted_by_name, funded_at, funded_amount, created_by_name)
@@ -217,7 +189,6 @@ begin
     (d3, bl_mep,         0, 120000, 22000),
     (d3, bl_permit,  38000,      0,     0);
 
-  -- ---- Invoices (most tagged to a budget line + draw) ---------------------
   insert into public.project_invoices (project_id, vendor_id, vendor_name, invoice_number, description, total_due, invoice_date, paid, budget_line_id, draw_id, is_stored_material, created_by_name) values
     (p, v_id[1]::text, v_name[1], 'T-1001', 'Clearing and rough grade',     150000, '2025-05-20', true,  bl_site,   d1, false, tag),
     (p, v_id[1]::text, v_name[1], 'T-1002', 'Final grade',                   35000, '2025-06-18', true,  bl_site,   d2, false, tag),
@@ -233,7 +204,6 @@ begin
     (p, null,          'Test County', 'T-PERMIT', 'Building permit fees',    38000, '2025-04-11', true,  bl_permit, d3, false, tag),
     (p, null,          'Test Architects', 'T-A-01', 'Design + CA',           48000, '2025-05-02', true,  bl_arch,   d1, false, tag);
 
-  -- ---- Bid packages + invites --------------------------------------------
   insert into public.bid_packages (project_id, name, trade_tag_name, scope, location, due_at, contact_name, contact_email, status, awarded_at, awarded_by_name, created_by_name)
   values (p, 'Framing', 'Framing', 'All wood framing, sheathing and blocking', '123 Test St, Wilmington, NC',
           '2025-04-25 17:00-04', coalesce(s_name[2], 'Test PM'), 'pm@example.com', 'awarded', '2025-04-29 11:00-04', tag, tag)
@@ -250,7 +220,6 @@ begin
     (bp2, v_id[1], v_name[1], 'bids4@example.com', 'sent',         '2026-01-05 09:00-05', null,                  null,                  null,   null,         null,     null);
   update public.bid_packages set awarded_invite_id = (select id from public.bid_invites where package_id = bp1 and status = 'awarded') where id = bp1;
 
-  -- ---- To-dos -------------------------------------------------------------
   insert into public.project_todo_items (project_id, title, position, completed, created_by_name)
   values (p, 'Close out documents', 1, true, tag) returning id into td1;
   insert into public.project_todo_items (project_id, title, position, completed, created_by_name) values
@@ -259,7 +228,6 @@ begin
   insert into public.project_todo_subitems (todo_item_id, project_id, label, completed)
   values (td1, p, 'As-built drawings', true), (td1, p, 'O&M manuals', true);
 
-  -- ---- Project team -------------------------------------------------------
   if s_auth is not null then
     for i in 1..array_length(s_auth, 1) loop
       insert into public.project_members (project_id, user_id, role, can_view_financials)

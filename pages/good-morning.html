@@ -4,7 +4,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -16,15 +15,10 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
-<!-- Good Morning — once-a-day, onboarding-style walkthrough of what changed
-     (js/good-morning.js). Reached via js/morning-check.js on the first page
-     load of the day. Deliberately full-screen with no header/sidebar, like
-     the login page: one step at a time, then "Let's go" into the portal. -->
 <body class="gm-page">
 
 <div class="gm-shell">
@@ -45,7 +39,6 @@
     <main class="gm-card" aria-live="polite">
         <div class="gm-dots" id="gmDots" aria-hidden="true"></div>
 
-        <!-- good-morning.js renders the current step in here. -->
         <div class="gm-step" id="gmStep">
             <p class="gm-eyebrow" id="gmDate"></p>
             <h1 class="gm-title">Good morning</h1>

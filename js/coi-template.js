@@ -1,31 +1,3 @@
-/* ===========================================================
-   COI TEMPLATE — shared (2026-11-10)
-
-   One COI template per project: a sample COI showing the coverage and
-   additional-insured wording that project needs. The file is a normal
-   project_files row (Contracts & Procurement › Vendors); the link lives in
-   public.project_coi_templates (one row per project).
-
-   Vendors can't upload their own COI in the Vendor Portal until a template
-   is posted, and staff can't Award (when a COI is needed) or Request COI
-   without one — vendor-api and bid-invites enforce both.
-
-   Used by: project-bid-invites.html, projects.html (Overview),
-   project-files.html, vendors.html (Generate A Invite Bid).
-
-   API (window.CoiTemplate):
-     load(projectId)                     → { file, uploaded_by_name, updated_at } | null
-     upload(project, file)               → uploads a PDF and makes it the template
-     useExisting(projectId, fileId)      → makes an existing project PDF the template
-     remove(projectId)                   → unlinks it (the file stays in Project Files)
-     open(file)                          → in-portal preview (never a new tab)
-     canManage()                         → has projects.manage_bid_invites
-     mount(el, { project, canManage, intro, compact }) → renders the card;
-         returns { reload(), get value }
-   Every change fires window "coi-template:changed" { projectId, template }
-   so other parts of the page (Request COI, Award, the wizard) can react.
-   Requires supabase-config.js, project-fields.js, file-preview.js.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -121,7 +93,6 @@
         });
     }
 
-    // The card: status chip, the file (View / Remove), Upload / Replace.
     function mount(el, opts) {
         const project = opts.project;
         const manage = opts.canManage ?? canManage();
@@ -129,7 +100,7 @@
         let tpl = null;
         let busy = false;
         let ready = false;
-        let armed = false;      // Remove takes two clicks
+        let armed = false;
         const inputId = `coiTplInput-${Math.random().toString(36).slice(2, 8)}`;
 
         function render() {
@@ -180,7 +151,6 @@
             if (b.dataset.coiAct === "view" && tpl) open(tpl.file);
             if (b.dataset.coiAct === "remove") doRemove();
         });
-        // Another card on the page (or Project Files' "Set as COI template") changed it.
         window.addEventListener("coi-template:changed", e => {
             if (String(e.detail.projectId) !== String(project.id) || busy) return;
             tpl = e.detail.template; render();

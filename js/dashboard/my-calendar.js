@@ -1,28 +1,10 @@
-/* ============================================================================
-   my-calendar.js — shared portal-calendar data (2026-11-20)
-
-   Your portal events (made in the portal, no Google / Outlook): the ones you
-   made, plus the ones you're invited to or assigned (calendar_event_people).
-   Used by:
-     - Home › "Calender For You" (home-today.js month view, home-calendar.js
-       Rows) — "+ Event" and tapping an event open the Calendar page
-     - the Calendar page (js/calendar-page.js)
-   Declined invites, and events you only assigned to others, are left out of
-   *your* calendar.
-
-   window.MyCalendar
-     .load(force)                -> { events, mine: Map(eventId -> your people row) }
-     .occurrenceDates(ev, from, to)
-     .occurrences(fromISO, toISO) -> your events in that date range, repeats expanded
-     .color                      -> Leeward blue
-============================================================================ */
 (function () {
   "use strict";
   const COLOR = "#085c98";
   const ASSIGNED_COLOR = "#127a68";
-  let cache = null;        // { events, mine, me }
-  let colors = {};         // your colors from Calendar settings
-  let settings = {};       // your Calendar settings row (overdue_*, coi_warn_days, ...)
+  let cache = null;
+  let colors = {};
+  let settings = {};
   let loading = null;
 
   const sb = () => window.supabaseClient;
@@ -37,7 +19,6 @@
     return t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null;
   }
 
-  // Same rules as supabase/functions/_shared/my-calendar.ts occurrenceDates().
   function occurrenceDates(ev, from, to) {
     const start = ev.start_date;
     const span = Math.max(0, daysBetween(start, ev.end_date || start));
@@ -63,7 +44,7 @@
   }
 
   async function myStaffId() {
-    try { await window.supabaseInitialProfilePromise; } catch (_) { /* fall through */ }
+    try { await window.supabaseInitialProfilePromise; } catch (_) {  }
     const p = window.currentSupabaseProfile || (() => { try { return JSON.parse(localStorage.getItem("staffProfile") || "null"); } catch { return null; } })();
     return p?.id || null;
   }
@@ -91,7 +72,6 @@
     return loading;
   }
 
-  // Is this event on *my* calendar, and how? -> null | {kind: "own"|"invite"|"assign", person}
   function relation(ev, data) {
     const p = data.mine.get(ev.id);
     if (p) {
@@ -102,7 +82,6 @@
     return null;
   }
 
-  // Your events in [from, to] (YYYY-MM-DD), one entry per occurrence.
   async function occurrences(from, to) {
     const data = await load();
     const out = [];
@@ -126,18 +105,13 @@
     return out.sort((a, b) => a.start - b.start);
   }
 
-  // Old phone reminders opened /pages/dashboard?event=<id>; send them on.
   if (/\/dashboard(\.html)?$/.test(location.pathname)) {
     const old = new URLSearchParams(location.search).get("event");
     if (old) location.replace(`/pages/calendar.html?event=${encodeURIComponent(old)}`);
   }
 
-  // Home: the "Calender For You" title opens the Calendar page.
   document.addEventListener("DOMContentLoaded", () => {
-    // Home header is just the title + Rows / Calendar (2026-11-20). Adding events,
-    // linking calendars and settings all live on the Calendar page now.
     const tools = document.querySelector(".hm-today-tools");
-    // "Calender For You" heading opens the Calendar page.
     const head = tools?.closest(".hm-section-head")?.querySelector("h2");
     if (head && !head.querySelector("a")) {
       const a = document.createElement("a");

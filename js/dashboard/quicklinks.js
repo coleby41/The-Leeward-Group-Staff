@@ -1,37 +1,9 @@
-/* ============================================================================
-   quicklinks-card.js — "Quick Links" dashboard card
-   Requires: dashboard-shared.js loaded first, and this markup in dashboard.html:
-
-     <div class="card">
-       <div class="card-header">
-         <h2 class="card-title">Quick Links</h2>
-       </div>
-       <div id="quickLinksGrid" class="quick-links-grid"></div>
-       <a href="#" id="editShortcutsLink" class="auth-link">Edit shortcuts</a>
-     </div>
-
-   Tables: public.quick_link_types (catalog, extensible), public.user_quick_links
-   (each user's picks, max 6, enforced here in JS).
-
-   ADDING A NEW SHORTCUT TYPE LATER: insert a row into quick_link_types (SQL).
-   If it needs a bespoke glyph, add an entry to the ICONS map and a matching
-   keyword rule to LABEL_ICON_RULES below (or set icon_class to an existing
-   ICONS key) — no other code changes required. Unmatched types fall back to
-   ICONS.default. That's the "future expansion" path the spec asked for.
-============================================================================ */
-
 (function () {
   "use strict";
 
   const DS = window.DashboardShared;
   const MAX_SHORTCUTS = 12;
 
-  // Inline SVG glyphs, styled dark green on a light green block via
-  // .quick-link-icon / .quick-link-icon svg in styles.css. Looked up by
-  // resolveIcon() below, which checks icon_class first, then falls back to
-  // matching keywords in the shortcut's label. Add a new key + keyword rule
-  // when a new shortcut type needs a bespoke glyph; anything unmatched falls
-  // back to ICONS.default (a link icon), so no other code changes required.
   const ICON_SVG_ATTRS = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
   const ICONS = {
     expense: `<svg ${ICON_SVG_ATTRS}><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path><rect x="9" y="11" width="6" height="4" rx="1" fill="currentColor" stroke="none"></rect></svg>`,
@@ -49,7 +21,6 @@
     default: `<svg ${ICON_SVG_ATTRS}><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>`,
   };
 
-  // label keyword -> ICONS key. Checked in order; first match wins.
   const LABEL_ICON_RULES = [
     [/expense/i, "expense"],
     [/time\s*sheet|timesheet/i, "timesheet"],
@@ -59,21 +30,16 @@
     [/site|website/i, "site"],
   ];
 
-  // If a shortcut's label doesn't match any rule above (unknown/custom
-  // type), it cycles through this pool instead of every unmatched shortcut
-  // showing the same glyph. Keeps unmatched icons visually distinct from
-  // each other even without knowing the real label ahead of time.
   const FALLBACK_ICONS = [
-    `<svg ${ICON_SVG_ATTRS}><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>`, // link
-    `<svg ${ICON_SVG_ATTRS}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`, // star
-    `<svg ${ICON_SVG_ATTRS}><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`, // bookmark
-    `<svg ${ICON_SVG_ATTRS}><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`, // flag
-    `<svg ${ICON_SVG_ATTRS}><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>`, // compass
-    `<svg ${ICON_SVG_ATTRS}><path d="M20.59 13.41L13.42 20.58a2 2 0 0 1-2.83 0L2 12.01V2h10.01l8.58 8.58a2 2 0 0 1 0 2.83z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>`, // tag
+    `<svg ${ICON_SVG_ATTRS}><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>`,
+    `<svg ${ICON_SVG_ATTRS}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`,
+    `<svg ${ICON_SVG_ATTRS}><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`,
+    `<svg ${ICON_SVG_ATTRS}><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`,
+    `<svg ${ICON_SVG_ATTRS}><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>`,
+    `<svg ${ICON_SVG_ATTRS}><path d="M20.59 13.41L13.42 20.58a2 2 0 0 1-2.83 0L2 12.01V2h10.01l8.58 8.58a2 2 0 0 1 0 2.83z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>`,
   ];
   ICONS.default = FALLBACK_ICONS[0];
 
-  // Portal addresses → icon (checked before the label rules).
   const URL_ICON_RULES = [
     [/project-timeline/i, "timesheet"],
     [/project-todo/i, "todo"],
@@ -101,8 +67,8 @@
   }
 
   let currentProfile = null;
-  let typeCatalog = []; // public.quick_link_types rows
-  let userLinks = [];   // public.user_quick_links rows (joined)
+  let typeCatalog = [];
+  let userLinks = [];
 
   document.addEventListener("DOMContentLoaded", async () => {
     const gridEl = document.getElementById("quickLinksGrid");
@@ -123,7 +89,6 @@
 
     await loadUserLinks();
 
-    // Soft fade on whichever side has more icons to scroll to.
     const row = gridEl.closest(".hm-shortcuts");
     if (row) {
       const edges = () => {
@@ -213,16 +178,11 @@
       .join("");
   }
 
-  /* ------------------------------------------------------------------- */
-
-  /* ---------- Edit popup: your links + add from Portal pages / Projects / Custom ---------- */
-
   let addTab = "portal";
   let projectsCache = null;
   const esc = (v) => DS.escapeHtml(v == null ? "" : String(v));
   const sameUrl = (a, b) => String(a || "").replace(/\/+$/, "").toLowerCase() === String(b || "").replace(/\/+$/, "").toLowerCase();
 
-  // Every page in the side menu this person can see (nav-access hides the rest).
   function portalPages() {
     const seen = new Set();
     const out = [];
@@ -236,7 +196,6 @@
       const parent = group && group.querySelector(".nav-parent .nav-text");
       out.push({ label, url, sub: parent && !a.classList.contains("nav-parent") ? parent.textContent.trim() : "Portal page" });
     });
-    // Built-in shortcut types (company tools, outside sites).
     typeCatalog.filter((t) => !t.requires_custom_url).forEach((t) => {
       if (out.some((p) => sameUrl(p.url, t.default_url))) return;
       out.push({ label: t.label, url: t.default_url, sub: t.default_url && /^https?:/i.test(t.default_url) ? "Company tool" : "Portal page", typeId: t.id, iconClass: t.icon_class });
@@ -244,7 +203,6 @@
     return out;
   }
 
-  // The pages inside a project (same as the project side menu).
   const PROJECT_PAGES = [
     ["Overview", "/pages/projects.html"],
     ["Project Files", "/pages/project-files.html"],
@@ -343,14 +301,14 @@
     search.placeholder = addTab === "projects" ? "Search projects or pages (e.g. \"oleander to-do\")…" : "Search pages…";
     if (addTab === "projects" && !projectsCache) box.innerHTML = '<p class="ql-empty">Loading projects…</p>';
     const all = addTab === "projects" ? await loadProjects() : portalPages();
-    if (addTab !== (overlay.querySelector('.ql-tabs [aria-selected="true"]') || {}).dataset?.tab) return; // switched while loading
+    if (addTab !== (overlay.querySelector('.ql-tabs [aria-selected="true"]') || {}).dataset?.tab) return;
     const q = search.value.trim().toLowerCase();
-    const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9\s]/g, "");   // "to-do" = "todo"
+    const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9\s]/g, "");
     const words = norm(q).split(/\s+/).filter(Boolean);
     const hit = (text) => { const t = norm(text); return words.every((w) => t.includes(w)); };
     const added = userLinks.map(resolveLinkDisplay).filter(Boolean);
     const full = userLinks.length >= MAX_SHORTCUTS;
-    const flat = [];   // every addable option shown, by index
+    const flat = [];
     const row = (o, extra = "", sub = false) => {
       const i = flat.push(o) - 1;
       const isAdded = added.some((d) => sameUrl(d.url, o.url));
@@ -366,7 +324,6 @@
     if (addTab === "projects") {
       for (const p of all) {
         const nameHit = !words.length || hit(p.label);
-        // "oleander todo" finds that project's To-do page.
         const pageHits = words.length ? p.pages.filter((pg) => hit(`${p.label} ${pg.name}`)) : [];
         if (!nameHit && !pageHits.length) continue;
         const open = openProjects.has(p.id) || (words.length && pageHits.length && !nameHit) || (words.length > 1 && pageHits.length);
@@ -383,7 +340,7 @@
       const id = btn.dataset.pid;
       if (btn.getAttribute("aria-expanded") === "true") {
         openProjects.delete(id);
-        if (!openProjects.has(id) && search.value) search.value = "";   // it was open because of the search
+        if (!openProjects.has(id) && search.value) search.value = "";
       } else openProjects.add(id);
       renderOptions(overlay);
     }));
@@ -420,8 +377,6 @@
       reorderShortcut(overlay, parseInt(btn.dataset.index, 10), btn.dataset.move)));
   }
 
-  // Saves a built-in type (option.typeId) or any page / project / web address
-  // (stored on the catalog's custom-link type with its own name + address).
   async function addShortcut(overlay, option) {
     const messageEl = overlay.querySelector("#shortcutMessage");
     if (userLinks.length >= MAX_SHORTCUTS) {
@@ -453,7 +408,7 @@
       "remove shortcut",
       window.supabaseClient.from("user_quick_links").delete().eq("id", linkId)
     );
-    if (!error) window.showToast?.("Quick link removed."); // shared bottom-right popup (js/toast.js)
+    if (!error) window.showToast?.("Quick link removed.");
     await loadUserLinks();
     renderCurrentShortcuts(overlay);
     renderOptions(overlay);

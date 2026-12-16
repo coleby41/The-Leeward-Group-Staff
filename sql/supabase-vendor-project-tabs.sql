@@ -1,28 +1,10 @@
--- Vendor project page tabs (Coleby, 2026-12-10)
---   Vendor Portal project page: Overview · Billing · Files · Schedule.
---
---   1. project_notes: tagged notes per project (Hours, Door code, Parking …).
---      Staff edit them on Project Overview (js/project-notes.js); every vendor
---      awarded on the project sees them on their Overview (vendor-api).
---   2. schedule_tasks.is_inspection: marks a timeline milestone as an
---      inspection. The task's Contractor (contractor_id) is the vendor it's for.
---   3. schedule_vendor_changes: when staff move the dates of a task that has a
---      vendor, a row is written here (trigger). bid-invites "schedule_notify"
---      emails the vendor; the vendor taps "Got it" in the portal (seen_at),
---      and staff see that in the task drawer.
---
--- Safe to run more than once.
-
--- 1. Project notes ----------------------------------------------------------------------
-
 create table if not exists public.project_notes (
   project_id uuid primary key references public.projects(id) on delete cascade,
-  notes jsonb not null default '[]'::jsonb,      -- [{ "tag": "Hours", "text": "Mon–Fri 7–5" }, …]
+  notes jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now(),
   updated_by_name text,
   check (jsonb_typeof(notes) = 'array')
 );
--- 2026-12-13: contacts list beside the notes (see sql/supabase-project-notes-contacts.sql)
 alter table public.project_notes add column if not exists contacts jsonb not null default '[]'::jsonb;
 alter table public.project_notes enable row level security;
 revoke all on public.project_notes from anon;
@@ -36,12 +18,8 @@ create policy project_notes_staff on public.project_notes
   with check (public.can_see_project(project_id));
 
 
--- 2. Inspections on the timeline --------------------------------------------------------
-
 alter table public.schedule_tasks add column if not exists is_inspection boolean not null default false;
 
-
--- 3. Date changes the vendor needs to know about ----------------------------------------
 
 create table if not exists public.schedule_vendor_changes (
   id uuid primary key default gen_random_uuid(),
@@ -69,8 +47,6 @@ drop policy if exists schedule_vendor_changes_select on public.schedule_vendor_c
 create policy schedule_vendor_changes_select on public.schedule_vendor_changes
   for select to authenticated using (public.can_see_project(project_id));
 
--- One open change per task: moving a task twice before the vendor sees it
--- keeps the original "was" dates and updates the "now" dates.
 create or replace function public.track_schedule_vendor_change()
 returns trigger
 language plpgsql
@@ -108,7 +84,6 @@ create trigger schedule_tasks_vendor_change
   after update of start_date, end_date on public.schedule_tasks
   for each row execute function public.track_schedule_vendor_change();
 
--- Sanity check: should return 4 rows, all true.
 select 'project_notes' as thing, to_regclass('public.project_notes') is not null as ok
 union all select 'schedule_vendor_changes', to_regclass('public.schedule_vendor_changes') is not null
 union all select 'schedule_tasks.is_inspection', exists (select 1 from information_schema.columns where table_name = 'schedule_tasks' and column_name = 'is_inspection')

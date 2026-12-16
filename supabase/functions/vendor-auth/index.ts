@@ -1,32 +1,3 @@
-// Vendor Portal sign-in. Public (deploy with --no-verify-jwt): the portal
-// calls it with just the publishable key.
-//
-//   { action: "request_link", email, lang? }
-//       Emails a one-time sign-in link if that email belongs to a portal user
-//       (approved, or still waiting for approval). Always answers { ok: true }
-//       so nobody can use this to find out which emails have accounts.
-//   { action: "verify_link", token }       -> { session, redirect_to }
-//   { action: "invite_login", token }      -> { session, redirect_to }
-//       The "View Invite & Bid" button in a bid invite email. Signs in the
-//       person the invite was sent to (creating their portal login the first
-//       time), until 14 days after bids are due. For the awarded vendor it
-//       opens the project's folder (where the COI PDF is uploaded).
-//   { action: "sign_out", session }
-//   { action: "banner" }                   -> { banner: { text, color, pages } | null }
-//       The banner message staff set in the staff portal (IT Tools › Vendor
-//       settings, 2026-12-11). Public so it shows on the sign-in pages too.
-//       Needs sql/supabase-vendor-portal-settings.sql (answers null until run).
-//   { action: "help" }                     -> { topics: [...] | null }
-//   { action: "help_article", slug }       -> { article, topic, articles } | { error: "not_found" }
-//       The Vendor Help Center (2026-12-14). Staff write articles in the staff
-//       portal (IT Tools › Help Center); only "soon" and "published" ones come
-//       back here, and only published ones have a body. Public, so the Help
-//       Center works signed out. Needs sql/supabase-help-center-setup.sql
-//       (help answers topics: null until run, and the portal falls back to
-//       its built-in list).
-//
-// Deploy:  supabase functions deploy vendor-auth --no-verify-jwt
-
 import { CORS_HEADERS, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { renderSignInEmail } from "../_shared/bid-email.ts";
 import {
@@ -36,7 +7,6 @@ import {
 
 const MAX_LINKS_PER_15_MIN = 5;
 
-// Vendor Portal banner (IT Tools › Vendor settings, 2026-12-11).
 async function banner() {
   const { data, error } = await serviceClient().from("vendor_portal_settings").select("value").eq("key", "banner").maybeSingle();
   if (error) { console.error("banner:", error.message); return json({ ok: true, banner: null }); }
@@ -47,7 +17,6 @@ async function banner() {
   return json({ ok: true, banner: v.enabled && text ? { text, color, pages } : null });
 }
 
-// Vendor Help Center (2026-12-14). Plain words of an article, for search.
 function helpText(html: unknown): string {
   return String(html || "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim().slice(0, 20000);
@@ -94,8 +63,6 @@ async function helpArticle(body: Row) {
       .in("status", ["soon", "published"]).order("sort_order"),
   ]);
   const { topic_id: _t, author_id: authorId, ...article } = a as Row;
-  // The byline: the staff member who published it, with their current name
-  // and profile picture (public avatars bucket, same link the staff portal uses).
   if (authorId) {
     const { data: who } = await admin.from("staff_users").select("full_name, avatar_path, avatar_updated_at").eq("id", authorId).maybeSingle();
     if (who) {
@@ -115,7 +82,6 @@ async function requestLink(body: Row) {
   const user = await findVendorUserByEmail(admin, email);
   if (!user || (user.status !== "active" && user.status !== "pending")) return json({ ok: true });
 
-  // A little rate limiting, so the button can't be used to flood someone.
   const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
   const { count } = await admin.from("vendor_login_tokens").select("id", { count: "exact", head: true })
     .eq("vendor_user_id", user.id).gte("created_at", since);
@@ -136,7 +102,6 @@ async function verifyLink(body: Row, req: Request) {
   if (!row || row.used_at) return json({ ok: false, error: "link_used" }, 400);
   if (new Date(row.expires_at).getTime() < Date.now()) return json({ ok: false, error: "link_expired" }, 400);
 
-  // Mark it used first (only if nobody beat us to it), so it really is one-time.
   const { data: claimed } = await admin.from("vendor_login_tokens").update({ used_at: new Date().toISOString() })
     .eq("id", row.id).is("used_at", null).select("id");
   if (!claimed?.length) return json({ ok: false, error: "link_used" }, 400);
@@ -158,8 +123,6 @@ async function inviteLogin(body: Row, req: Request) {
   if (!invite || !invite.company_id || invite.status === "pending" || invite.status === "failed") return json({ ok: false, error: "link_invalid" }, 400);
   const { data: pkg } = await admin.from("bid_packages").select("due_at, status, project_id").eq("id", invite.package_id).maybeSingle();
   const DAY = 24 * 60 * 60 * 1000;
-  // Usable until 14 days after bids are due -- or, for the awarded vendor,
-  // 30 days after Leeward last asked for their COI (the "Upload COI" button).
   const usableUntil = Math.max(
     new Date(pkg?.due_at || 0).getTime() + INVITE_LINK_GRACE_DAYS * DAY,
     invite.status === "awarded" && invite.coi_requested_at ? new Date(invite.coi_requested_at).getTime() + 30 * DAY : 0,
@@ -168,13 +131,8 @@ async function inviteLogin(body: Row, req: Request) {
 
   const email = normalizeEmail(invite.contact_email);
   let user = await findVendorUserByEmail(admin, email);
-  // Someone whose login was turned off (or whose application was rejected)
-  // can't use an invite to get back in.
   if (user && user.status !== "active") return json({ ok: false, error: "account_closed" }, 403);
   if (!user) {
-    // First time this person has used the portal: their login is created
-    // from the invite. The first person at a company becomes its account
-    // holder (the only one who can add/remove teammates).
     const { count: holders } = await admin.from("vendor_users").select("id", { count: "exact", head: true })
       .eq("company_id", invite.company_id).eq("role", "holder").eq("status", "active");
     const { data: contacts } = await admin.from("Contacts").select("id, Name, Title, Email, Email2, WorkPhone, MobilePhone")
@@ -196,7 +154,6 @@ async function inviteLogin(body: Row, req: Request) {
   }
 
   const session = await createSession(admin, user.id, req.headers.get("user-agent"));
-  // Awarded: the "Upload COI" button opens that project's folder.
   const redirect = invite.status === "awarded" && pkg?.project_id ? `project.html?id=${pkg.project_id}` : `invite.html?id=${invite.id}`;
   return json({ ok: true, session, redirect_to: redirect, language: user.language });
 }

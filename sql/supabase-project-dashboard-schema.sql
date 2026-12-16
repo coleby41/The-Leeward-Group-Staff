@@ -1,30 +1,3 @@
--- ============================================================================
--- supabase-project-dashboard-schema.sql
---
--- Adds the data model behind the redesigned Project Overview dashboard:
--- RFIs, Change Orders, Submittals, Project Events, and an append-only
--- Project Activity feed, plus committed/spent financial tracking on
--- `projects`. Also closes an RLS gap on two tables that predate the
--- security re-architecture (project_timeline_items, project_todo_items,
--- project_todo_subitems still had "to anon using (true)" policies).
---
--- PREREQUISITE: run this only after the full security re-architecture is
--- rolled out (supabase-auth-rearchitecture-schema.sql +
--- supabase-project-members-backfill.sql + supabase-rls-lockdown.sql all
--- applied, and every staff member migrated to real Supabase Auth). This
--- file calls current_staff_id(), is_super_admin(), is_project_member(),
--- project_role(), and has_financial_access() directly — none of that
--- exists until those migrations have run.
---
--- Safe to run in one go, in the SQL Editor. Nothing here is destructive —
--- new tables, new columns, and RLS-policy replacements only.
--- ============================================================================
-
-
--- ============================================================================
--- 1. RFIs (Requests for Information)
--- ============================================================================
-
 create table if not exists public.rfis (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -63,9 +36,6 @@ create policy "rfis_insert_members"
   to authenticated
   with check (public.is_project_member(project_id));
 
--- Answering/closing is restricted to project leadership or whoever the RFI
--- is assigned to — anyone can ask a question, but only the right people can
--- close the loop on it.
 drop policy if exists "rfis_update_answerers" on public.rfis;
 create policy "rfis_update_answerers"
   on public.rfis for update
@@ -124,10 +94,6 @@ create trigger rfis_set_updated_at
   for each row execute function public.set_rfis_updated_at();
 
 
--- ============================================================================
--- 2. Change Orders
--- ============================================================================
-
 create table if not exists public.change_orders (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -151,9 +117,6 @@ create index if not exists change_orders_status_idx on public.change_orders (pro
 
 alter table public.change_orders enable row level security;
 
--- 2026-08-31: widened from is_project_member(project_id) — same "everyone
--- has access to everything in a project" change as every other
--- project-content table. See supabase-open-project-financials-to-all-staff.sql.
 drop policy if exists "change_orders_select_members" on public.change_orders;
 drop policy if exists "change_orders_select_authenticated" on public.change_orders;
 create policy "change_orders_select_authenticated"
@@ -167,10 +130,6 @@ create policy "change_orders_insert_leadership"
   to authenticated
   with check (public.project_role(project_id) in ('project_admin', 'project_manager', 'accounting'));
 
--- Approving/rejecting a dollar amount is gated to people who both have
--- financial visibility on this project AND hold a role authorized to
--- approve spend — matches the spec's "amount visibility gated to financial
--- roles," extended to the approval action itself, not just the number.
 drop policy if exists "change_orders_update_approvers" on public.change_orders;
 create policy "change_orders_update_approvers"
   on public.change_orders for update
@@ -193,13 +152,6 @@ create policy "change_orders_delete_admins"
 revoke all on public.change_orders from anon;
 grant select, insert, update, delete on public.change_orders to authenticated;
 
--- Masking view — same pattern as projects_overview. Reads go through this;
--- writes (insert/update) still go straight to the base table, gated by the
--- row policies above.
--- 2026-08-31: amount unmasked — see supabase-open-project-financials-to-all-staff.sql.
--- Approving/rejecting a change order (the update policy above) is
--- deliberately left as project_admin/accounting-only — this is about
--- everyone being able to SEE the dollar amount, not who can approve spend.
 create or replace view public.change_orders_overview
 with (security_invoker = true)
 as
@@ -247,8 +199,6 @@ create trigger change_orders_set_updated_at
   before update on public.change_orders
   for each row execute function public.set_change_orders_updated_at();
 
--- Keep projects.committed_amount in sync with approved change orders
--- (baseline contract_value + sum of approved change order amounts).
 create or replace function public.recompute_project_committed_amount()
 returns trigger
 language plpgsql
@@ -272,10 +222,6 @@ create trigger change_orders_recompute_committed
   after insert or update or delete on public.change_orders
   for each row execute function public.recompute_project_committed_amount();
 
-
--- ============================================================================
--- 3. Submittals
--- ============================================================================
 
 create table if not exists public.submittals (
   id uuid primary key default gen_random_uuid(),
@@ -365,10 +311,6 @@ create trigger submittals_set_updated_at
   for each row execute function public.set_submittals_updated_at();
 
 
--- ============================================================================
--- 4. Project Events (Upcoming Events panel)
--- ============================================================================
-
 create table if not exists public.project_events (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -448,15 +390,6 @@ create trigger project_events_set_updated_at
   for each row execute function public.set_project_events_updated_at();
 
 
--- ============================================================================
--- 5. Project Activity — append-only feed for the Recent Activity panel.
--- Same posture as audit_log (insert-only, no client update/delete), but
--- scoped and readable per-project instead of Super-Admin-only, since it's a
--- feature for everyone on the project rather than a security record.
--- Populated entirely by triggers, never by direct client inserts, so it
--- can't be skipped or spoofed by a page forgetting to log something.
--- ============================================================================
-
 create table if not exists public.project_activity (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -479,8 +412,6 @@ create policy "project_activity_select_members"
   to authenticated
   using (public.is_project_member(project_id));
 
--- Deliberately no insert/update/delete policy for `authenticated` — only
--- the SECURITY DEFINER helper below (called from triggers) can write here.
 revoke all on public.project_activity from anon;
 grant select on public.project_activity to authenticated;
 
@@ -503,7 +434,6 @@ begin
 end;
 $$;
 
--- RFIs
 create or replace function public.log_rfi_activity()
 returns trigger
 language plpgsql
@@ -530,7 +460,6 @@ create trigger rfis_log_activity
   after insert or update on public.rfis
   for each row execute function public.log_rfi_activity();
 
--- Change orders
 create or replace function public.log_change_order_activity()
 returns trigger
 language plpgsql
@@ -557,7 +486,6 @@ create trigger change_orders_log_activity
   after insert or update on public.change_orders
   for each row execute function public.log_change_order_activity();
 
--- Submittals
 create or replace function public.log_submittal_activity()
 returns trigger
 language plpgsql
@@ -581,7 +509,6 @@ create trigger submittals_log_activity
   after insert or update on public.submittals
   for each row execute function public.log_submittal_activity();
 
--- Timeline items (phase/task completed)
 create or replace function public.log_timeline_item_activity()
 returns trigger
 language plpgsql
@@ -602,7 +529,6 @@ create trigger project_timeline_items_log_activity
   after update on public.project_timeline_items
   for each row execute function public.log_timeline_item_activity();
 
--- To-do checklist items (completed)
 create or replace function public.log_todo_subitem_activity()
 returns trigger
 language plpgsql
@@ -624,31 +550,12 @@ create trigger project_todo_subitems_log_activity
   for each row execute function public.log_todo_subitem_activity();
 
 
--- ============================================================================
--- 6. Financial tracking columns on `projects`
--- ============================================================================
-
 alter table public.projects
   add column if not exists committed_amount numeric,
   add column if not exists spent_to_date numeric;
 
--- Backfill committed_amount for existing projects (baseline = contract_value,
--- since there are no change orders yet for any of them).
 update public.projects set committed_amount = contract_value where committed_amount is null;
 
--- Re-create projects_overview to mask the two new columns the same way as
--- contract_value. This is the full view definition from
--- supabase-rls-lockdown.sql with committed_amount/spent_to_date appended —
--- keep both files in sync if projects_overview's column list changes again.
---
--- `drop ... cascade` + `create` instead of `create or replace view`: Postgres
--- refuses to drop/reorder a view's columns via CREATE OR REPLACE (error
--- 42P16). supabase-rls-lockdown.sql defines a narrower (26-column) version
--- of this same view; if that file is re-run after this one, its own
--- create-or-replace would fail the same way in reverse. Using drop+create in
--- both files makes each one win cleanly regardless of run order. Nothing
--- else in this repo selects from projects_overview at the SQL level (only
--- client JS does), so cascade has nothing else to actually drop.
 drop view if exists public.projects_overview cascade;
 create view public.projects_overview
 with (security_invoker = true)
@@ -666,9 +573,6 @@ select
   county_city_office_name, county_city_contact_name, county_city_phone, county_city_email,
   status, project_manager_name, progress_percent, due_date,
   updated_by_id, updated_by_name, cover_photo_url,
-  -- 2026-08-31: unmasked — Coleby asked for every staff member to see
-  -- financial figures, not just those with has_financial_access(). See
-  -- supabase-open-project-financials-to-all-staff.sql.
   contract_value, electric_account_number, water_account_number,
   trash_account_number, porta_potty_account_number,
   committed_amount, spent_to_date
@@ -677,13 +581,6 @@ from public.projects;
 grant select on public.projects_overview to authenticated;
 
 
--- ============================================================================
--- 7. Close the RLS gap on tables that predate the security re-architecture.
--- These still had "to anon using (true)" policies — replaced with the same
--- is_project_member()-gated pattern as everything else.
--- ============================================================================
-
--- project_timeline_items
 drop policy if exists "project_timeline_items_all_anon" on public.project_timeline_items;
 drop policy if exists "project_timeline_items_select_members" on public.project_timeline_items;
 drop policy if exists "project_timeline_items_write_members" on public.project_timeline_items;
@@ -714,7 +611,6 @@ create policy "project_timeline_items_delete_members"
 revoke all on public.project_timeline_items from anon;
 grant select, insert, update, delete on public.project_timeline_items to authenticated;
 
--- project_todo_items
 drop policy if exists "project_todo_items_all_anon" on public.project_todo_items;
 drop policy if exists "project_todo_items_select_members" on public.project_todo_items;
 drop policy if exists "project_todo_items_write_members" on public.project_todo_items;
@@ -745,7 +641,6 @@ create policy "project_todo_items_delete_members"
 revoke all on public.project_todo_items from anon;
 grant select, insert, update, delete on public.project_todo_items to authenticated;
 
--- project_todo_subitems
 drop policy if exists "project_todo_subitems_all_anon" on public.project_todo_subitems;
 drop policy if exists "project_todo_subitems_select_members" on public.project_todo_subitems;
 drop policy if exists "project_todo_subitems_write_members" on public.project_todo_subitems;
@@ -776,11 +671,3 @@ create policy "project_todo_subitems_delete_members"
 revoke all on public.project_todo_subitems from anon;
 grant select, insert, update, delete on public.project_todo_subitems to authenticated;
 
-
--- ============================================================================
--- Done. Sanity checks to run after this migration:
---   select count(*) from public.rfis;              -- 0 on a fresh install
---   select count(*) from public.project_activity;   -- 0 until something happens
---   select committed_amount, spent_to_date from public.projects limit 5;
---   select * from public.projects_overview limit 1; -- confirm it still returns rows
--- ============================================================================

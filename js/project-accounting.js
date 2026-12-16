@@ -1,17 +1,3 @@
-/* ===========================================================
-   PROJECT ACCOUNTING (pages/project-accounting.html)
-
-   Home tab: "work in progress" banner for now.
-   Invoices tab: every invoice on this project — search, All / Not paid /
-   Paid filter, add, click the file name to open the PDF, edit, delete
-   (type the full file name; deletes the file too). A table on desktop,
-   cards on phones, plus a search bubble above the tab bar on phones.
-
-   Data + the add/edit form live in js/project-invoices.js.
-   Edit/delete buttons only show for people the project's invoice setting
-   allows (Project Members → "Edit & delete invoices"); the database
-   enforces the same rule.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -51,10 +37,6 @@
         else setMessage(text, type);
     }
 
-    /* ---------- tabs ---------- */
-
-    // Draws + Budget tabs (2026-11-16, js/project-draws.js) start hidden and
-    // are only shown once draws_access() says this person may see them.
     const TABS = ["home", "invoices", "po", "payreq", "draws", "budget"];
     function tabAllowed(name) {
         const btn = document.querySelector(`[data-acct-tab="${name}"]`);
@@ -70,8 +52,6 @@
         });
         $("acctHomePanel").hidden = tab !== "home";
         $("acctInvoicesPanel").hidden = tab !== "invoices";
-        // style.display too, not just [hidden] — the Draws/Budget panels must
-        // never show under Home or Invoices.
         [["acctPoPanel", "po"], ["acctPayreqPanel", "payreq"], ["acctDrawsPanel", "draws"], ["acctBudgetPanel", "budget"]].forEach(([id, name]) => {
             const el = $(id);
             if (!el) return;
@@ -82,8 +62,6 @@
         const hash = tab === "home" ? "" : "#" + tab;
         if (window.location.hash !== hash) history.replaceState(null, "", window.location.pathname + window.location.search + hash);
     }
-
-    /* ---------- filtering ---------- */
 
     function searchText(inv) {
         return [
@@ -105,24 +83,17 @@
         });
     }
 
-    /* ---------- rendering ---------- */
-
     const ICONS = {
         pdf: '<span class="acct-pdf-icon" aria-hidden="true"></span>',
         edit: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
         del: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>'
     };
 
-    // Draws (2026-11-16): an invoice is put on a budget line from Edit invoice
-    // (js/project-invoices.js). The small label under the status says where
-    // it went.
     function drawLabel(inv) {
         const t = window.ProjectDraws ? window.ProjectDraws.describe(inv) : "";
         return t ? `<span class="acct-draw-tag">${esc(t)}</span>` : "";
     }
 
-    // Invoices with no PO go PM, then Accounting (2026-12-06). Older invoices
-    // have no approval_status and count as approved.
     const APPROVAL = { submitted: "PM review", pm_approved: "Accounting review", rejected: "Sent back" };
     function statusPill(inv) {
         const a = inv.approval_status;
@@ -207,11 +178,8 @@
         renderSearchResults();
     }
 
-    /* ---------- open (preview) ---------- */
-
     async function openInvoiceFile(inv) {
         if (!inv || !inv.file) return;
-        // Always in the portal's preview (Coleby: never a new tab), phones too.
         previewInvoice = inv;
         $("acctPreviewTitle").textContent = inv.file.file_name;
         $("acctPreviewBody").innerHTML = '<div class="file-preview-loading">Loading preview…</div>';
@@ -219,7 +187,6 @@
         try {
             const url = await PI().signedUrl(inv, false);
             if (previewInvoice !== inv) return;
-            // Shared viewer: swipe page by page on phones, iframe on desktop.
             if (window.FilePreview?.renderPdf) window.FilePreview.renderPdf($("acctPreviewBody"), url, inv.file.file_name);
             else $("acctPreviewBody").innerHTML = `<iframe class="file-preview-frame" src="${esc(url)}" title="${esc(inv.file.file_name)}"></iframe>`;
         } catch (err) {
@@ -245,8 +212,6 @@
             toast("Couldn't download that invoice.", "error");
         }
     }
-
-    /* ---------- add / edit ---------- */
 
     function openAdd() {
         PI().openForm({
@@ -276,8 +241,6 @@
             }
         });
     }
-
-    /* ---------- delete ---------- */
 
     function expectedDeleteName(inv) {
         return inv.file ? inv.file.file_name : inv.invoice_number;
@@ -319,8 +282,6 @@
             btn.disabled = false;
         }
     }
-
-    /* ---------- phone search bubble ---------- */
 
     let searchFab = null;
     let searchSheet = null;
@@ -385,8 +346,6 @@
                 </span>
             </button>`).join("") || (q ? `<p class="acct-search-empty">No invoices match “${esc(q)}”.</p>` : "");
     }
-
-    /* ---------- events ---------- */
 
     function findInvoice(id) {
         return invoices.find(x => String(x.id) === String(id));

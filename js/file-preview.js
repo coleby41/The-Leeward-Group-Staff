@@ -1,24 +1,8 @@
-/* ===========================================================
-   FILE PREVIEW — every "View" / "Preview" / "Open" of a document opens
-   inside the portal, never in a new browser tab (Coleby, 2026-10-21).
-
-   window.FilePreview.open({
-       name,                 // shown in the header; also used to guess the type
-       url | getUrl(),       // the file (a signed URL or a blob: URL), or an async getter
-       getDownloadUrl(),     // optional: a URL that downloads (Content-Disposition: attachment)
-       kind,                 // optional: "pdf" | "image" | "other" (otherwise from the name)
-   })
-   window.FilePreview.download(url, name)   // saves a file without leaving the page
-   window.FilePreview.renderPdf(bodyEl, url, name) // PDF into any preview body (swipe pages on phones)
-
-   Same modal markup/classes as Project Files' preview (.popup--preview,
-   .file-preview-*) — built once, on first use, so any page can call it.
-=========================================================== */
 (function () {
     "use strict";
 
     let overlay = null;
-    let current = null;   // the open() call being shown (guards slow URL fetches)
+    let current = null;
 
     function esc(value) {
         const d = document.createElement("div");
@@ -70,7 +54,7 @@
         if (!overlay) return;
         overlay.classList.add("hidden");
         destroyPdf(overlay.querySelector("#sharedFilePreviewBody"));
-        overlay.querySelector("#sharedFilePreviewBody").innerHTML = ""; // stop the iframe loading
+        overlay.querySelector("#sharedFilePreviewBody").innerHTML = "";
         if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active");
         current = null;
     }
@@ -93,7 +77,7 @@
             console.error("Preview link failed:", err);
             url = null;
         }
-        if (current !== req) return; // closed, or another file opened meanwhile
+        if (current !== req) return;
         if (!url) {
             body.innerHTML = `<div class="file-preview-error">Couldn't load a preview for this file.</div>`;
             return;
@@ -115,19 +99,6 @@
         }
     }
 
-    /* ---------- PDFs on phones: swipe page by page (Coleby, 2026-11-23) ----------
-       An <iframe> PDF on iPhone only shows page 1, shrunk, and won't
-       scroll. On phones (<= 768px, same cutoff as the phone sheets) each
-       page is drawn with pdf.js (same version legacy-forms-import.js uses,
-       loaded only the first time it's needed) and laid out side by side:
-       swipe left/right, one page at a time, with dots + "2 / 5" underneath.
-       Pinch or double-tap a page to zoom; drag to move around while zoomed.
-       Pages draw as they come up next, not all at once, so long contracts
-       don't eat the phone's memory. Desktop keeps the iframe. If pdf.js
-       can't load, it falls back to the iframe too.
-
-       window.FilePreview.renderPdf(bodyEl, url, name) — also used by
-       Project Files' and Accounting's own preview popups. */
     const PDFJS_VERSION = "3.11.174";
     let pdfjsPromise = null;
 
@@ -183,7 +154,6 @@
             if (loadingEl.isConnected) iframePdf(body, url, name);
             return;
         }
-        // Closed, or another file opened, while it was loading.
         if (!loadingEl.isConnected) { doc.destroy(); return; }
         body._pdfDoc = doc;
 
@@ -209,11 +179,10 @@
         const count = body.querySelector(".pdf-swipe-count");
         const drawn = new Set();
 
-        const dpr = Math.min(2, window.devicePixelRatio || 1); // sharp, but capped for memory
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
         const MAX_ZOOM = 8;
-        const MAX_PIXELS = 12e6; // stay well under iPhone's canvas size limit
+        const MAX_PIXELS = 12e6;
 
-        // Draws page n at `scale` (pdf.js units) and returns a JPEG data URL.
         async function renderPage(n, scale) {
             const page = await doc.getPage(n);
             const viewport = page.getViewport({ scale });
@@ -222,7 +191,7 @@
             canvas.height = Math.floor(viewport.height);
             await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
             const src = canvas.toDataURL("image/jpeg", 0.92);
-            canvas.width = canvas.height = 0; // free the canvas memory right away
+            canvas.width = canvas.height = 0;
             return { src, px: viewport.width };
         }
 
@@ -233,7 +202,6 @@
             try {
                 const page = await doc.getPage(n);
                 const base = page.getViewport({ scale: 1 });
-                // Fit the whole page inside the slide (width and height).
                 const fit = Math.min((slide.clientWidth - 8) / base.width, (slide.clientHeight - 8) / base.height);
                 const { src, px } = await renderPage(n, fit * dpr);
                 const img = document.createElement("img");
@@ -245,13 +213,12 @@
                 img.src = src;
                 slide.replaceChildren(img);
             } catch (err) {
-                if (!body._pdfDoc) return; // closed mid-draw
+                if (!body._pdfDoc) return;
                 console.error(`PDF page ${n} failed:`, err);
                 slide.innerHTML = `<div class="file-preview-error">Couldn't show page ${n}.</div>`;
             }
         }
 
-        // Draw the page on screen plus the next one over, as you swipe.
         const observer = new IntersectionObserver(entries => {
             entries.forEach(e => { if (e.isIntersecting) drawPage(e.target); });
         }, { root: track, rootMargin: "0px 100%" });
@@ -264,22 +231,15 @@
             currentIndex = i;
             dots.forEach((d, j) => d.classList.toggle("is-active", j === i));
             if (count) count.textContent = `${i + 1} / ${total}`;
-            // Leaving a page puts it back to normal size.
             track.querySelectorAll(".pdf-swipe-page.is-zoomed").forEach(s => setZoom(s, 1));
         }, { passive: true });
 
-        /* ---------- Zoom: pinch, or double-tap (2.5x / back to fit) ----------
-           A zoomed page becomes its own scroll box, so one finger pans
-           around it. While zoomed it doesn't swipe to the next page or
-           drag the sheet closed (data-no-swipe) — double-tap or pinch back
-           out first. After zooming, the page is redrawn sharper. */
         function setZoom(slide, scale, cx, cy) {
             const z = slide._zoom;
             const img = slide.querySelector(".pdf-swipe-img");
             if (!z || !img) return;
             scale = Math.min(MAX_ZOOM, Math.max(1, scale));
 
-            // Keep the point under the fingers in the same spot.
             const sr = slide.getBoundingClientRect();
             const ir = img.getBoundingClientRect();
             if (cx == null) { cx = sr.left + sr.width / 2; cy = sr.top + sr.height / 2; }
@@ -309,7 +269,7 @@
                 let scale = z.fit * z.scale * dpr;
                 const pixels = (z.base.width * scale) * (z.base.height * scale);
                 if (pixels > MAX_PIXELS) scale *= Math.sqrt(MAX_PIXELS / pixels);
-                if (z.base.width * scale < z.px * 1.2) return; // already sharp enough
+                if (z.base.width * scale < z.px * 1.2) return;
                 try {
                     const { src, px } = await renderPage(Number(slide.dataset.page), scale);
                     const img = slide.querySelector(".pdf-swipe-img");
@@ -336,7 +296,7 @@
 
         track.addEventListener("touchmove", e => {
             if (!pinch || e.touches.length !== 2) return;
-            e.preventDefault(); // we're zooming, not swiping
+            e.preventDefault();
             const [a, b] = e.touches;
             setZoom(pinch.slide, pinch.startScale * dist(a, b) / pinch.startDist,
                 (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
@@ -352,7 +312,6 @@
                 }
                 return;
             }
-            // Double-tap: zoom in where you tapped, or back out to fit.
             if (e.changedTouches.length !== 1 || e.touches.length) return;
             const slide = e.target.closest(".pdf-swipe-page");
             if (!slide || !slide._zoom) return;
@@ -373,11 +332,7 @@
         body.innerHTML = `<div class="file-preview-unsupported"><p>${esc(message)}</p></div>`;
     }
 
-    // Saves a file without opening a tab. A signed "download" URL already
-    // makes the browser save it; for anything else (a blob, a plain signed
-    // URL) the download attribute does it when the file is same-origin.
     function download(url, name) {
-        // Supabase signed URLs download (instead of open) with &download=.
         if (/\/storage\/v1\/object\/sign\//.test(url) && !/[?&]download=/.test(url)) {
             url += `${url.includes("?") ? "&" : "?"}download=${encodeURIComponent(name || "")}`;
         }

@@ -1,19 +1,3 @@
-/* ===========================================================
-   VENDOR PAPERWORK — Project Bid Invites (2026-11-10)
-
-   One row per vendor on the project (awarded bid invites + vendors added
-   directly): where they are with the contract, W-9 and COI, and Leeward's
-   review. Rules: supabase/functions/_shared/paperwork.ts.
-
-   Review (projects.manage_bid_invites), only once all three are in:
-   Approve or Return each item (a return needs a note), plus an optional
-   note to the vendor, then "Send to vendor" sends every decision in one
-   email (bid-invites "paperwork_decide"). The project unlocks for the
-   vendor in the Vendor Portal only when every item is approved.
-
-   API: window.VendorPaperwork.mount(el, { project, canManage, call })
-        → { reload() }    call = the page's callBidFunction
-=========================================================== */
 (function () {
     "use strict";
 
@@ -45,7 +29,7 @@
     }
     function openUrl(name, url) {
         if (!url) return;
-        window.FilePreview.open({ name, getUrl: async () => url });   // in the portal, never a new tab
+        window.FilePreview.open({ name, getUrl: async () => url });
     }
 
     function itemChip(it) {
@@ -67,8 +51,8 @@
         const canManage = Boolean(opts.canManage);
         let vendors = null;
         let error = null;
-        let target = null;        // vendor under review
-        let choice = {};          // key → { decision, note }
+        let target = null;
+        let choice = {};
         let sending = false;
 
         function render() {
@@ -94,7 +78,6 @@
                 </table></div>`;
         }
 
-        // ---- the review popup ----
         let overlay = null;
         function ensureOverlay() {
             if (overlay) return overlay;
@@ -162,8 +145,6 @@
                 </div>`;
         }
 
-        // The General Liability dates the vendor typed in. Approving the COI
-        // verifies them, so they can be corrected here first.
         function coiDates(it, c, decide) {
             const from = c.gl_effective_on ?? it.gl_effective_on ?? "";
             const to = c.gl_expires_on ?? it.gl_expires_on ?? "";
@@ -212,7 +193,6 @@
         function openReview(v) {
             target = v;
             choice = {};
-            // Start from Leeward's last decision for items that haven't changed since.
             ITEMS.forEach(i => { const it = v.items[i.key]; if (it.decision === "approved" && it.state === "submitted") choice[i.key] = { decision: "approved" }; });
             ensureOverlay();
             draw();

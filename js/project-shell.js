@@ -1,27 +1,3 @@
-/* ===========================================================
-   PROJECT DASHBOARD SHELL (shared by projects.html, project-files.html,
-   project-timeline.html, project-to-do.html, project-accounting.html,
-   project-site-plans.html, project-contract.html)
-
-   Handles everything these pages have in common:
-     - reads ?id= from the URL and loads that project from public.projects
-     - fills in the header project name, breadcrumb, and document title
-     - rewrites every sidebar nav link (anything with [data-nav-page]) to
-       carry the current project id, and marks the current page's own
-       nav item active
-     - populates the project-switcher dropdown with every other project
-     - wires the sidebar "search everything in this project" box, which
-       searches the CURRENT project's own field values (via
-       window.ProjectFields) and links each result to wherever that
-       field actually lives
-
-   Each page's own inline script listens for the "project-shell:ready"
-   event (detail: { project, error }) to render its own main content —
-   this file only owns the chrome (header + sidebar), not the page body.
-
-   Requires project-fields.js to be loaded first.
-=========================================================== */
-
 (function () {
     "use strict";
 
@@ -33,20 +9,13 @@
     const PROJECT_EVENTS_TABLE = "project_events";
     const PROJECT_ACTIVITY_TABLE = "project_activity";
 
-    // Search data for every source below, fetched once per project load —
-    // see loadSearchData(). The sidebar search box lives on every
-    // project-*.html page, not just the page each source "belongs" to, so
-    // it can't rely on that page's own script to have loaded this data; it
-    // fetches its own copy independently. Populated in the background (not
-    // awaited before project-shell:ready fires) since it's a nice-to-have,
-    // not something the rest of the page should wait on.
     let searchTimelineData = [];
     let searchTodoItemsData = [];
     let searchTodoSubitemsByItemId = {};
-    let searchFilesData = [];    // project_files — every document in All Files, uploaded or form-filed
-    let searchEventsData = [];   // project_events — everything on the Overview "Upcoming Events" panel, not just the future/limit-5 slice that panel shows
-    let searchActivityData = []; // project_activity — the append-only audit feed behind "Recent Activity"; capped (see loadSearchData) since it only grows
-    let rerenderSearchResults = null; // set by wireSidebarSearch — lets loadSearchData refresh results already on screen once it resolves
+    let searchFilesData = [];
+    let searchEventsData = [];
+    let searchActivityData = [];
+    let rerenderSearchResults = null;
 
     function escapeHtmlShell(str) {
         const d = document.createElement("div");
@@ -67,45 +36,24 @@
         return `${fileName}${params}${hash ? `#${hash}` : ""}`;
     }
 
-    /* ===========================
-       NAV LINKS — carry the id, mark the active tab
-    =========================== */
-
     function wireNavLinks(projectId) {
         document.querySelectorAll(".sidebar-nav a[data-nav-page]").forEach(link => {
             const page = link.dataset.navPage;
             link.href = buildPageUrl(page, projectId);
-            // data-nav-page is inconsistent across pages — most items carry
-            // a root-relative path ("/pages/project-files.html"), one
-            // ("Accounting") carries a bare filename — while
-            // currentFileName() always returns just the bare filename.
-            // Comparing the raw values against each other meant the
-            // "/pages/..." form could never match, so the current page's
-            // nav item never actually got its .active highlight. Compare by
-            // basename on both sides instead so it works regardless of
-            // which form a given item uses.
             const pageFileName = page.split("/").pop();
             link.classList.toggle("active", pageFileName === currentFileName());
         });
     }
 
-    // Bid Invites (beta) tab — only for people who can send or manage bid
-    // invites (sql/supabase-bid-invites-setup.sql). Starts hidden in the
-    // markup so nobody sees it flash in and back out.
-    // Bid Invites and Bid Leveling (2026-11-24) share the same two permissions.
     async function applyBidInvitesNavVisibility() {
         const items = ["bidsNavItem"].map(id => document.getElementById(id)).filter(Boolean);
         if (!items.length || !window.Permissions) return;
-        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) { /* ignore */ }
-        try { await window.Permissions.initPermissions(); } catch (e) { /* hasPermission fails open */ }
+        try { await (window.supabaseInitialProfilePromise || Promise.resolve()); } catch (e) {  }
+        try { await window.Permissions.initPermissions(); } catch (e) {  }
         const allowed = window.Permissions.hasPermission("vendors.send_bid_invites")
             || window.Permissions.hasPermission("projects.manage_bid_invites");
         items.forEach(item => { item.style.display = allowed ? "" : "none"; });
     }
-
-    /* ===========================
-       HEADER — project name, breadcrumb, title
-    =========================== */
 
     function renderHeaderForProject(project) {
         const nameEl = document.getElementById("headerProjectName");
@@ -130,15 +78,6 @@
         if (crumbEl) crumbEl.innerHTML = `<a href="/pages/project-home.html">Home</a> → Pick a project from Project Overview`;
     }
 
-    /* ===========================
-       PROJECT SWITCHER DROPDOWN (redesigned 2026-12-02, "B + C")
-       A search box, your recently opened projects, then every other
-       project grouped by status. Each row has the project code badge and
-       a progress bar worked out from the timeline the same way the
-       Projects page cards do (js/project-metrics.js schedule()).
-       Only projects you can see are listed (the projects table's RLS).
-    =========================== */
-
     const SWITCHER_RECENT_KEY = "projectSwitcherRecent";
     const SWITCHER_GROUPS = [
         ["active", "Active"], ["onboarding", "Onboarding"], ["on_hold", "On Hold"],
@@ -156,7 +95,7 @@
         try {
             const list = [String(id), ...switcherRecentIds().filter(x => x !== String(id))].slice(0, 5);
             localStorage.setItem(SWITCHER_RECENT_KEY, JSON.stringify(list));
-        } catch (e) { /* private mode: no recents */ }
+        } catch (e) {  }
     }
 
     function openSwitcher(open) {
@@ -191,7 +130,6 @@
         });
     }
 
-    // % done for each project, weighted by task length (same as the cards).
     async function switcherProgress(ids) {
         const out = new Map();
         if (!ids.length) return out;
@@ -316,42 +254,12 @@
         dropdown.querySelector(".pswitch-total").textContent = `${data.length} ${data.length === 1 ? "project" : "projects"}`;
         renderSwitcherList(input.value);
 
-        // Progress bars fill in once the timeline numbers arrive.
         try {
             const progress = await switcherProgress(data.map(p => p.id));
             switcherProjects.forEach(p => { p.progress = progress.has(String(p.id)) ? progress.get(String(p.id)) : null; });
             renderSwitcherList(input.value);
-        } catch (e) { /* bars just stay empty */ }
+        } catch (e) {  }
     }
-
-    /* ===========================
-       SIDEBAR SEARCH — "everything in this project"
-       Every project-scoped data source in the app, one box: Project Files
-       (All Files — uploads and form-filed documents), Project Timeline
-       (phases/tasks/milestones), Project To-Do (big items + checklist
-       rows), Events (the Overview "Upcoming Events" panel), Activity (the
-       append-only "Recent Activity" audit feed), and the project's own
-       field values (site address, dates, budget, etc. — via
-       window.ProjectFields). RFIs/Change Orders/Submittals are
-       intentionally NOT searched here — those workflow pages were removed
-       in favor of All Files (see the Project doc's Phase 3 notes); the
-       underlying tables still exist but there's no page left to link a
-       result to.
-
-       Ranked, not just matched: every source scores its own results (see
-       scoreMatch()) instead of the old "whichever source ran first wins
-       the top slots" behavior, so the single most relevant hit — whatever
-       source it's from — is always first, and results across all sources
-       are merged into one ranked list before the display cap is applied.
-
-       "Complex searching": each source builds one lowercase haystack per
-       result (title/label + description + type + status + assignee name +
-       formatted dates, depending on the source) and the query is split on
-       whitespace into terms that ALL have to appear somewhere in that
-       haystack, in any order — so "sarah foundation" finds a task titled
-       "Pour foundation" assigned to Sarah Diaz, not just a literal
-       "sarah foundation" substring.
-    =========================== */
 
     const SEARCH_RESULTS_LIMIT = 15;
 
@@ -363,14 +271,6 @@
         return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }
 
-    // Every result gets one relevance score instead of a fixed source
-    // order: an exact match on the primary field (title/filename/summary)
-    // scores highest, a prefix match next, all terms present in the
-    // primary field next, and a match that only lands in secondary fields
-    // (description, assignee, dates, status, ...) lowest — with a small
-    // per-term bonus for how much of the match actually landed in the
-    // primary field. Returns null (no push) when the terms don't all
-    // appear somewhere in the combined haystack at all.
     function scoreMatch(primaryText, secondaryParts, terms) {
         const primary = (primaryText || "").toLowerCase();
         const haystack = [primaryText, ...secondaryParts].filter(Boolean).join(" ").toLowerCase();
@@ -392,9 +292,6 @@
         return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
     }
 
-    // Short form for full timestamps (project_activity.created_at) — the
-    // result row already has limited width, and the exact time isn't the
-    // point, just "roughly when."
     function formatSearchDateShort(iso) {
         if (!iso) return "";
         try {
@@ -431,11 +328,6 @@
         return results;
     }
 
-    // typeLabel below is literally "task"/"phase"/"milestone" (whichever
-    // this item actually is) and doubles as the search keyword for that
-    // type — searching "task" surfaces task-type items specifically, not
-    // phases or milestones too, same as searching "milestone" only
-    // surfaces milestones.
     const TIMELINE_STATUS_LABEL = { not_started: "not started", in_progress: "in progress", on_hold: "on hold", completed: "completed" };
 
     function searchTimelineItems(terms) {
@@ -495,7 +387,7 @@
                     label: `${title} · checklist`,
                     value: subLabel,
                     page: "/pages/project-todo.html",
-                    openItem: item.id, // opens the parent item's panel, where this checklist row lives
+                    openItem: item.id,
                     score: subScore
                 });
             });
@@ -504,10 +396,6 @@
         return results;
     }
 
-    // Files — every project_files row, whichever way it got there
-    // (manual upload or an auto-filed form submission). Links straight to
-    // the folder it's in (project-files.html reads these same params on
-    // load and calls selectFolder()), not just the bare All Files page.
     function searchProjectFiles(terms) {
         const results = [];
 
@@ -516,10 +404,6 @@
             const meta = PF.getFileTypeMeta(name);
             const categoryLabel = PF.fileCategoryLabel(file.category);
             const subfolderLabel = PF.fileSubfolderLabel(file.category, file.subfolder);
-            // A folder inside a folder (e.g. Back Charges - BC / BC With
-            // Signature) — most files have no third level at all, in which
-            // case this is just null and the label/link both collapse back
-            // to the plain two-level shape, same as before this existed.
             const subSubfolderLabel = file.sub_subfolder
                 ? PF.fileSubSubfolderLabel(file.category, file.subfolder, file.sub_subfolder)
                 : null;
@@ -548,11 +432,6 @@
         return results;
     }
 
-    // Events — the full list, not just the future/limit-5 slice the
-    // Overview "Upcoming Events" panel shows; search should find a past
-    // event too ("when did we do the site walk"), not only upcoming ones.
-    // No per-event page/anchor exists, so results land on the Overview
-    // page itself, same as Activity below.
     function searchProjectEvents(terms) {
         const results = [];
 
@@ -576,10 +455,6 @@
         return results;
     }
 
-    // Activity — the append-only audit feed (RFI/change order/submittal/
-    // task changes, per Phase 2). Capped in loadSearchData() since it's
-    // the one source here that only ever grows over a project's life;
-    // most recent 200 is plenty for "did someone touch X recently."
     function searchProjectActivity(terms) {
         const results = [];
 
@@ -653,15 +528,9 @@
             });
         }
 
-        // If the user already typed a query before this resolved, refresh
-        // whatever's currently on screen rather than making them retype.
         if (rerenderSearchResults) rerenderSearchResults();
     }
 
-    // result.extraParams (Files' category/subfolder, so the destination
-    // page can jump straight to that folder) rides alongside the existing
-    // openItem (Timeline/To-Do) and anchor (field results) mechanisms —
-    // all three compose into one query string.
     function buildResultUrl(result, projectId) {
         const params = new URLSearchParams();
         params.set("id", projectId);
@@ -675,11 +544,6 @@
         return `${result.page}?${params.toString()}${hash}`;
     }
 
-    // Wraps every occurrence of any search term in <mark> so a scan of the
-    // results list actually shows *why* each row matched, not just that it
-    // did — text is HTML-escaped first, then the highlight markup is
-    // layered on top of the now-safe string (terms can't contain raw HTML
-    // at that point, so this can't reopen an XSS hole).
     function highlightMatches(text, terms) {
         const escaped = escapeHtmlShell(text ?? "");
         if (!terms.length) return escaped;
@@ -693,7 +557,7 @@
         const hintEl = document.getElementById("sidebarSearchShortcutHint");
         if (!input || !resultsEl) return;
 
-        let currentResults = []; // last rendered, ranked results (URL pre-built) — what keyboard nav/Enter operates on
+        let currentResults = [];
         let activeIndex = -1;
 
         function updateHintVisibility() {
@@ -729,11 +593,6 @@
 
             const terms = queryTerms(query);
 
-            // Every source scores its own matches; merge and re-rank
-            // together so the single best result — whichever source it
-            // came from — always lands first, instead of one source's
-            // results silently crowding out a more relevant hit from
-            // another just because it ran earlier.
             const allResults = [
                 ...searchProjectFiles(terms),
                 ...searchTimelineItems(terms),
@@ -771,10 +630,6 @@
         input.addEventListener("focus", renderResults);
         rerenderSearchResults = renderResults;
 
-        // Up/Down to move through results, Enter to go to the highlighted
-        // one (or the top result if nothing's been highlighted yet),
-        // Escape to dismiss — the same keyboard model as every other
-        // command-bar-style search (Spotlight, Notion's ⌘K, ...).
         input.addEventListener("keydown", (event) => {
             if (resultsEl.classList.contains("hidden") || !currentResults.length) return;
 
@@ -805,12 +660,9 @@
         });
     }
 
-    // If we arrived via a #field-xxx link, scroll to it and briefly
-    // highlight it once the page's own content has rendered.
     function highlightHashTarget() {
         const hash = window.location.hash.replace("#", "");
         if (!hash) return;
-        // Give the page's own render listener a tick to build the DOM.
         setTimeout(() => {
             const el = document.getElementById(hash);
             if (!el) return;
@@ -820,20 +672,6 @@
         }, 150);
     }
 
-    /* ===========================
-       ⌘F / CTRL+F -> SIDEBAR SEARCH
-       Intercepts the browser's native "Find in page" shortcut and
-       redirects it to the sidebar search box instead (Vercel-style
-       command bar behavior). Wired at document level so it works
-       regardless of what's currently focused on the page.
-    =========================== */
-
-    // Shared by the ⌘F/Ctrl+F shortcut below and the collapsed-rail search
-    // icon (initSidebarSearchCollapsedButton()) — both need to expand the
-    // sidebar back out of its icon-only rail before the real search input
-    // is usable/focusable again.
-    // Sidebar is hover-to-expand now (js/sidebar-collapse.js) — slide it
-    // open over the page so the search box is visible and focusable.
     function expandSidebarIfCollapsed() {
         if (window.SidebarRail) window.SidebarRail.open();
         else document.body.classList.remove("sidebar-collapsed");
@@ -855,16 +693,6 @@
         });
     }
 
-    /* ===========================
-       COLLAPSED-RAIL SEARCH ICON
-       .sidebar-search-wrap's real input/hint/results hide once the sidebar
-       collapses to its 68px icon-only rail (styles.css), which previously
-       left no visible way to search at all short of already knowing the
-       ⌘F/Ctrl+F shortcut above. #sidebarSearchCollapsedBtn (in each page's
-       own HTML, alongside the search box) takes that slot instead and
-       reuses the exact same expand-then-focus behavior.
-    =========================== */
-
     function initSidebarSearchCollapsedButton() {
         const btn = document.getElementById("sidebarSearchCollapsedBtn");
         const input = document.getElementById("sidebarSearchInput");
@@ -876,33 +704,6 @@
             input.select();
         });
     }
-
-    /* ===========================
-       SIDEBAR COLLAPSE TOGGLE
-       A small round tab straddling the sidebar's right edge, vertically
-       centered on the first nav item (Overview) — replaces the old
-       hamburger menu on this page family. Collapses to an icon-only rail
-       rather than hiding the sidebar entirely.
-
-       `left` is CSS-driven (styles.css: left: var(--sidebar-width), same
-       transition duration/easing as .sidebar's own width) so the toggle
-       tracks the sidebar's animating edge every frame, not just at two
-       JS-sampled instants. positionToggle() here only computes `top`,
-       which depends on the first nav item's layout, not on
-       --sidebar-width, and so never needs to move during the collapse
-       animation itself.
-
-       This used to also JS-compute `left` from sidebar.getBoundingClient-
-       Rect(), read once synchronously right on click and again on the
-       width transition's `transitionend`. That meant the toggle jumped
-       straight to its POST-transition position immediately on click and
-       then just sat there for the ~200ms the sidebar was still visually
-       animating toward it underneath — confirmed by extracting and
-       comparing frames from Coleby's screen recording of the toggle being
-       clicked. Letting CSS drive `left` off the same custom property the
-       sidebar's width already animates from fixes that without any JS
-       polling loop.
-    =========================== */
 
     function initSidebarCollapse() {
         const sidebar = document.getElementById("sidebar");
@@ -922,8 +723,6 @@
             toggle.style.top = `${anchorRect.top + anchorRect.height / 2}px`;
         }
 
-        // The arrow itself never changes character — it just rotates 180°
-        // via CSS, which reads as a smooth flip rather than a hard swap.
         function setCollapsed(collapsed) {
             document.body.classList.toggle("sidebar-collapsed", collapsed);
             toggle.classList.toggle("is-collapsed", collapsed);
@@ -934,17 +733,10 @@
             setCollapsed(!document.body.classList.contains("sidebar-collapsed"));
         });
 
-        // top never changes during the collapse animation itself (it's
-        // driven by the first nav item's position, not --sidebar-width),
-        // but the viewport resizing could still shift that row's position.
         window.addEventListener("resize", positionToggle);
 
         positionToggle();
     }
-
-    /* ===========================
-       INIT
-    =========================== */
 
     async function initProjectShell() {
         if (!window.supabaseClient) {
@@ -954,7 +746,7 @@
 
         const projectId = getProjectIdFromUrl();
         wireNavLinks(projectId);
-        applyBidInvitesNavVisibility(); // background — not awaited
+        applyBidInvitesNavVisibility();
         wireSwitcherToggle();
 
         if (!projectId) {
@@ -964,18 +756,12 @@
             return;
         }
 
-        // Reads go through PROJECTS_READ_VIEW, not the base table — it masks
-        // the financial fields per-row for anyone without financial access
-        // on this project (see supabase-rls-lockdown.sql). Writes elsewhere
-        // in this app family still target PF.PROJECTS_TABLE directly.
         const { data, error } = await window.supabaseClient
             .from(PF.PROJECTS_READ_VIEW)
             .select("*")
             .eq("id", projectId)
             .maybeSingle();
 
-        // Not on this project (supabase-project-visibility-lock.sql hides it):
-        // back to the Projects list, which explains why (2026-11-27).
         if (!error && !data) {
             window.location.replace("/pages/project-home.html?noaccess=1");
             return;
@@ -991,10 +777,8 @@
         renderHeaderForProject(data);
         wireSidebarSearch(data);
         populateSwitcher(projectId);
-        loadSearchData(projectId); // background — not awaited, see loadSearchData's own comment
+        loadSearchData(projectId);
 
-        // Archived → read only (js/project-archived.js). Its guards go on
-        // synchronously here, before the page's own script gets the event.
         if (window.ProjectArchived) window.ProjectArchived.apply(data);
 
         window.dispatchEvent(new CustomEvent("project-shell:ready", { detail: { project: data, error: null } }));
@@ -1003,8 +787,6 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
-        // initSidebarCollapse() (the half-circle tab) retired Nov 23 2026 —
-        // every page now uses hover-to-expand from js/sidebar-collapse.js.
         initSearchShortcut();
         initSidebarSearchCollapsedButton();
         initProjectShell();

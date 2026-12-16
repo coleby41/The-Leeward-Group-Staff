@@ -1,11 +1,3 @@
-/* ============================================================================
-   home-weather.js — weather in the Home page's glass bar (2026-11-18).
-   Replaces weather.js on pages/dashboard.html (weather.js is left as is).
-
-   Open-Meteo, no API key. Adds a location picker: search a city or ZIP,
-   use the browser's current location, or pick an active project's site.
-   The choice is saved per person in this browser.
-============================================================================ */
 (function () {
   "use strict";
 
@@ -48,7 +40,6 @@
       const cached = JSON.parse(localStorage.getItem(GEOCODE_CACHE_KEY) || "null");
       if (cached && cached.city === WEATHER_CONFIG.city) return cached;
     } catch (_) {
-      /* ignore bad cache */
     }
 
     const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
@@ -75,8 +66,8 @@
   const DEFAULT_LOC = { site: "Main office", label: "Wilmington, NC", city: WEATHER_CONFIG.city, state: WEATHER_CONFIG.state };
   const STATE_ABBR = { "North Carolina": "NC", "South Carolina": "SC", Virginia: "VA", Georgia: "GA", Florida: "FL", Tennessee: "TN" };
 
-  let currentLoc = null;   // { site?, label, lat, lon }
-  let lastData = null;     // the forecast behind the number on screen
+  let currentLoc = null;
+  let lastData = null;
 
   function userKey() {
     let p = window.currentSupabaseProfile;
@@ -84,11 +75,11 @@
     return `homeWeatherLocation:${(p && (p.id || p.auth_user_id || p.email)) || "anon"}`;
   }
   function savedLocation() {
-    try { const v = JSON.parse(localStorage.getItem(userKey()) || "null"); if (v && v.lat != null) return v; } catch (_) { /* bad value */ }
+    try { const v = JSON.parse(localStorage.getItem(userKey()) || "null"); if (v && v.lat != null) return v; } catch (_) {  }
     return null;
   }
   function saveLocation(loc) {
-    try { localStorage.setItem(userKey(), JSON.stringify(loc)); } catch (_) { /* private mode */ }
+    try { localStorage.setItem(userKey(), JSON.stringify(loc)); } catch (_) {  }
   }
   function esc(str) {
     const d = document.createElement("div");
@@ -96,9 +87,6 @@
     return d.innerHTML;
   }
   const r = (n) => (n == null || Number.isNaN(n) ? "—" : Math.round(n));
-  /* ---------- weather icons ----------
-     Drawn here as SVG (not emoji) so they look the same on every phone,
-     computer and browser. 32×32, colors fixed. */
   const C = { sun: "#f5a524", moon: "#8ea6c9", cloud: "#b9c7d6", cloudDark: "#93a4b8", rain: "#2f7fc1", snow: "#7fb2e5", bolt: "#f5a524", fog: "#9aa6b2" };
   const sunShape = (cx, cy, r, ray) => {
     let rays = "";
@@ -154,7 +142,6 @@
     const base = WMO_CODES[c] || { label: "—" };
     return { icon: WX[kindOf(c, isDay)](), label: isDay === 0 && c === 0 ? "Clear" : base.label };
   }
-  // "2026-11-19T17:04" → "5:04p"
   function clock(t) {
     const hr = Number(t.slice(11, 13)), mi = t.slice(14, 16);
     return `${hr % 12 || 12}:${mi}${hr < 12 ? "a" : "p"}`;
@@ -195,7 +182,6 @@
     }
   }
 
-  // One request feeds both the glass bar and the forecast pop-up, so they always match.
   async function fetchWeather(lat, lon) {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day` +
@@ -216,8 +202,6 @@
     const icon = document.getElementById("weatherIcon");
     if (icon) { icon.innerHTML = code.icon; icon.title = code.label; }
   }
-
-  /* ---------- forecast pop-up ---------- */
 
   function compass(deg) {
     if (deg == null) return "";
@@ -243,8 +227,6 @@
     sunEl("wfSunrise", d.sunrise?.[0]);
     sunEl("wfSunset", d.sunset?.[0]);
 
-    // Next 24 hours from the current hour (times are local to the place),
-    // with sunrise and sunset dropped in where they happen.
     const times = h.time || [];
     const nowHour = (c.time || "").slice(0, 13);
     let start = times.findIndex(t => t.slice(0, 13) >= nowHour);
@@ -258,12 +240,10 @@
       const idx = start + i;
       const hr = Number(t.slice(11, 13));
       const label = i === 0 ? "Now" : `${hr % 12 || 12}${hr < 12 ? "a" : "p"}`;
-      // "Now" uses the same current reading as the big number, so they match.
       const cc = i === 0 ? codeOf(c.weather_code, c.is_day) : codeOf(h.weather_code?.[idx], h.is_day?.[idx]);
       const rain = h.precipitation_probability?.[idx];
       const temp = i === 0 ? c.temperature_2m : h.temperature_2m?.[idx];
       cells.push(`<div class="hm-fc-hour"><span class="hm-fc-hour-t">${label}</span><span class="hm-fc-hour-i" title="${esc(cc.label)}">${cc.icon}</span><strong>${r(temp)}°</strong><span class="hm-fc-hour-r">${rain ? rain + "%" : "&nbsp;"}</span></div>`);
-      // A sunrise/sunset during this hour (and after "now") goes right after it.
       const hourEnd = times[idx + 1] || "9999";
       const from = i === 0 ? (c.time || t) : t;
       sunEvents.filter(e => e.t >= from && e.t < hourEnd).forEach(e => {
@@ -276,7 +256,6 @@
     hoursEl.scrollLeft = 0;
     requestAnimationFrame(updateHoursScroll);
 
-    // 7 days, with a bar showing each day's range against the week's.
     const lows = d.temperature_2m_min || [], highs = d.temperature_2m_max || [];
     const wkLo = Math.min(...lows), wkHi = Math.max(...highs), span = Math.max(1, wkHi - wkLo);
     document.getElementById("wfDays").innerHTML = (d.time || []).map((t, i) => {
@@ -289,8 +268,6 @@
     }).join("");
   }
 
-  /* Hours strip: fades + arrows show there's more; arrows step 3 hours;
-     a mouse wheel scrolls it sideways while the pointer is over it. */
   function updateHoursScroll() {
     const strip = document.getElementById("wfHours");
     const card = document.getElementById("wfHoursCard");
@@ -336,15 +313,12 @@
     document.getElementById("wfClose").addEventListener("click", close);
     sheet.addEventListener("click", (e) => { if (e.target === sheet) close(); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.classList.contains("hidden")) close(); });
-    // Tap the place name to change the location right here.
     const placeBtn = document.getElementById("wfPlaceBtn");
     placeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (window.HomeWeatherPicker) window.HomeWeatherPicker.toggle(sheet.querySelector(".hm-fc-head"), placeBtn);
     });
   }
-
-  /* ---------- location picker ---------- */
 
   async function geocode(query, count) {
     const q = query.trim();
@@ -359,7 +333,6 @@
     }));
   }
 
-  // A project's spot: ZIP first (closest), then city + state.
   async function locateSite(site) {
     if (site.zip && /^\d{5}/.test(site.zip)) {
       const hit = (await geocode(site.zip.slice(0, 5), 3).catch(() => []))[0];
@@ -382,8 +355,6 @@
     if (!btn || !pop) return;
     let sites = null;
 
-    // The picker normally hangs under the button in the glass bar; the
-    // forecast pop-up borrows it (opened from the place name in its header).
     const home = pop.parentElement;
     let anchor = btn;
     function setOpen(yes, host, anchorBtn) {
@@ -407,7 +378,7 @@
     document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target) && !anchor.contains(e.target)) setOpen(false); });
     pop.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
-      e.stopPropagation(); // don't also close the forecast
+      e.stopPropagation();
       const a = anchor; setOpen(false); a.focus();
     });
     window.HomeWeatherPicker = {

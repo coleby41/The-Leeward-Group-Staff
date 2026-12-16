@@ -1,49 +1,7 @@
-/* ===========================
-   PERMISSIONS (shared, every page)
+const PERMISSION_PREVIEW_KEY = "permissionPreviewWorkgroup";
 
-   Reads the `permissions` / `workgroup_permissions` tables (see
-   sql/supabase-permissions-system-setup.sql) and answers "can the
-   signed-in person do X" for any of the granular permission keys catalogued
-   there. This replaces workgroup_nav_access as the source of truth for
-   nav-tab visibility (see nav-access.js) and is what the new Workgroups
-   screen and the per-page right-click permission editor both read/write.
-
-   IMPORTANT -- fails open on purpose, same convention as nav-access.js: if
-   these tables don't exist yet (the SQL hasn't been run), every permission
-   check below returns true so nothing breaks or silently locks anyone out
-   before the migration has actually run.
-
-   "Super Admin" always has every permission, regardless of what's in
-   workgroup_permissions -- a hardcoded bypass, matching every other
-   hardcoded Super Admin bypass already in this app (nav-access.js,
-   workgroups.js). It is also seeded with every row for display purposes
-   (so the Workgroups screen's grid shows it fully checked), but the
-   bypass in isSuperAdmin() below is what actually enforces it -- the
-   seeded rows are just so the UI is never lying about it.
-
-   "Manager" (staff_users.role === 'Manager') is a personal attribute, not
-   a workgroup, and stays that way here exactly like it does in
-   manager-nav.js today: it additionally grants the manager.* permissions
-   and general.view_manage_employees on top of whatever the person's real
-   workgroup(s) say, via MANAGER_ROLE_BONUS_PERMISSIONS below.
-
-   PREVIEW MODE: the Workgroups screen can put the browser into "preview as
-   workgroup X" mode (see startPermissionPreview/exitPermissionPreview). While
-   active, every permission check in the app answers as if the signed-in
-   person's ONLY workgroup were the previewed one (Manager-role bonus
-   permissions are suppressed during preview, since you're previewing a
-   workgroup, not a specific person). A banner (renderPreviewBanner, wired
-   into nav-access.js) makes it obvious preview mode is on and offers a way
-   out. Preview state lives in sessionStorage so it doesn't leak between
-   tabs or survive closing the browser, and is cleared automatically if the
-   real signed-in person doesn't have general.manage_workgroups (so someone
-   can't get stuck previewing after their own access changes).
-=========================== */
-
-const PERMISSION_PREVIEW_KEY = "permissionPreviewWorkgroup"; // sessionStorage key: { id, name }
-
-let permissionsCatalogCache = null;   // [{ key, category, page_label, label, description, governed_by }]
-let workgroupPermissionsCache = null; // Map<lowercase workgroup name, Set<permission_key>>
+let permissionsCatalogCache = null;
+let workgroupPermissionsCache = null;
 let permissionsLoadFailed = false;
 
 function permGetProfile() {
@@ -60,8 +18,6 @@ function isManagerRoleProfile(profile) {
     return String(profile?.role || "").trim().toLowerCase() === "manager";
 }
 
-// Permissions additionally granted to anyone with staff_users.role === 'Manager',
-// on top of their real workgroup(s) -- mirrors manager-nav.js's existing behavior.
 const MANAGER_ROLE_BONUS_PERMISSIONS = [
     "general.view_manage_employees",
     "manager.view_team_timesheets",
@@ -82,10 +38,6 @@ function isPermissionPreviewActive() {
     return !!getPermissionPreview();
 }
 
-// Called from the Workgroups screen's "Preview" button. Stores which
-// workgroup to pretend to be and reloads into the app so every page picks
-// it up. `startPath` defaults to the dashboard, matching "start the preview
-// somewhere everyone can see."
 function startPermissionPreview(workgroupId, workgroupName, startPath) {
     try {
         sessionStorage.setItem(PERMISSION_PREVIEW_KEY, JSON.stringify({ id: workgroupId, name: workgroupName }));
@@ -97,7 +49,7 @@ function startPermissionPreview(workgroupId, workgroupName, startPath) {
 }
 
 function exitPermissionPreview() {
-    try { sessionStorage.removeItem(PERMISSION_PREVIEW_KEY); } catch { /* ignore */ }
+    try { sessionStorage.removeItem(PERMISSION_PREVIEW_KEY); } catch {  }
     window.location.reload();
 }
 
@@ -119,7 +71,7 @@ async function loadWorkgroupPermissionsMap() {
     if (groupsError || rowsError) throw (groupsError || rowsError);
 
     const idToName = new Map((groups || []).map(g => [g.id, String(g.name || "").trim().toLowerCase()]));
-    const map = new Map(); // lowercase workgroup name -> Set<permission_key>
+    const map = new Map();
 
     (rows || []).forEach(row => {
         const name = idToName.get(row.workgroup_id);
@@ -132,16 +84,6 @@ async function loadWorkgroupPermissionsMap() {
     return map;
 }
 
-// Call once, early (nav-access.js does this). Safe to call more than once --
-// subsequent calls are no-ops once loaded, or once a failure has been seen
-// (so a missing migration doesn't retry-loop on every permission check).
-//
-// 2026-10-14: every caller now waits on the SAME load. Before, a second
-// caller arriving while the first load was still in flight returned as soon
-// as the permission catalog came back -- before the workgroup grants had --
-// and hasPermission() fails open while those are missing, so it briefly
-// answered "yes" for everyone (seen as the Bid Invites tab flashing on for
-// workgroups without it).
 let permissionsInitPromise = null;
 
 function initPermissions() {
@@ -160,10 +102,7 @@ function initPermissions() {
     return permissionsInitPromise;
 }
 
-// The core check. Synchronous -- call initPermissions() and await it once on
-// page load first (nav-access.js already does), then this reads from cache.
 function hasPermission(permissionKey, profileOverride) {
-    // Fails open: migration not run yet, or hasn't finished loading.
     if (permissionsLoadFailed || !workgroupPermissionsCache) return true;
 
     const preview = getPermissionPreview();
@@ -185,9 +124,6 @@ function hasPermission(permissionKey, profileOverride) {
     });
 }
 
-// For the Workgroups screen / right-click editor: every workgroup this
-// permission is currently granted to, as a Set of lowercase names. Reads
-// straight from cache -- call initPermissions() first.
 function workgroupsWithPermission(permissionKey) {
     const names = new Set();
     if (!workgroupPermissionsCache) return names;
@@ -199,8 +135,6 @@ function getPermissionsCatalog() {
     return permissionsCatalogCache || [];
 }
 
-// Every permission belonging to one page_label, in catalog order -- what a
-// right-click-the-tab popup shows for that page.
 function permissionsForPage(pageLabel) {
     return getPermissionsCatalog().filter(p => p.page_label === pageLabel);
 }
@@ -221,9 +155,6 @@ async function revokePermission(workgroupId, permissionKey) {
     if (error) throw error;
 }
 
-// Applies a grant/revoke to the in-memory cache immediately (call this right
-// after a successful grantPermission/revokePermission so open UI reflects it
-// without a full reload).
 function applyPermissionChangeToCache(workgroupName, permissionKey, granted) {
     if (!workgroupPermissionsCache) return;
     const key = String(workgroupName || "").trim().toLowerCase();

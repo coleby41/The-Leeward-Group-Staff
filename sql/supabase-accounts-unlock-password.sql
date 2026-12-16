@@ -1,26 +1,3 @@
--- =============================================================================
--- supabase-accounts-unlock-password.sql  (Coleby, 2026-11-30)
---
--- Project › Accounts › Vendors is locked until every cost code on the
--- project's Bids page is awarded. This adds "Unlock with password": staff
--- type a password, the DATABASE checks it (the page never has it), and the
--- Vendors tab opens for that project for everyone, for good.
---
---   accounts_unlock_settings     the password, stored scrambled (bcrypt).
---                                Nobody can read this table from the portal.
---   project_accounts_unlocks     which projects were unlocked, by whom, when
---   accounts_unlock_attempts     every try (5 wrong in 15 minutes = wait)
---   unlock_project_accounts(project, password)   what the page calls
---   set_accounts_unlock_password(password)       run in the SQL editor only
---
--- AFTER running this file, set the password in the SQL editor with:
---     select public.set_accounts_unlock_password('the password');
--- (Don't save the password in this file or in git.) Run that line again any
--- time to change it.
---
--- Safe to run more than once.
--- =============================================================================
-
 create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists public.accounts_unlock_settings (
@@ -29,7 +6,7 @@ create table if not exists public.accounts_unlock_settings (
   updated_at timestamptz not null default now()
 );
 alter table public.accounts_unlock_settings enable row level security;
-revoke all on public.accounts_unlock_settings from anon, authenticated;   -- no policies: unreadable from the portal
+revoke all on public.accounts_unlock_settings from anon, authenticated;
 
 create table if not exists public.project_accounts_unlocks (
   project_id uuid primary key references public.projects(id) on delete cascade,
@@ -55,7 +32,6 @@ create table if not exists public.accounts_unlock_attempts (
 alter table public.accounts_unlock_attempts enable row level security;
 revoke all on public.accounts_unlock_attempts from anon, authenticated;
 
--- Set or change the password. Only from the SQL editor (not callable by the portal).
 create or replace function public.set_accounts_unlock_password(p_password text)
 returns text language plpgsql security definer set search_path = public, extensions as $$
 begin
@@ -68,7 +44,6 @@ end;
 $$;
 revoke all on function public.set_accounts_unlock_password(text) from public, anon, authenticated;
 
--- Called by the Accounts page. Returns 'ok', 'wrong', 'wait' or 'not_set'.
 create or replace function public.unlock_project_accounts(p_project_id uuid, p_password text)
 returns text language plpgsql security definer set search_path = public, extensions as $$
 declare
@@ -99,6 +74,3 @@ end;
 $$;
 revoke all on function public.unlock_project_accounts(uuid, text) from public, anon;
 grant execute on function public.unlock_project_accounts(uuid, text) to authenticated;
-
--- To lock a project again:   delete from public.project_accounts_unlocks where project_id = '<project id>';
--- Who tried and when:        select * from public.accounts_unlock_attempts order by at desc;

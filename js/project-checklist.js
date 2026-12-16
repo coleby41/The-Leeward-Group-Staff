@@ -1,30 +1,3 @@
-/* ===========================================================
-   PROJECT CHECKLIST (pages/projects.html, the project Overview) — 2026-11-27
-
-   What the Leeward team needs to do on a job, in order, with Theo on top.
-   Every step checks itself off from what's already in the portal; nobody
-   ticks anything by hand. Shown only while the project is Onboarding: the
-   rest of the Overview (numbers, timeline, money...) stays hidden until the
-   project is set to Active, then the checklist goes away (2026-11-27).
-
-     Setup & bidding
-       1  Finish project setup        code, address and owner entity
-       2  Set up the buildings        bid_areas
-       3  Post the COI template       project_coi_templates
-       4  Send bid invites            any bid package sent
-       5  Award every cost code       every code still showing on Bids is on
-                                      an awarded package (hidden codes skip)
-     Vendor paperwork
-       6  Clear every vendor for site contract signed, W-9, COI (same rule as
-                                      Accounts / Contacts › Cleared for Site)
-     Schedule & budget
-       7  Build the timeline          schedule_tasks
-       8  Lock the plan               projects.plan_locked_at
-       9  Import the budget           budget_lines
-
-   A table that isn't set up yet just leaves its step unchecked. Waits for
-   project-shell.js's "project-shell:ready" event. Theo: js/help-buddies.js.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -58,15 +31,12 @@
         (pkgs || []).forEach(x => { if (x.status === "awarded") (x.cost_codes || []).forEach(c => awarded.add(c)); });
         const codesLeft = visible.filter(c => !awarded.has(c)).length;
 
-        // Cleared for Site, for every vendor actually working the job.
         let exempt = new Set();
         const working = (vendors || []).filter(v => (v.sources || []).some(s => s === "awarded" || s === "assigned"));
         if (working.length) {
             const ex = await safe(db().from("Companies").select("id, ContractExempt").in("id", working.map(v => v.company_id)));
             exempt = new Set((ex || []).filter(r => r.ContractExempt).map(r => String(r.id)));
         }
-        // Certificates + work dates (2026-11-30): vendors whose work is complete
-        // don't count, and a verified COI has to cover today.
         const C = window.CoiCoverage;
         const cov = C ? await C.loadProject(id) : { ready: false };
         const notCleared = working.filter(v => {

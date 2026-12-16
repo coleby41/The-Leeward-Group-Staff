@@ -1,15 +1,3 @@
-/* ===========================================================
-   ACCOUNTING TEMPLATES (2026-12-06) — sql/supabase-acct-templates.sql
-   So staff don't build everything by hand:
-     sov_group  draw steps for a trade (Interior Paint 30/30/30/10 …)
-     budget     a project budget's groups and lines
-     po_items   item lists for manual POs
-   AcctTemplates.pick(kind)            choose one → Promise<template|null>
-   AcctTemplates.save(kind, body)      "Save as template" (asks for a name)
-   AcctTemplates.openLibrary()         Accounting › Templates: list, edit, rename, delete, new
-   Everyone on staff can use and save templates; editing someone else's needs
-   acct.templates (Accounting / Super Admin) — enforced by RLS.
-=========================================================== */
 (function () {
     "use strict";
     const sb = () => window.supabaseClient;
@@ -29,7 +17,6 @@
         return data || [];
     }
 
-    /* ---------- a small popup shell ---------- */
     function popup(title, html, wide) {
         const el = document.createElement("div");
         el.className = "popup-overlay";
@@ -42,7 +29,6 @@
         return el;
     }
 
-    /* ---------- pick ---------- */
     async function pick(kind, intro) {
         let rows = [];
         try { rows = await list(kind); } catch (e) { toast("Couldn't load templates. Has sql/supabase-acct-templates.sql been run?", "error"); return null; }
@@ -71,7 +57,6 @@
         return t.description || "";
     }
 
-    /* ---------- save ---------- */
     async function save(kind, body, suggested) {
         const name = (prompt(`Name this ${KIND[kind].toLowerCase().replace(/s$/, "")} template:`, suggested || "") || "").trim();
         if (!name) return null;
@@ -86,7 +71,6 @@
         return data;
     }
 
-    /* ---------- library (Accounting › Templates) ---------- */
     async function openLibrary() {
         const el = popup("Templates", `<p class="pov-empty">Loading…</p>`, true);
         let tab = "sov_group", rows = [];
@@ -118,7 +102,6 @@
         await load();
     }
 
-    // One editor for all three kinds (simple tables).
     function editTemplate(t) {
         return new Promise(resolve => {
             const b = JSON.parse(JSON.stringify(t.body || {}));
@@ -203,11 +186,10 @@
         });
     }
 
-    /* ---------- budgets: apply / save / copy from another project ---------- */
     function budgetBodyFromState(state) {
         const groups = new Map();
         state.lines.forEach(l => {
-            if (l.source === "vpo") return;   // VPO lines are job-specific
+            if (l.source === "vpo") return;
             if (!groups.has(l.groupId)) groups.set(l.groupId, { name: l.groupName, cost_type: l.costType || "hard", lines: [] });
             groups.get(l.groupId).lines.push({ sub: l.subName || undefined, description: l.description, total_budget: l.total_budget, retainage_pct: l.retainage_pct });
         });
@@ -240,7 +222,6 @@
         return rows.length;
     }
 
-    // Empty budget: start from a saved template or another project's budget.
     async function startBudget(projectId) {
         const el = popup("Start the budget", `
             <p class="auth-inline-copy">Bring in groups and lines, then fill in the amounts on the Budget tab.</p>

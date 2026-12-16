@@ -1,14 +1,3 @@
-/* ============================================================================
-   home-tasks.js — "My tasks" on the Home page (2026-11-18).
-   Replaces dashboard/task.js on pages/dashboard.html (task.js is left as is).
-
-   One list for both kinds of work, each with a tag:
-     - Personal  → public.tasks (user_id = me)
-     - <Project> → public.project_todo_subitems (assigned_to = me)
-   Sorted by due date (late first, no date last). Ticking the box marks it
-   done in whichever table it came from. The "Add a task…" line still adds a
-   personal task. The counts in the glass bar are updated from here too.
-============================================================================ */
 (function () {
   "use strict";
   const DS = window.DashboardShared;
@@ -41,7 +30,6 @@
     wireNewTask(addInput);
   });
 
-  /* ---- "+ New task": phones get a bottom sheet, desktop jumps to the inline line ---- */
   const phone = window.matchMedia("(max-width: 768px)");
 
   function isoOffset(days) {
@@ -135,7 +123,6 @@
       if (phone.matches) { openSheet("personal"); return; }
       if (addInput) { addInput.scrollIntoView({ behavior: "smooth", block: "center" }); addInput.focus(); }
     });
-    // On a phone, tapping the inline "Add a task…" line opens the sheet instead of the tiny field.
     if (addInput) addInput.addEventListener("focus", () => {
       if (!phone.matches) return;
       addInput.blur();
@@ -149,10 +136,6 @@
       newListWrap.hidden = listSel.value !== "__new";
       if (!newListWrap.hidden) newList.focus();
     });
-    // Today / Tomorrow / Next week / Custom date. Tap a lit quick choice again
-    // to clear it (no due date). Custom date has the real date field laid
-    // invisibly over it, so tapping opens the phone's calendar; the picked
-    // date then shows on the button.
     const dateLabel = document.getElementById("homeTaskSheetDateLabel");
     function showCustom(value) {
       if (value) {
@@ -201,7 +184,6 @@
       return true;
     }
 
-    // Same rows the project To-do page writes (js/project-todo.js addSubitem / new big item).
     async function saveProjectTodo(label) {
       const sb = window.supabaseClient;
       const projectId = projSel.value;
@@ -229,7 +211,6 @@
       }));
       if (error) { setMsg("Couldn't add that to-do. Please try again.", "error"); return false; }
 
-      // Let someone else know it's theirs (same notice the To-do page sends).
       if (assigneeId && String(assigneeId) !== String(staffId)) {
         DS.safeQuery("notify assignee", sb.from("notifications").insert({
           user_id: assigneeId, title: "New project to-do",

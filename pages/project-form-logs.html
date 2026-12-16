@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,27 +17,16 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body>
 
-<!-- Header/sidebar shell shared by every project-dashboard page
-     (project-shell.js). Keep this block in sync across projects.html,
-     project-files.html, project-timeline.html, project-to-do.html,
-     project-accounts.html, project-form-logs.html if you change it here. -->
-
 <header class="header">
 
     <div class="header-left">
 
-        <!-- Phone-only nav button (hidden above 820px via .menu-btn--mobile-only).
-             These project pages use the collapse tab instead of a hamburger on
-             desktop, but on a phone the sidebar is a hidden drawer, so without
-             this there's no way to reach the other project tabs. script.js
-             picks it up by id like every other page's #menuBtn. -->
         <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">☰</button>
 
         <div class="project-switcher" id="projectSwitcher">
@@ -95,7 +83,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -103,10 +90,6 @@
         <input type="text" id="sidebarSearchInput" class="sidebar-search-input" placeholder="Search this project…" autocomplete="off">
         <kbd class="sidebar-search-shortcut-hint" id="sidebarSearchShortcutHint">⌘F</kbd>
         <div class="sidebar-search-results hidden" id="sidebarSearchResults"></div>
-        <!-- Icon-only stand-in shown only once the sidebar collapses to its
-             68px rail (body.sidebar-collapsed in styles.css hides the input/
-             hint/results above but keeps this) — clicking it expands the
-             sidebar and focuses the real search input, same as ⌘F/Ctrl+F. -->
         <button type="button" class="sidebar-search-collapsed-btn" id="sidebarSearchCollapsedBtn" aria-label="Search this project" title="Search this project">
             <span class="sidebar-search-collapsed-icon" aria-hidden="true"></span>
         </button>
@@ -129,8 +112,6 @@
             <span class="nav-text">Form Logs</span>
         </a>
 
-        <!-- Bid Invites (beta): hidden until project-shell.js confirms the
-             vendors.send_bid_invites or projects.manage_bid_invites permission. -->
         <a href="#" class="nav-item" data-nav-page="/pages/project-bids.html" id="bidsNavItem" style="display:none;">
             <span class="companies-nav-icon"></span>
             <span class="nav-text">Bids</span>
@@ -167,13 +148,8 @@
 
 <main class="main-content">
 
-    <!-- 2026-12-12 redesign: an overview (cards + recent activity) and one
-         shared Records view for VPO / BC / IR (?view=vpo|bc|ir). Both are
-         rendered by js/project-form-logs.js; only one shows at a time. -->
-
     <div id="formLogsPageMessage" class="workbook-page-message" style="display:none;"></div>
 
-    <!-- ===== Overview ===== -->
     <div id="flOverview" class="fl-view">
         <div class="fl-alert hidden" id="flMismatch" role="alert">
             <span class="fl-alert-icon" aria-hidden="true"></span>
@@ -252,7 +228,6 @@
         </section>
     </div>
 
-    <!-- ===== Records (shared by VPO / BC / IR) ===== -->
     <div id="flRecords" class="fl-view hidden">
         <button type="button" class="fl-link-btn fl-back" id="flBackBtn">← Back to Form Logs</button>
 
@@ -303,13 +278,6 @@
 
 </main>
 
-<!-- "Submit Old Forms" legacy-feature warning popup -- Coleby wants a
-     heads-up shown every time this migration entry point is used, since
-     it's a temporary tool for backfilling old BC/VPO records and will get
-     phased out once that backfill's done. "Go Back" (and clicking the
-     backdrop, same convention as this page's own Show All popup above)
-     just closes this and leaves you on Form Logs. "Continue" opens the
-     batch upload/review popup below. See js/project-form-logs.js. -->
 <div class="popup-overlay hidden" id="formLogsLegacyWarningOverlay">
     <div class="popup">
         <div class="modal-icon-header">
@@ -326,19 +294,6 @@
     </div>
 </div>
 
-<!-- "Submit Old Forms" batch upload + review popup -- opens when Continue
-     is clicked above. Coleby: batch upload (not one at a time), auto-fill
-     from each PDF, "N/A" for anything not found, and a chance to review
-     before anything actually gets created. Kind (BC/VPO) is auto-detected
-     per file from the id text embedded in it (e.g. "VPO-HC-11-11-56") --
-     nobody picks it manually. Every row is assumed to belong to THIS
-     project (whichever one Form Logs is currently showing); a row is
-     flagged if the PDF's own "Project Name:" text doesn't look like a
-     match, so a wrong-project upload doesn't slip through unnoticed.
-     BC parsing isn't built yet (see js/legacy-forms-import.js) -- those
-     rows show up but can't be created until a real BC sample's been seen.
-     See js/project-form-logs.js's Legacy Batch section for the parsing/
-     rendering/Create All logic. -->
 <div class="popup-overlay hidden" id="formLogsLegacyBatchOverlay">
     <div class="popup popup--legacy-batch">
         <div class="aa-files-popup-header">
@@ -382,10 +337,6 @@
     </div>
 </div>
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -426,7 +377,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -450,36 +400,15 @@
 <script src="/js/project-archived.js"></script>
 <script src="/js/project-shell.js"></script>
 
-<!-- pdfmake builds the shell Incident Report summary PDF that "Submit Old
-     Forms" (below) files against each migrated record's own shell IR row,
-     so its "IR ID" column has a real document of its own to link to
-     instead of pointing back at the VPO's own old-form PDF a second time
-     -- see buildIncidentReportBasePdfBytes() in incident-report-pdf.js and
-     createLegacyVpoFromRow() in project-form-logs.js. pdf-lib is NOT
-     loaded -- that's only needed to merge attachments onto the base page
-     (mergeIncidentReportAttachments()/buildMergedIncidentReportPdf()), and
-     a migrated shell IR never has any attachments to merge. -->
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/pdfmake.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/vfs_fonts.js"></script>
 <script src="/js/incident-report-pdf.js"></script>
 
-<!-- "Submit Old Forms" legacy migration flow: legacy-forms-import.js reads
-     the old PDFs client-side (pdf.js itself is loaded lazily by that
-     module, not here). bc-vpo-docs.js's fileExistingDocument() then files
-     the actual old PDF into Project Files once a migrated record's been
-     created. Neither PizZip nor docxtemplater is loaded on this page --
-     bc-vpo-docs.js's fillAndFile()/fillTemplate() (the functions that need
-     them) are never called here, only fileExistingDocument(), which
-     doesn't touch them. -->
 <script src="/js/legacy-forms-import.js"></script>
 <script src="/js/bc-vpo-docs.js"></script>
 <script src="/js/project-form-logs.js"></script>
 
 <script>
-
-/* ===========================
-   SIGN OUT
-=========================== */
 
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {
@@ -492,12 +421,6 @@ if (signOutButton) {
         }
     });
 }
-
-/* ===========================
-   HEADER NAME / NAV ACCESS
-   (same pattern as every other page — project-shell.js owns the project
-   name/breadcrumb, this owns the signed-in staff member's own name)
-=========================== */
 
 const userNameElement = document.getElementById("headerUserName");
 

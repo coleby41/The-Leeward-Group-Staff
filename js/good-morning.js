@@ -1,21 +1,3 @@
-/* ===========================
-   GOOD MORNING — pages/good-morning.html
-
-   Once-a-day summary of what changed since this person last saw it, plus
-   their unread notifications. js/morning-check.js sends people here on
-   their first page load of the day; "Continue" takes them on to wherever
-   they were going (?next=).
-
-   "Since" = their previous morning_update_seen.last_seen_at (capped at 7
-   days back, so someone back from vacation gets a readable page, not a
-   wall). First-ever visit falls back to the last 24 hours.
-
-   Every section loads independently and fails quiet — a table this person
-   can't read (RLS) or that doesn't exist just leaves that section out,
-   rather than breaking the whole page. Things this person did themselves
-   (their own uploads, posts, edits) are left out — they already know.
-=========================== */
-
 (function () {
     const MAX_LOOKBACK_DAYS = 7;
 
@@ -29,7 +11,6 @@
         return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
     }
 
-    // Only allow same-site paths for ?next= (no "//evil.com" or full URLs).
     function getNextUrl() {
         const next = new URLSearchParams(window.location.search).get("next");
         if (next && next.startsWith("/") && !next.startsWith("//") && !/good-morning/i.test(next)) return next;
@@ -70,7 +51,6 @@
 
     const labelize = (s) => String(s || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
 
-    // Runs a query and returns rows, or [] if it errors (RLS, missing table…).
     async function rows(label, query) {
         try {
             const { data, error } = await query;
@@ -82,8 +62,6 @@
         }
     }
 
-    /* ---------- seen state ---------- */
-
     async function readAndStampSeen(staffId) {
         const sb = window.supabaseClient;
         const { data } = await sb.from("morning_update_seen")
@@ -93,8 +71,6 @@
         let since = data?.last_seen_at ? new Date(data.last_seen_at).getTime() : Date.now() - 86400000;
         if (since < floor) since = floor;
 
-        // Stamp now, before the (slower) loads below, so a refresh or a
-        // second tab doesn't bounce them here again.
         const today = officeToday();
         const { error } = await sb.from("morning_update_seen").upsert({
             staff_user_id: staffId, last_seen_at: new Date().toISOString(), last_seen_date: today
@@ -104,8 +80,6 @@
 
         return new Date(since).toISOString();
     }
-
-    /* ---------- loaders (each returns an array of display items) ---------- */
 
     async function loadNotifications(staffId) {
         const sb = window.supabaseClient;
@@ -123,7 +97,7 @@
             title: n.title, detail: n.message, when: n.created_at,
             link: n.link_url, linkLabel: n.link_label || "View it here"
         }));
-        items.rawIds = unread; // for markNotificationsToasted()
+        items.rawIds = unread;
         return items;
     }
 
@@ -150,7 +124,6 @@
         const items = [];
         tasks.forEach(t => items.push({ title: t.task_name, detail: formatDue(t.due_date), link: "/pages/staff-todo.html", linkLabel: "Open To-Do", urgent: t.due_date < today }));
         subitems
-            // Newly assigned since last visit, or due today / overdue.
             .filter(s => s.created_at > since || (s.due_date && s.due_date <= today))
             .forEach(s => items.push({
                 title: s.label,
@@ -242,8 +215,6 @@
         }));
         return items.sort((a, b) => String(b.when).localeCompare(String(a.when)));
     }
-
-    /* ---------- onboarding-style steps ---------- */
 
     const SECTIONS = [
         { key: "notifications", title: "New notifications", blurb: "Things people sent your way.", tone: "yellow",
@@ -337,7 +308,7 @@
         const isLast = state.index === state.steps.length - 1;
 
         stepEl.classList.remove("gm-step--in");
-        void stepEl.offsetWidth; // restart the slide-in animation
+        void stepEl.offsetWidth;
         stepEl.innerHTML = step.type === "welcome" ? renderWelcome()
             : step.type === "done" ? renderDone()
             : renderSectionStep(step.section);
@@ -368,8 +339,6 @@
 
     function finish() { window.location.href = state.nextUrl; }
 
-    // The notifications shown here shouldn't pop as yellow toasts on the
-    // next page either (see toastNewNotifications() in notifications.js).
     function markNotificationsToasted(list) {
         try {
             const key = "toastedNotificationIds";
@@ -393,7 +362,7 @@
         });
 
         const profile = await (window.supabaseInitialProfilePromise || Promise.resolve(null));
-        if (!profile || !window.supabaseClient) return; // auth-guard.js handles the redirect to login
+        if (!profile || !window.supabaseClient) return;
 
         const firstName = String(profile.full_name || profile.username || "").trim().split(/\s+/)[0];
         state.greetingText = `${greeting()}${firstName ? `, ${firstName}` : ""}`;

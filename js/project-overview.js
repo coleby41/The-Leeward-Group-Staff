@@ -1,17 +1,3 @@
-/* ===========================================================
-   PROJECT OVERVIEW (pages/projects.html) — rebuilt 2026-11-16
-
-   Layout (matches the "Project Overview" design board):
-     1. Title row — name + status chip, code · address, Edit, Open timeline
-     2. Four number tiles — Schedule · Spent · Open tasks · Latest draw
-        (falls back to Bids out until the Draws feature exists)
-     3. Timeline strip — phases on a month axis with a Today line
-     4. Left: Needs attention + Coming up
-        Right: Money, Latest photos, Recent activity (expands in place)
-
-   Every number comes from js/project-metrics.js — nothing is hand-typed.
-   Waits for project-shell.js's "project-shell:ready" event.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -55,8 +41,6 @@
         return `<div class="pov-bar ${extraClass || ""}"><span style="width:${p}%"></span></div>`;
     }
 
-    /* ---------- 1. title row ---------- */
-
     function renderTitle(project) {
         const PF = window.ProjectFields || {};
         const meta = (PF.PROJECT_STATUSES || []).find(s => s.value === (project.status || "onboarding"));
@@ -76,8 +60,6 @@
                 <a class="auth-button pov-btn" href="/pages/project-timeline.html">Open timeline</a>
             </div>`;
     }
-
-    /* ---------- 2. number tiles ---------- */
 
     function scheduleTile(s) {
         let status;
@@ -138,8 +120,6 @@
             </a>`;
     }
 
-    /* ---------- 3. timeline strip ---------- */
-
     function renderTimeline(data) {
         const el = $("povTimeline");
         const phases = data.phases.filter(p => p.start && p.end);
@@ -154,7 +134,6 @@
         const pct = iso => ((M.dayNum(iso) - s0) / span) * 100;
         const todayPct = Math.max(0, Math.min(100, pct(M.todayISO())));
 
-        // Month labels across the span
         const months = [];
         const cur = new Date(start + "T00:00:00Z"); cur.setUTCDate(1);
         while (cur.toISOString().slice(0, 10) <= end && months.length < 24) {
@@ -178,8 +157,6 @@
                 <div class="pov-tl-track pov-tl-track--label"><span class="pov-tl-today-label" style="left:${todayPct}%">Today</span></div>
             </div>`;
     }
-
-    /* ---------- 4. lists ---------- */
 
     function renderAttention(items) {
         const el = $("povAttention");
@@ -239,7 +216,6 @@
             return;
         }
         el.innerHTML = photos.map((p, i) => `<button type="button" class="pov-photo" data-i="${i}" aria-label="Open ${esc(p.file_name)}"></button>`).join("");
-        // Signed URLs for the thumbnails (private bucket)
         await Promise.all(photos.map(async (p, i) => {
             try {
                 const { data } = await window.supabaseClient.storage.from(p.bucket || "project-documents").createSignedUrl(p.storage_path, 60 * 60);
@@ -247,7 +223,7 @@
                 p._url = data.signedUrl;
                 const btn = el.querySelector(`[data-i="${i}"]`);
                 if (btn) btn.style.backgroundImage = `url('${data.signedUrl.replace(/'/g, "%27")}')`;
-            } catch (e) { /* thumbnail stays blank */ }
+            } catch (e) {  }
         }));
         el.querySelectorAll(".pov-photo").forEach(btn => btn.addEventListener("click", () => {
             const p = photos[Number(btn.dataset.i)];
@@ -261,8 +237,6 @@
             ? rows.map(r => `<div class="pov-activity-row"><p>${esc(r.text)}</p><small>${esc([r.who, ago(r.at)].filter(Boolean).join(" · "))}</small></div>`).join("")
             : `<p class="pov-empty">No activity yet.</p>`;
     }
-
-    /* ---------- bootstrap ---------- */
 
     async function render(project) {
         if (!project) {
@@ -289,14 +263,13 @@
         if (data.latestDraw) fillDrawAmount(project, data.latestDraw);
     }
 
-    // The draw tile's amount needs the full draw math (js/draws-core.js).
     async function fillDrawAmount(project, draw) {
         if (!window.Draws) return;
         try {
             const st = await window.Draws.load(project.id);
             const el = $("povDrawAmount");
             if (el && st.draws.some(d => d.id === draw.id)) el.textContent = money(window.Draws.sheet(st, draw.id).summary.currentPaymentDue, { short: true });
-        } catch (e) { /* no draws access — tile keeps the status */ }
+        } catch (e) {  }
     }
 
     window.ProjectOverview = { render };

@@ -1,21 +1,3 @@
-/* ===========================================================
-   PROJECT NOTES + PROJECT CONTACTS — Project Overview (pages/projects.html)
-
-   Two sections, both "Shown to vendors", both saved on the project's one
-   project_notes row:
-     - Project notes (2026-12-10): tagged notes — Hours, Door code, Parking …
-       column `notes` [{ tag, text }]
-     - Project contacts (2026-12-13): role, name, email or phone —
-       column `contacts` [{ role, name, reach }]
-       (sql/supabase-project-notes-contacts.sql)
-
-   Every vendor awarded on the project sees them on their project Overview in
-   the Vendor Portal (vendor-api "project" -> notes.items / notes.contacts),
-   in matching "Project notes" and "Project contacts" sections.
-
-   The cards only read. "Edit" opens a corporate popup (navy letterhead)
-   with the rows and Save / Cancel.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -27,13 +9,13 @@
     const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
     let project = null;
-    let notes = [];          // [{ tag, text }]
-    let contacts = [];       // [{ role, name, reach }]
-    let meta = null;         // { updated_at, updated_by_name }
+    let notes = [];
+    let contacts = [];
+    let meta = null;
     let setupMissing = false;
-    let contactsMissing = false; // the contacts column isn't there yet (SQL not run)
+    let contactsMissing = false;
 
-    let mode = null;         // "notes" | "contacts" while the popup is open
+    let mode = null;
     let draft = [];
 
     function staffName() {
@@ -70,8 +52,6 @@
         renderContacts();
     }
 
-    // 2026-12-13 mockup: "Last updated … by …" on the left, an outlined
-    // pencil button on the right.
     function footHtml(id, label) {
         return `
             <div class="pinfo-foot">
@@ -113,8 +93,6 @@
             ${message ? `<p class="pnotes-msg">${esc(message)}</p>` : ""}`;
         $("pcontactsEdit").addEventListener("click", () => openEditor("contacts"));
     }
-
-    /* ---------- edit popup (shared by both sections) ---------- */
 
     function ensurePopup() {
         if ($("pnotesOverlay")) return;

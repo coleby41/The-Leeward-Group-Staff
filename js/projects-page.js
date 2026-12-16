@@ -1,33 +1,11 @@
-/* ===========================================================
-   PROJECT OVERVIEW PAGE (project-home.html)
-   Reads/writes public.projects in Supabase (see
-   SQL FILES/supabase-projects-setup.sql — must be run once before this
-   page will load or save anything).
-
-   Custom auth model: no auth.uid(), RLS is open to anon, access control
-   is app-level. This page itself is gated by nav-access.js under the
-   "project_overview" nav key — grant it to workgroups from the
-   Workgroups admin page.
-
-   Displays projects as a workbook-style card grid (same visual language
-   as excel-workbook.html / venders.html) and drives the "+ New Project
-   Onboard" wizard: every section is skippable, with Back/Next/Skip
-   and a Save & Finish Later option so partial progress is never lost.
-=========================================================== */
-
-// Field/section config now lives in project-fields.js (shared with the
-// per-project dashboard pages) — make sure that script tag loads before
-// this one.
 const PROJECTS_TABLE = window.ProjectFields.PROJECTS_TABLE;
-// Reads use this view (masks financial fields per-row); writes below still
-// target PROJECTS_TABLE directly — see project-fields.js.
 const PROJECTS_READ_VIEW = window.ProjectFields.PROJECTS_READ_VIEW;
 const PROJECT_DOCS_BUCKET = window.ProjectFields.PROJECT_DOCS_BUCKET;
 const WIZARD_STEPS = window.ProjectFields.WIZARD_STEPS;
 const storagePathFromPublicUrl = window.ProjectFields.storagePathFromPublicUrl;
 
 let allProjects = [];
-let projectWizardState = null; // { id, stepIndex, values: {...}, pendingFiles: {} }
+let projectWizardState = null;
 
 function projectsCan(permissionKey) {
     return window.Permissions ? window.Permissions.hasPermission(permissionKey) : true;
@@ -35,23 +13,12 @@ function projectsCan(permissionKey) {
 
 async function applyProjectPermissionsToUI() {
     if (window.Permissions) {
-        try { await window.Permissions.initPermissions(); } catch { /* hasPermission() fails open regardless */ }
+        try { await window.Permissions.initPermissions(); } catch {  }
     }
     const addBtn = document.getElementById("addProjectBtn");
     if (addBtn) addBtn.classList.toggle("hidden", !projectsCan("projects.create"));
 }
 
-/* ===========================
-   STATUS / TRACKING (added for the redesigned stats header, badges,
-   card+list toggle, tabs, and pagination — see
-   SQL FILES/supabase-projects-status-fields-setup.sql for the columns
-   this reads/writes: status, project_manager_name, contract_value,
-   progress_percent, due_date, updated_by_name.)
-=========================== */
-
-// Built from window.ProjectFields.PROJECT_STATUSES — the same list drives
-// the wizard's Status dropdown, so labels/colors can't drift out of sync
-// between the wizard and the cards/tabs/stats header.
 function tabCountElementId(statusValue) {
     return "projectTabCount" + statusValue.split("_").map(w => w[0].toUpperCase() + w.slice(1)).join("");
 }
@@ -71,18 +38,8 @@ let projectPageSize = 6;
 let projectQuickEditId = null;
 let projectQuickEditFromStatus = null;
 
-/* ===========================
-   ADDRESS AUTOCOMPLETE (Mailing address, Step 1)
-   Free, no API key: OpenStreetMap's Nominatim search API. Debounced to
-   respect their ~1 request/second usage policy, and results carry the
-   required "Search by OpenStreetMap" attribution.
-=========================== */
-
 let addressAutocompleteTimer = null;
 
-// Wires up whichever field in the CURRENTLY VISIBLE step is flagged
-// addressLookup (today just owner_address on Step 1). Safe to call on
-// every render — no-op if no such field is on screen.
 function attachAddressAutocomplete() {
     const state = projectWizardState;
     if (!state) return;
@@ -153,10 +110,6 @@ async function fetchAddressSuggestions(query, input, dropdown) {
     }
 }
 
-/* ===========================
-   HELPERS
-=========================== */
-
 function escapeHtmlProject(str) {
     const d = document.createElement("div");
     d.textContent = str ?? "";
@@ -214,11 +167,9 @@ function formatProjectDate(dateStr) {
     return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-// Returns { text, subtext, subClass } for the due-date row — "X days left",
-// "X days overdue", or just "Completed" once the project is marked done.
 function computeDueDateInfo(project) {
     const sched = projectSchedules.get(project.id);
-    const dueISO = (sched && sched.finishDate) || project.due_date; // timeline finish first
+    const dueISO = (sched && sched.finishDate) || project.due_date;
     const formatted = formatProjectDate(dueISO);
     if (!formatted) return { text: "No due date set", subtext: "", subClass: "" };
 
@@ -240,31 +191,17 @@ function computeDueDateInfo(project) {
     return { text: formatted, subtext: `${diffDays} days left`, subClass: "" };
 }
 
-// Schedule-pace badge shown over the cover photo — "Behind" / "On Time" /
-// "Ahead of Schedule". Only meaningful for projects actively being worked
-// (active/onboarding) with a due date set; there's nothing useful to say
-// for on-hold/completed/archived projects or ones with no due date, so
-// this returns null (badge hidden) for those.
-//
-// There's no dedicated "start date" column, so created_at stands in for
-// one: expected progress = how much of the created_at→due_date window has
-// elapsed. Actual progress more than ~10 points ahead/behind that pace is
-// "Ahead of Schedule"/"Behind"; anything closer is "On Time". Being past
-// the due date and not yet complete is always "Behind", regardless of the
-// pace math.
 function computeSchedulePace(project) {
     const statusKey = project.status || "onboarding";
     if (statusKey !== "active" && statusKey !== "onboarding") return null;
 
-    // Plan locked on the Timeline → days behind the original plan
-    // (js/project-metrics.js). Same rule the Overview page uses.
     const sched = projectSchedules.get(project.id);
     if (sched && sched.hasPlan) {
         if (sched.daysBehind > 0) return { label: "Behind", cls: "behind" };
         if (sched.daysBehind < 0) return { label: "Ahead of Schedule", cls: "ahead" };
         return { label: "On Time", cls: "on-time" };
     }
-    if (sched && sched.hasTasks) return null; // timeline exists but no plan locked yet — no guess
+    if (sched && sched.hasTasks) return null;
     if (!project.due_date) return null;
 
     const today = new Date();
@@ -307,8 +244,6 @@ function projectManagerInitials(name) {
         : words[0].substring(0, 2).toUpperCase();
 }
 
-// How many of the 10 sections have at least one field filled in — shown on
-// the card so staff can see onboarding progress at a glance.
 function computeProjectCompleteness(project) {
     return window.ProjectFields.computeCompleteness(project);
 }
@@ -324,12 +259,8 @@ function anyProjectOverlayOpen() {
     });
 }
 
-/* ===========================
-   LOAD + RENDER GRID
-=========================== */
-
-let projectSchedules = new Map(); // projectId → ProjectMetrics.schedule()
-let projectMoney = new Map();     // projectId → { contract, spent } — contract = original + VPOs
+let projectSchedules = new Map();
+let projectMoney = new Map();
 
 async function loadProjectMoney(projects) {
     const out = new Map();
@@ -352,8 +283,8 @@ async function loadProjectMoney(projects) {
         const vpoTotal = vpos.get(p.id) || 0;
         out.set(p.id, {
             contract: original == null ? null : original + vpoTotal,
-            original,           // what was typed in onboarding
-            vpoTotal,           // every VPO on the project added up
+            original,
+            vpoTotal,
             spent: spent.get(p.id) || 0
         });
     });
@@ -388,9 +319,6 @@ async function loadProjects() {
 
     allProjects = data || [];
 
-    // Live schedule numbers from the timeline (js/project-metrics.js) —
-    // progress, pace and finish date on the cards come from here now, not
-    // from the hand-typed progress_percent / due_date fields.
     projectSchedules = new Map();
     if (window.ProjectMetrics && allProjects.length) {
         try { projectSchedules = await window.ProjectMetrics.loadScheduleForProjects(allProjects); }
@@ -411,17 +339,8 @@ async function loadProjects() {
     refreshProjectsView();
 }
 
-/* ===========================
-   STATS BAR — always reflects ALL projects, independent of the
-   search box / active tab (matches how the reference design's header
-   numbers stay put while the grid below filters).
-=========================== */
-
 function renderProjectStatsBar(projects) {
     const byStatus = (key) => projects.filter(p => (p.status || "onboarding") === key).length;
-    // "Total Projects" mirrors the "All Projects" tab, which excludes
-    // archived projects (they're tucked away under their own Archived tab
-    // instead) — so the header number always matches what's on screen.
     const nonArchived = projects.filter(p => (p.status || "onboarding") !== "archived");
     const totalValue = nonArchived.reduce((sum, p) => sum + (Number(p.contract_value) || 0), 0);
 
@@ -436,7 +355,6 @@ function renderProjectStatsBar(projects) {
     setText("projectStatCompleted", String(byStatus("completed")));
     setText("projectStatValue", formatProjectValue(totalValue));
 
-    // Projects page summary line (replaces the stat tiles, 2026-11-17).
     const active = projects.filter(p => (p.status || "onboarding") === "active");
     const contract = active.reduce((sum, p) => {
         const m = projectMoney.get(p.id);
@@ -455,17 +373,11 @@ function renderProjectTabCounts(projects) {
         if (el) el.textContent = text;
     };
 
-    // Same as the grid itself: "All Projects" leaves archived out, so the
-    // Archived tab is the only place their count/status shows.
     setText("projectTabCountAll", String(projects.filter(p => (p.status || "onboarding") !== "archived").length));
     Object.entries(PROJECT_STATUS_META).forEach(([key, meta]) => {
         setText(meta.tabCountId, String(projects.filter(p => (p.status || "onboarding") === key).length));
     });
 }
-
-/* ===========================
-   FILTER + SORT + PAGINATE + RENDER
-=========================== */
 
 function filterProjectsForGrid() {
     const searchInput = document.getElementById("projectSearchInput");
@@ -473,9 +385,6 @@ function filterProjectsForGrid() {
 
     return allProjects.filter(project => {
         const status = project.status || "onboarding";
-        // "All Projects" hides archived projects — they stay in the system
-        // and are still fully visible under their own Archived tab, just
-        // out of the way of the default/working view.
         if (projectActiveTab === "all") {
             if (status === "archived") return false;
         } else if (status !== projectActiveTab) {
@@ -490,9 +399,7 @@ function filterProjectsForGrid() {
     });
 }
 
-// Due date ascending, projects with no due date sink to the bottom.
 function sortProjectsByDueDate(projects) {
-    // Timeline finish date first, old due_date field as a fallback.
     const dueOf = p => (projectSchedules.get(p.id) || {}).finishDate || p.due_date || null;
     return [...projects].sort((a, b) => {
         const da = dueOf(a), db = dueOf(b);
@@ -543,7 +450,6 @@ function pgMonthYear(iso) {
     return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
-// Badge on the cover photo: days behind / ahead of the locked plan.
 function pgPace(project, sched) {
     const status = project.status || "onboarding";
     if (status === "completed" || status === "archived") return null;
@@ -654,10 +560,6 @@ function renderProjectCards(projects) {
     });
 }
 
-/* ===========================
-   PAGINATION
-=========================== */
-
 function renderProjectPagination(filteredCount) {
     const wrap = document.getElementById("projectPagination");
     const summary = document.getElementById("projectPaginationSummary");
@@ -695,11 +597,6 @@ function renderProjectPagination(filteredCount) {
     }
 }
 
-/* ===========================
-   VIEW TOGGLE (Card / List) — same pattern as venders.html's
-   companyViewToggle: the grid/list classes just reflow the same markup.
-=========================== */
-
 function initProjectViewToggle() {
     const grid = document.getElementById("projectsGrid");
     const toggle = document.getElementById("projectViewToggle");
@@ -721,10 +618,6 @@ function initProjectViewToggle() {
     listBtn.addEventListener("click", () => setView("list"));
 }
 
-/* ===========================
-   TABS
-=========================== */
-
 function initProjectTabs() {
     const tabsWrap = document.getElementById("projectTabs");
     if (!tabsWrap) return;
@@ -740,15 +633,7 @@ function initProjectTabs() {
     });
 }
 
-/* ===========================
-   QUICK STATUS EDIT — the one project field that still changes by hand
-   after onboarding (2026-11-16).
-=========================== */
-
 function openProjectQuickEdit(project) {
-    // Silent no-op for the same reason as openProjectWizard above -- the
-    // status badge that triggers this is also a plain status display, so
-    // it isn't hidden outright for users without projects.edit.
     if (!projectsCan("projects.edit")) return;
 
     projectQuickEditId = project.id;
@@ -781,8 +666,6 @@ async function saveProjectQuickEdit() {
         return;
     }
 
-    // Archived projects are read only — only the project manager (or a
-    // Super Admin) can reopen one (sql/supabase-project-archive-readonly.sql).
     const nextStatus = document.getElementById("projectQuickEditStatus").value;
     if (projectQuickEditFromStatus === "archived" && nextStatus !== "archived") {
         const { data: canReopen } = await window.supabaseClient.rpc("project_can_reopen", { p_project_id: projectQuickEditId });
@@ -796,8 +679,6 @@ async function saveProjectQuickEdit() {
     if (messageEl) { messageEl.textContent = "Saving…"; messageEl.className = "auth-message"; }
 
     const staff = currentStaffInfo();
-    // Status only (2026-11-16) — the other tracking fields are now
-    // calculated (timeline, invoices, VPOs) or live on their own pages.
     const payload = {
         status: document.getElementById("projectQuickEditStatus").value,
         updated_by_id: staff.id,
@@ -824,13 +705,6 @@ async function saveProjectQuickEdit() {
     }
 }
 
-/* ===========================
-   WIZARD — FIELD RENDERING
-=========================== */
-
-// `value || ""` treats a legitimate 0 (progress %, etc.) as blank — this is
-// the null-safe version used everywhere a field's current value is echoed
-// back into an input/textarea.
 function fieldDisplayValue(value) {
     return (value === null || value === undefined) ? "" : value;
 }
@@ -848,16 +722,11 @@ function wizardFieldHtml(field, state) {
     }
 
     if (field.type === "select") {
-        // Options are either plain strings (existing site/permit-status
-        // fields) or {value,label} objects (e.g. project status, where the
-        // stored value is a snake_case key but the label is human-readable).
         const options = field.options.map(opt => {
             const optValue = typeof opt === "object" ? opt.value : opt;
             const optLabel = typeof opt === "object" ? opt.label : opt;
             return `<option value="${escapeHtmlProject(optValue)}" ${value === optValue ? "selected" : ""}>${escapeHtmlProject(optLabel)}</option>`;
         }).join("");
-        // noBlankOption: fields backed by a NOT NULL column (like status)
-        // can't be allowed to submit as "" — there's always a real value.
         return `
             <label class="auth-field">
                 ${escapeHtmlProject(field.label)}
@@ -876,9 +745,6 @@ function wizardFieldHtml(field, state) {
         if (pendingFile) {
             note = `<p class="wizard-file-existing-note">Selected: ${escapeHtmlProject(pendingFile.name)} (will upload on save)</p>`;
         } else if (existingPath) {
-            // Public-bucket files (cover photo) store the full URL already —
-            // link straight to it. Private-bucket files (site/permit plans)
-            // store just a storage path and need a signed URL on click.
             if (field.publicBucket) {
                 const fileName = existingPath.split("/").pop();
                 note = `<p class="wizard-file-existing-note">On file: <a href="#" class="wizard-preview-url-link" data-url="${escapeHtmlProject(existingPath)}" data-name="${escapeHtmlProject(fileName)}">${escapeHtmlProject(fileName)}</a>. Choosing a new file replaces it.</p>`;
@@ -896,9 +762,6 @@ function wizardFieldHtml(field, state) {
         `;
     }
 
-    // text / tel / email / number / date — autocomplete="off" plus a couple
-    // of extra attributes Safari/iOS respects better than autocomplete alone
-    // (data-lpignore/data-1p-ignore also happen to quiet 1Password/LastPass).
     const extraAttrs = [
         field.maxlength ? `maxlength="${field.maxlength}"` : "",
         field.uppercase ? `style="text-transform:uppercase;"` : ""
@@ -937,11 +800,6 @@ function renderWizardStep() {
 
     const bodyEl = document.getElementById("projectWizardStepBody");
     const fieldsHtml = step.fields.map(field => wizardFieldHtml(field, state)).join("");
-    // The 4 contact-style steps (owner_contact/gc/poc/county_city) render as
-    // one grouped card labeled with the step's own title, instead of the
-    // step title sitting alone above a plain field list — see
-    // project-fields.js's layout: "contact" and .wizard-contact-block in
-    // styles.css. Every other step gets a plain responsive field grid.
     const fieldsBlock = step.layout === "contact"
         ? `<div class="wizard-contact-block"><div class="wizard-contact-block-label">${escapeHtmlProject(step.title)}</div>${fieldsHtml}</div>`
         : `<div class="wizard-field-grid">${fieldsHtml}</div>`;
@@ -972,14 +830,6 @@ function renderWizardStep() {
 
     attachAddressAutocomplete();
 
-    // Progress dots -- Coleby, 2026-09-08: "can we add where i hover over
-    // the pills at the top and go to that steps... when you hover over it
-    // the pills to the left are lightly grade out and then press it and go
-    // stright to that step." Each pill is now a real step-jump control:
-    // click to go straight there, hover to preview which pills sit to its
-    // left (dimmed). Free jump to any step (forward or back) mirrors the
-    // freedom the existing Skip button already allows -- no per-step
-    // required-field gate exists in this wizard to break by allowing it.
     const progressEl = document.getElementById("projectWizardProgress");
     progressEl.innerHTML = WIZARD_STEPS.map((wizardStep, i) => {
         const cls = i < state.stepIndex ? "is-complete" : (i === state.stepIndex ? "is-current" : "");
@@ -1003,8 +853,6 @@ function renderWizardStep() {
             wizardGoToStep(targetIndex);
         });
 
-        // Lightly dim every pill to the LEFT of the one being hovered, so
-        // hovering step 4's pill previews "you're about to jump past 1-3."
         dot.addEventListener("mouseenter", () => {
             progressEl.querySelectorAll(".wizard-progress-dot").forEach(other => {
                 other.classList.toggle(
@@ -1021,9 +869,6 @@ function renderWizardStep() {
         });
     });
 
-    // Step 1: top-left link is "Cancel" (nothing to go back to yet).
-    // Step 2+: it becomes "Go back" instead — Cancel only makes sense
-    // before any progress has been made.
     document.getElementById("projectWizardCancelBtn").style.display = isFirst ? "" : "none";
     document.getElementById("projectWizardBackBtn").style.display = isFirst ? "none" : "";
     document.getElementById("projectWizardNextBtn").textContent = isLast ? "Finish" : "Next";
@@ -1032,8 +877,6 @@ function renderWizardStep() {
     setWizardMessage("", "");
 }
 
-// Reads whatever's currently typed in #projectWizardStepBody into
-// projectWizardState, WITHOUT advancing the step. Used by Back/Next/Save.
 function collectCurrentStepInputs() {
     const state = projectWizardState;
     if (!state) return;
@@ -1059,15 +902,7 @@ function collectCurrentStepInputs() {
     });
 }
 
-/* ===========================
-   WIZARD — OPEN / CLOSE / NAVIGATE
-=========================== */
-
 function openProjectWizard(project) {
-    // Defense in depth -- the entry points (addProjectBtn, each card's edit
-    // button) are already hidden when the relevant permission is missing,
-    // so this silently no-ops rather than trying to show an error against a
-    // modal that isn't open yet.
     if (!projectsCan(project ? "projects.edit" : "projects.create")) return;
 
     const values = {};
@@ -1076,10 +911,6 @@ function openProjectWizard(project) {
             if (field.type === "file") {
                 values[field.pathField] = project ? project[field.pathField] ?? null : null;
             } else {
-                // New projects (project === null) start from the field's
-                // declared default instead of always null — matters for
-                // NOT NULL columns like status/progress_percent, which would
-                // otherwise get submitted as null if this step is skipped.
                 const fallback = field.default !== undefined ? field.default : null;
                 values[field.name] = project ? project[field.name] ?? fallback : fallback;
             }
@@ -1112,10 +943,6 @@ function wizardGoBack() {
     renderWizardStep();
 }
 
-// Jumps straight to any step by index -- wired to a click (or Enter/Space)
-// on that step's progress pill. Always collects whatever's currently typed
-// first, same as Back/Next, so nothing typed on the step you're leaving is
-// lost, whichever direction the jump goes.
 function wizardGoToStep(index) {
     if (!projectWizardState) return;
     if (index < 0 || index >= WIZARD_STEPS.length) return;
@@ -1127,8 +954,6 @@ function wizardGoToStep(index) {
 
 function wizardSkipStep() {
     if (!projectWizardState) return;
-    // Deliberately does NOT collect this step's inputs — "skip" discards
-    // whatever's currently typed here rather than saving it.
     if (projectWizardState.stepIndex === WIZARD_STEPS.length - 1) {
         finishProjectWizard();
         return;
@@ -1158,22 +983,12 @@ async function finishProjectWizard() {
     await saveProjectFromWizard(projectWizardState.id ? "Project updated." : "Project created.");
 }
 
-/* ===========================
-   WIZARD — SAVE (insert/update + file uploads)
-=========================== */
-
-// Upload + signed-URL logic actually lives in project-fields.js now
-// (window.ProjectFields.uploadFile) so the onboarding wizard here and the
-// All Files page (project-files.html) share one implementation instead of
-// duplicating the storage-path convention. Kept as a thin wrapper so every
-// existing call site in this file keeps working unchanged.
 async function uploadProjectFile(projectId, file, existingValue, options = {}) {
     return window.ProjectFields.uploadFile(projectId, file, existingValue, options);
 }
 
 async function viewProjectFile(filePath) {
     if (!window.supabaseClient || !filePath) return;
-    // Opens in the portal (FilePreview), never a new tab.
     window.FilePreview.open({
         name: String(filePath).split("/").pop().replace(/^\d{10,}-/, ""),
         getUrl: async () => {
@@ -1202,7 +1017,6 @@ async function saveProjectFromWizard(successMessage) {
     try {
         const staff = currentStaffInfo();
 
-        // Build the payload from every non-file column tracked by the wizard.
         const payload = { ...state.values };
         if (!payload.name) payload.name = "Untitled Project";
 
@@ -1227,7 +1041,6 @@ async function saveProjectFromWizard(successMessage) {
             state.id = savedId;
         }
 
-        // Upload any newly-selected files, then patch just those columns.
         const fileUpdates = {};
         for (const step of WIZARD_STEPS) {
             for (const field of step.fields) {
@@ -1263,26 +1076,12 @@ async function saveProjectFromWizard(successMessage) {
     }
 }
 
-/* ===========================
-   DELETE
-=========================== */
-
-// Typing the project's own name to confirm (same pattern GitHub uses for
-// "delete this repo") -- cheap insurance against the one-click "Delete" +
-// "Delete" confirm dialog getting fat-fingered on the wrong project, which
-// is otherwise unrecoverable (see the popup's own warning box).
 function deleteProjectConfirmNameMatches() {
     const expected = (projectWizardState && projectWizardState.values && projectWizardState.values.name) || "";
     const typed = document.getElementById("deleteProjectConfirmNameInput").value;
-    // Exact match, but forgiving of leading/trailing whitespace the user
-    // didn't mean to type -- the project name itself is compared as-is
-    // (case-sensitive), same as GitHub's own version of this pattern.
     return expected.length > 0 && typed.trim() === expected;
 }
 
-// Both the typed name AND the "I understand" checkbox have to be satisfied
-// -- two independent, cheap confirmations rather than relying on either one
-// alone to catch every "clicked through too fast" scenario.
 function deleteProjectConfirmReady() {
     return deleteProjectConfirmNameMatches()
         && document.getElementById("deleteProjectConfirmUnderstandCheckbox").checked;
@@ -1311,13 +1110,28 @@ function closeDeleteProjectConfirm() {
     if (!anyProjectOverlayOpen()) document.body.classList.remove("popup-active");
 }
 
+async function listStorageFolderRecursive(bucket, folder) {
+    const files = [];
+    const queue = [folder];
+    while (queue.length) {
+        const dir = queue.shift();
+        for (let offset = 0; ; offset += 1000) {
+            const { data, error } = await window.supabaseClient.storage.from(bucket)
+                .list(dir, { limit: 1000, offset });
+            if (error) throw error;
+            (data || []).forEach(item => {
+                const full = `${dir}/${item.name}`;
+                if (item.id === null) queue.push(full); else files.push(full);
+            });
+            if (!data || data.length < 1000) break;
+        }
+    }
+    return files;
+}
+
 async function confirmDeleteProject() {
     if (!projectWizardState || !projectWizardState.id) return;
     if (!projectsCan("projects.delete")) return;
-    // Belt-and-suspenders: the button is only ever enabled once both
-    // conditions are met (see updateDeleteProjectConfirmBtnState), but
-    // re-check here too rather than trust button state alone as the only
-    // gate on an unrecoverable delete.
     if (!deleteProjectConfirmReady()) return;
 
     const confirmBtn = document.getElementById("confirmDeleteProjectBtn");
@@ -1326,18 +1140,11 @@ async function confirmDeleteProject() {
     try {
         const projectId = projectWizardState.id;
 
-        // Group file cleanup by bucket — private docs (project-documents)
-        // store a bare path, the public cover photo (project-covers) stores
-        // a full URL that needs the path pulled back out of it.
-        const filesByBucket = {};
-        WIZARD_STEPS.flatMap(step => step.fields).filter(f => f.type === "file").forEach(field => {
-            const rawValue = projectWizardState.values[field.pathField];
-            if (!rawValue) return;
-            const bucket = field.bucket || PROJECT_DOCS_BUCKET;
-            const path = field.publicBucket ? storagePathFromPublicUrl(rawValue, bucket) : rawValue;
-            if (!path) return;
-            (filesByBucket[bucket] = filesByBucket[bucket] || []).push(path);
-        });
+        const { data: irRows } = await window.supabaseClient
+            .from("incident_reports")
+            .select("id")
+            .eq("project_id", projectId);
+        const irIds = (irRows || []).map(r => r.id);
 
         const { error } = await window.supabaseClient
             .from(PROJECTS_TABLE)
@@ -1346,34 +1153,39 @@ async function confirmDeleteProject() {
 
         if (error) throw error;
 
-        Object.entries(filesByBucket).forEach(([bucket, paths]) => {
-            window.supabaseClient.storage.from(bucket).remove(paths)
-                .catch(err => console.warn(`Couldn't remove project files from ${bucket}:`, err));
-        });
+        const targets = [
+            [PROJECT_DOCS_BUCKET, projectId],
+            ["project-covers", projectId],
+            ...irIds.map(id => ["incident-report-attachments", id]),
+        ];
+        let failed = 0;
+        for (const [bucket, folder] of targets) {
+            try {
+                const paths = await listStorageFolderRecursive(bucket, folder);
+                for (let i = 0; i < paths.length; i += 100) {
+                    const { error: rmErr } = await window.supabaseClient.storage.from(bucket).remove(paths.slice(i, i + 100));
+                    if (rmErr) throw rmErr;
+                }
+            } catch (err) {
+                failed++;
+                console.warn(`Couldn't remove project files from ${bucket}/${folder}: ${(err && err.message) || err}`);
+            }
+        }
 
         closeDeleteProjectConfirm();
         closeProjectWizard();
-        setProjectPageMessage("Project deleted.", "success");
+        setProjectPageMessage(
+            failed ? "Project deleted, but some of its files couldn't be removed from storage." : "Project deleted.",
+            failed ? "error" : "success"
+        );
         await loadProjects();
 
     } catch (error) {
-        // Log as a flat string, not the raw error object — Chrome's console
-        // collapses a logged object into an unexpandable "Object" placeholder
-        // when the text gets copy-pasted out of devtools (rather than
-        // expanded and copied field-by-field), which makes the underlying
-        // Postgres/PostgREST error (code/message/details/hint) impossible to
-        // read back later. A single readable line survives copy-paste.
         const code = error && error.code;
         const message = (error && error.message) || String(error);
         const details = error && error.details;
         console.error(`Failed to delete project: [${code || "?"}] ${message}${details ? " — " + details : ""}`);
 
-        // A 23503 (foreign_key_violation) means some other table still has
-        // rows pointing at this project that neither cascade-delete nor
-        // null-out on a project delete. Pull the blocking table's name
-        // straight out of Postgres's own "Key is still referenced from
-        // table "X"." detail text so the message tells us (and Coleby)
-        // exactly what to go fix, instead of a generic dead end.
         const refTableMatch = details && details.match(/table "([^"]+)"/);
         document.getElementById("deleteProjectConfirmMessage").textContent = refTableMatch
             ? `Can't delete this project — it still has related records in "${refTableMatch[1]}" that are blocking the delete (error ${code}).`
@@ -1383,10 +1195,6 @@ async function confirmDeleteProject() {
         confirmBtn.disabled = false;
     }
 }
-
-/* ===========================
-   WIRE UP
-=========================== */
 
 document.addEventListener("DOMContentLoaded", () => {
 
@@ -1473,10 +1281,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (deleteUnderstandCheckbox) deleteUnderstandCheckbox.addEventListener("change", updateDeleteProjectConfirmBtnState);
 
     loadProjects().then(() => {
-        // Deep link from projects.html's "Edit Project" button
-        // (project-home.html?openWizard=ID) — open that project straight
-        // into the edit wizard, then clean the URL so a refresh doesn't
-        // reopen it.
         const openWizardId = new URLSearchParams(window.location.search).get("openWizard");
         if (!openWizardId) return;
 

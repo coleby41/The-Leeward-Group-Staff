@@ -3,7 +3,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <style>
         .restricted-wrap { max-width: 520px; margin: 60px auto; text-align: center; }
     </style>
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -138,7 +136,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -339,8 +336,6 @@
         <div id="teamCardEmpty" class="empty-state" style="display:none;">No one reports to you yet — ask IT to set your direct reports' Manager field on the Staff Users page.</div>
       </div>
 
-      <!-- Time off requests from your team (2026-12-07). Approve / decline
-           runs decide_time_off() — see sql/supabase-time-off-setup.sql. -->
       <div class="card">
         <div class="card-header">
           <div>
@@ -355,7 +350,6 @@
     </div>
   </main>
 
-  <!-- Review Timesheet popup -->
   <div class="popup-overlay hidden" id="reviewTimesheetOverlay">
     <div class="popup employee-detail-popup">
       <div class="workbook-preview-header">
@@ -394,10 +388,6 @@
     </div>
   </div>
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -497,12 +487,6 @@ function updateGroupPill(profile) {
     pill.textContent = matched.length ? matched.join(' · ') : 'Staff';
 }
 
-// This page's content is gated by the manager.view_team_timesheets permission
-// (auto-granted to Super Admin via the hardcoded bypass in permissions.js,
-// and to anyone with staff_users.role === 'Manager' via its Manager-role
-// bonus -- see permissions.js's MANAGER_ROLE_BONUS_PERMISSIONS). The sidebar
-// link is also hidden for everyone else (see manager-nav.js), but this check
-// is what actually gates the page content if someone opens the URL directly.
 async function updateNavAccess(profile) {
     const isIT = window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, 'IT') : false;
     const isSuperAdmin = window.isSupabaseUserInGroup ? window.isSupabaseUserInGroup(profile, 'Super Admin') : false;
@@ -516,7 +500,7 @@ async function updateNavAccess(profile) {
     if (payrollToolsNavItem) payrollToolsNavItem.style.display = (isAccounting || isSuperAdmin) ? 'flex' : 'none';
 
     if (window.Permissions) {
-        try { await window.Permissions.initPermissions(); } catch { /* hasPermission() fails open regardless */ }
+        try { await window.Permissions.initPermissions(); } catch {  }
     }
     const hasAccess = window.Permissions
         ? window.Permissions.hasPermission('manager.view_team_timesheets')
@@ -548,8 +532,6 @@ window.addEventListener('DOMContentLoaded', function () {
         updateNavAccess(profile);
         updateGroupPill(profile);
     }
-    // Notifications are handled by the shared notifications.js
-    // (loaded via <script src> below), which self-initializes.
 });
 </script>
 </body>

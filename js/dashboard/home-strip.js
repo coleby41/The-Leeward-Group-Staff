@@ -1,12 +1,3 @@
-/* ============================================================================
-   home-strip.js — the liquid-glass "today" bar on the Home page
-   (pages/dashboard.html, redesigned 2026-11-18).
-
-   Fills: date line, My tasks (open + due today), Approvals (incident
-   reports waiting on me), Timesheet (this pay period's status).
-   Weather lives in weather.js; Active projects in projects.js.
-   Also wires "+ New task" to the add-a-task line.
-============================================================================ */
 (function () {
   "use strict";
   const DS = window.DashboardShared;
@@ -30,8 +21,6 @@
     const dateEl = document.getElementById("homeDate");
     if (dateEl) dateEl.textContent = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
-    // "+ New task" is wired in home-tasks.js (phone sheet / desktop inline line).
-
     if (!DS || !window.supabaseClient) return;
     const profile = await DS.getStaffProfile();
     const staffId = DS.getUserId(profile);
@@ -39,11 +28,6 @@
     const sb = window.supabaseClient;
     const today = todayISO();
 
-    // Active projects + upcoming deadlines (2026-11-18). Replaces
-    // dashboard/projects.js on this page, which read a project_deadlines
-    // table that was never created (404). Deadlines now come from the
-    // project timelines: open tasks and milestones, late or due in the next
-    // 30 days, on active projects.
     (async () => {
       const { data: projects } = await DS.safeQuery("home active projects",
         sb.from("projects").select("id, name").eq("status", "active"));
@@ -62,7 +46,6 @@
           .in("project_id", list.map(p => p.id)).neq("status", "complete")
           .lte("end_date", untilISO).order("end_date", { ascending: true }).limit(40));
       if (error) { wrap.innerHTML = '<p class="card-subtitle">Couldn\'t load upcoming deadlines.</p>'; return; }
-      // Late ones first (most recent), then upcoming; milestones before plain tasks on the same day.
       const rows = (tasks || [])
         .sort((a, b) => (a.end_date < today) - (b.end_date < today) || a.end_date.localeCompare(b.end_date) || (a.item_type === "milestone" ? -1 : 1))
         .slice(0, 6);
@@ -84,9 +67,6 @@
       }).join("");
     })();
 
-    // My tasks count: filled by home-tasks.js (personal + project to-dos).
-
-    // Approvals waiting on me
     DS.safeQuery("home approvals", sb.from("incident_reports").select("id").eq("assigned_approver_id", staffId).eq("status", "pending_approval"))
       .then(({ data }) => {
         const n = (data || []).length;
@@ -94,7 +74,6 @@
         setText("homeApprovalSub", n ? `Incident report${n === 1 ? "" : "s"} to review` : "Nothing waiting", n ? "hm-warn" : "");
       });
 
-    // Timesheet — this pay period
     (async () => {
       const [{ data: emp }, { data: periods }] = await Promise.all([
         DS.safeQuery("home payroll employee", sb.from("payroll_employees").select("id").eq("staff_id", staffId).limit(1)),

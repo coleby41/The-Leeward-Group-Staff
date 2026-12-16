@@ -1,30 +1,3 @@
-// Vendor Portal -- staff actions (called from the staff portal with the
-// signed-in staff member's session; needs vendors.approve_applications).
-//
-//   { action: "approve", application_id, merge_company_id?, can_bill_without_po? }
-//       Creates the vendor (Companies), their contact (Contacts), turns on
-//       the applicant's portal login as the company's account holder, and
-//       emails them a sign-in link.
-//       With merge_company_id: the applicant is a vendor Leeward already has
-//       on file. Nothing new is created -- the login goes on that existing
-//       vendor (same ID, projects, COIs, invoices, contacts), and the
-//       application only fills in what's blank on file.
-//   { action: "reject", application_id, reason? }
-//       Marks it rejected and emails the applicant (with the reason, if given).
-//   { action: "w9_url", application_id }   -> a short-lived link to view the W-9
-//   { action: "request_project_coi", company_id, project_id }   (vendors.add_edit_vendor)
-//       After staff add a vendor to a project (vendor page › Manage Projects):
-//       emails the vendor's account holder a 72-hour sign-in link that opens
-//       that project's folder in the Vendor Portal to upload the COI.
-//   { action: "po_notify", po_id, event } / { action: "pay_request_notify", pay_request_id, decision }
-//       Vendor emails for purchase orders and pay requests (./po-notify.ts).
-//   { action: "view_as", company_id }   (vendors.view_as_vendor, 2026-11-12)
-//       A read-only, 1-hour Vendor Portal session as the vendor's account
-//       holder, for staff portal › Vendor Portal Preview. vendor-api refuses
-//       every change on it.
-//
-// Deploy:  supabase functions deploy vendor-admin
-
 import { CORS_HEADERS, json, requireStaffPermission, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { payRequestNotify, poNotify } from "./po-notify.ts";
 import { renderApprovedEmail, renderProjectCoiEmail, renderRejectedEmail } from "../_shared/bid-email.ts";
@@ -43,7 +16,6 @@ async function approve(body: Row, staff: Row) {
   if (!app) return json({ ok: false, error: "That application doesn't exist anymore." }, 404);
   if (app.status !== "pending") return json({ ok: false, error: `This application was already ${app.status}.` }, 409);
 
-  // Claim it first so two people approving at once can't make two vendors.
   const now = new Date().toISOString();
   const staffName = staff.full_name || staff.username || "Staff";
   const { data: claimed } = await admin.from("vendor_applications")
@@ -51,8 +23,6 @@ async function approve(body: Row, staff: Row) {
     .eq("id", app.id).eq("status", "pending").select("id");
   if (!claimed?.length) return json({ ok: false, error: "Someone else already reviewed this application." }, 409);
 
-  // "Can bill without a PO" (2026-12-06): chosen at approval, for rentals,
-  // supply runs, utilities. Changed later only with vendors.no_po.
   const noPo = body.can_bill_without_po === true;
   const noPoFields = noPo ? { CanBillWithoutPO: true, CanBillWithoutPOSetBy: staffName, CanBillWithoutPOSetAt: now } : {};
 
@@ -76,7 +46,6 @@ async function approve(body: Row, staff: Row) {
       W9FilePath: app.w9_path,
       W9UpdatedAt: app.w9_path ? app.created_at : null,
       COIExpiresOn: app.coi_expires_on,
-      // Two-section request (2026-12-11; sql/supabase-vendor-application-v2.sql).
       ...companyExtras(app),
     }).select().single();
     if (companyError) throw companyError;
@@ -116,7 +85,6 @@ async function approve(body: Row, staff: Row) {
 
     return json({ ok: true, company_id: company.id, emailed: sent.ok, email_error: sent.ok ? null : sent.error });
   } catch (error) {
-    // Undo and put it back so it can be tried again.
     if (createdCompanyId !== null) {
       await admin.from("vendor_users").update({ company_id: null, contact_id: null, status: "pending" }).eq("application_id", app.id);
       await admin.from("Companies").delete().eq("id", createdCompanyId);
@@ -129,8 +97,6 @@ async function approve(body: Row, staff: Row) {
 const normName = (v: unknown) => String(v || "").toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
 const blank = (v: unknown) => v === null || v === undefined || String(v).trim() === "";
 
-// Company fields from the two-section request (2026-12-11). Older
-// applications don't have them: everything comes back null.
 function companyExtras(app: Row): Row {
   return {
     BusinessType: app.business_type ?? null, Phone: app.company_phone ?? null, Email: app.company_email ?? null,
@@ -139,16 +105,12 @@ function companyExtras(app: Row): Row {
   };
 }
 
-// The account holder's phones: newer applications have a mobile (contact_phone)
-// plus an optional office phone; older ones only one phone (the work phone).
 function contactPhones(app: Row): Row {
   return app.contact_first_name
     ? { MobilePhone: app.contact_phone || null, WorkPhone: app.contact_office_phone || null }
     : { WorkPhone: app.contact_phone || null };
 }
 
-// Approve onto a vendor already on file. Keeps the vendor's ID and everything
-// on it; the application only fills in blanks.
 async function approveIntoExisting(admin: Row, app: Row, companyId: number, now: string) {
   const putBack = () => admin.from("vendor_applications").update({ status: "pending", reviewed_by: null, reviewed_by_name: null, reviewed_at: null }).eq("id", app.id);
   const { data: company } = await admin.from("Companies").select("*").eq("id", companyId).maybeSingle();
@@ -162,7 +124,6 @@ async function approveIntoExisting(admin: Row, app: Row, companyId: number, now:
   if (blank(company["SSN/FID"]) && app.ssn_fid) patch["SSN/FID"] = app.ssn_fid;
   if (blank(company.W9FilePath) && app.w9_path) Object.assign(patch, { W9FilePath: app.w9_path, W9UpdatedAt: app.created_at });
   if (app.coi_expires_on && (!company.COIExpiresOn || app.coi_expires_on > company.COIExpiresOn)) patch.COIExpiresOn = app.coi_expires_on;
-  // New request fields (2026-12-11) fill only what's blank on file.
   for (const [k, v] of Object.entries(companyExtras(app))) if (v != null && blank(company[k])) patch[k] = v;
   const before: Row = {};
   Object.keys(patch).forEach((k) => { before[k] = company[k]; });
@@ -174,7 +135,6 @@ async function approveIntoExisting(admin: Row, app: Row, companyId: number, now:
       if (error) throw error;
     }
 
-    // Same person already a contact? (Matched by name only.)
     const { data: contacts } = await admin.from("Contacts").select("id, Name, Title, Email, WorkPhone, MobilePhone").eq("company_id", companyId);
     let contact = (contacts || []).find((c: Row) => normName(c.Name) && normName(c.Name) === normName(app.contact_name));
     if (contact) {
@@ -192,7 +152,6 @@ async function approveIntoExisting(admin: Row, app: Row, companyId: number, now:
       newContactId = created.id;
     }
 
-    // Account holder unless the vendor already has one.
     const { data: holders } = await admin.from("vendor_users").select("id").eq("company_id", companyId).eq("role", "holder").eq("status", "active");
     const role = holders?.length ? "member" : "holder";
     const { data: users } = await admin.from("vendor_users").select("id").eq("application_id", app.id);
@@ -217,7 +176,6 @@ async function approveIntoExisting(admin: Row, app: Row, companyId: number, now:
     const sent = await sendEmail({ to: app.contact_email, subject: email.subject, html: email.html, text: email.text });
     return json({ ok: true, company_id: companyId, merged: true, filled: Object.keys(patch), emailed: sent.ok, email_error: sent.ok ? null : sent.error });
   } catch (error) {
-    // Undo: put the vendor back the way it was and the application back to pending.
     await admin.from("vendor_users").update({ company_id: null, contact_id: null, status: "pending" }).eq("application_id", app.id);
     if (newContactId !== null) await admin.from("Contacts").delete().eq("id", newContactId);
     if (Object.keys(before).length) await admin.from("Companies").update(before).eq("id", companyId);
@@ -259,8 +217,6 @@ async function w9Url(body: Row) {
   return json({ ok: true, url: data.signedUrl });
 }
 
-// Who gets the email: the account holder, else any active login, else the
-// vendor's first contact with an email (given a login, like a bid invite does).
 async function recipientFor(admin: Row, companyId: number) {
   const { data: logins } = await admin.from("vendor_users").select("*").eq("company_id", companyId).eq("status", "active");
   const holder = (logins || []).find((u: Row) => u.role === "holder") || (logins || [])[0];
@@ -279,7 +235,6 @@ async function recipientFor(admin: Row, companyId: number) {
   return created;
 }
 
-// staff: who pressed Request COI (shown in the staff COI reminder email).
 async function requestProjectCoi(body: Row, staff: Row) {
   const admin = serviceClient();
   const companyId = Number(body.company_id);
@@ -301,7 +256,6 @@ async function requestProjectCoi(body: Row, staff: Row) {
   return json({ ok: true, sent_to: user.email });
 }
 
-// Staff "View as vendor": a read-only portal session as the account holder.
 async function viewAs(body: Row, staff: Row) {
   const admin = serviceClient();
   const companyId = Number(body.company_id);
@@ -326,7 +280,6 @@ Deno.serve(async (req: Request) => {
   let body: Row;
   try { body = await req.json(); } catch { return json({ ok: false, error: "Invalid JSON body" }, 400); }
   const action = String(body?.action || "");
-  // Purchase orders + pay requests (2026-12-05): checked per project in ./po-notify.ts.
   try {
     if (action === "po_notify") return await poNotify(req, body);
     if (action === "pay_request_notify") return await payRequestNotify(req, body);

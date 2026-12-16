@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,27 +17,16 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body>
 
-<!-- Header/sidebar shell shared by every project-dashboard page
-     (project-shell.js). Keep this block in sync across projects.html,
-     project-files.html, project-timeline.html, project-to-do.html,
-     project-accounts.html, project-accounting.html if you change it here. -->
-
 <header class="header">
 
     <div class="header-left">
 
-        <!-- Phone-only nav button (hidden above 820px via .menu-btn--mobile-only).
-             These project pages use the collapse tab instead of a hamburger on
-             desktop, but on a phone the sidebar is a hidden drawer, so without
-             this there's no way to reach the other project tabs. script.js
-             picks it up by id like every other page's #menuBtn. -->
         <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">☰</button>
 
         <div class="project-switcher" id="projectSwitcher">
@@ -95,7 +83,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -103,10 +90,6 @@
         <input type="text" id="sidebarSearchInput" class="sidebar-search-input" placeholder="Search this project…" autocomplete="off">
         <kbd class="sidebar-search-shortcut-hint" id="sidebarSearchShortcutHint">⌘F</kbd>
         <div class="sidebar-search-results hidden" id="sidebarSearchResults"></div>
-        <!-- Icon-only stand-in shown only once the sidebar collapses to its
-             68px rail (body.sidebar-collapsed in styles.css hides the input/
-             hint/results above but keeps this) — clicking it expands the
-             sidebar and focuses the real search input, same as ⌘F/Ctrl+F. -->
         <button type="button" class="sidebar-search-collapsed-btn" id="sidebarSearchCollapsedBtn" aria-label="Search this project" title="Search this project">
             <span class="sidebar-search-collapsed-icon" aria-hidden="true"></span>
         </button>
@@ -129,8 +112,6 @@
             <span class="nav-text">Form Logs</span>
         </a>
 
-        <!-- Bid Invites (beta): hidden until project-shell.js confirms the
-             vendors.send_bid_invites or projects.manage_bid_invites permission. -->
         <a href="#" class="nav-item" data-nav-page="/pages/project-bids.html" id="bidsNavItem" style="display:none;">
             <span class="companies-nav-icon"></span>
             <span class="nav-text">Bids</span>
@@ -175,10 +156,6 @@
 
     <div id="accountsBody" style="display:none;">
 
-        <!-- Two tabs (Coleby, 2026-10-31 redesign): every vendor on the job
-             with their paperwork, and the job's utility accounts. The old
-             Project Details / Contacts / Organizations / Government tabs
-             were removed from this page (their tables are untouched). -->
         <div class="dash-tabs" id="accountsTabs" role="tablist">
             <button type="button" class="dash-tab active" data-tab="vendors" role="tab">
                 Vendors<span class="pav-tab-lock hidden" id="vendorsTabLock" title="Unlocks when every cost code is awarded" aria-label="Locked">🔒</span><span class="project-tab-count" id="vendorsTabCount">0</span>
@@ -188,7 +165,6 @@
             </button>
         </div>
 
-        <!-- ============ VENDORS TAB ============ -->
         <div class="accounts-tab-panel" id="tabPanelVendors" data-tab-panel="vendors">
 
             <div class="pav-stat-grid">
@@ -224,7 +200,6 @@
             <p class="pav-foot-note">W-9 comes from the vendor record, so it's the same on every job. Contract and COI PDFs belong to this job only.</p>
         </div>
 
-        <!-- ============ UTILITY ACCOUNTS TAB ============ -->
         <div class="accounts-tab-panel hidden" id="tabPanelUtilities" data-tab-panel="utilities">
             <div class="account-contacts-toolbar pav-toolbar">
                 <input type="search" id="utilityAccountsSearchInput" class="workbook-search-input" placeholder="Search provider, account # or address…" autocomplete="off" aria-label="Search utility accounts">
@@ -247,9 +222,6 @@
 </main>
 
 
-<!-- Vendor on this project: Contract / W-9 / COI. Filled by
-     js/project-accounts.js (renderVendorPopup). On a phone it's a bottom
-     sheet over a blurred page (.popup-overlay--blur). -->
 <div class="popup-overlay popup-overlay--blur hidden" id="vendorDocsOverlay">
     <div class="popup pav-popup pav-popup--clean" role="dialog" aria-modal="true" aria-labelledby="vendorDocsTitle">
         <div class="pav-popup-head">
@@ -270,7 +242,6 @@
 </div>
 
 
-<!-- Add / Edit Utility Account -->
 <div class="popup-overlay popup-overlay--blur hidden" id="utilityAccountModalOverlay">
     <div class="popup">
         <h2 id="utilityAccountModalTitle">Add Utility Account</h2>
@@ -338,9 +309,6 @@
 </div>
 
 
-<!-- Delete confirmation — used for utility accounts (the pending
-     record's table/label are tracked in JS, same "one modal, parameterized"
-     approach as the rest of the app's confirm dialogs). -->
 <div class="popup-overlay hidden" id="deleteRecordConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -374,10 +342,6 @@
 
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -418,7 +382,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -449,10 +412,6 @@
 
 <script>
 
-/* ===========================
-   SIGN OUT
-=========================== */
-
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {
     signOutButton.addEventListener("click", function (event) {
@@ -464,12 +423,6 @@ if (signOutButton) {
         }
     });
 }
-
-/* ===========================
-   HEADER NAME / NAV ACCESS
-   (same pattern as every other page — project-shell.js owns the project
-   name/breadcrumb, this owns the signed-in staff member's own name)
-=========================== */
 
 const userNameElement = document.getElementById("headerUserName");
 

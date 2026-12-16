@@ -1,18 +1,6 @@
-// Every email the Vendor Portal / Bid Invites send, in English and Spanish.
-// Design: the "Email Redesign – All Emails" canvas (2026-12-11 rollout): a
-// plain white card on light gray, a small label over the title, the message,
-// a details table, one navy button with a note under it, "Thank you, The
-// Leeward Group", and a gray footer. Calm and plain on purpose. Every style
-// is inlined because most email clients drop <style> blocks.
-// renderStaffEmail() is the same design for emails to Leeward staff.
-//
-// Bid emails have one button -- "View Invite & Bid" -- which signs the
-// vendor straight into the Vendor Portal (see vendor-auth: invite_login).
-
 import { COMPANY_NAME, escapeHtml, formatMoney } from "./bid-common.ts";
 import { type Lang, PORTAL_URL } from "./vendor-common.ts";
 
-// "Email Redesign – All Emails" colours.
 const C = {
   page: "#eceef1", card: "#ffffff", cardLine: "#d9dee4", text: "#1f2a37", ink: "#111a24",
   muted: "#5b6774", line: "#e3e7ec", navy: "#0b2a43", footBg: "#f6f7f9", foot: "#6b7682", link: "#0b4f82",
@@ -40,16 +28,12 @@ export interface InviteForEmail {
   company_name: string;
   contact_name: string | null;
   bid_amount?: number | string | null;
-  awarded_amount?: number | string | null;   // after Bid Leveling negotiation; wins over bid_amount
+  awarded_amount?: number | string | null;
 }
 
 export type BidEmailKind = "invite" | "reminder_no_response" | "reminder_due" | "awarded" | "not_selected" | "coi_request";
 
 export interface Rendered { subject: string; html: string; text: string }
-
-// ---------------------------------------------------------------------------
-// Dates in the reader's language, Eastern time.
-// ---------------------------------------------------------------------------
 
 export function formatWhen(iso: string | null | undefined, lng: Lang = "en"): string {
   if (!iso) return "";
@@ -60,10 +44,6 @@ export function formatWhen(iso: string | null | undefined, lng: Lang = "en"): st
   const time = d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit", timeZone: TZ });
   return lng === "es" ? `${date}, ${time}` : `${date} at ${time}`;
 }
-
-// ---------------------------------------------------------------------------
-// Strings
-// ---------------------------------------------------------------------------
 
 const S = {
   en: {
@@ -108,7 +88,6 @@ const S = {
     coiAsk: "Please upload your COI as a PDF in this project's folder in the Leeward Vendor Portal. It must be current and list the coverage required for this project.",
     coiLabel: "Upload your COI",
     coiButton: "Upload COI",
-    // Request proposal (Contract Builder › Exhibit E, 2026-12-11)
     bannerProposal: "Proposal Needed",
     subjProposal: (p: string, c: string) => `Proposal needed for your contract – ${p} – ${c}`,
     proposalIntro: (c: string, p: string) => `We're putting together the subcontract for <b>${c}</b> on <b>${p}</b>, and we need a copy of your proposal to attach to it.`,
@@ -120,7 +99,6 @@ const S = {
     resultsBody: (n: string, p: string) => `Thank you for submitting a bid for <b>${n}</b> on <b>${p}</b>. After careful review, we've selected another company for this scope.`,
     resultsThanks: "We appreciate the time you put into your proposal and hope to work with you on a future project.",
     textButton: "View the invite and bid:",
-    // portal emails
     bannerSignIn: "Vendor Portal Sign-In",
     subjSignIn: "Your Leeward Vendor Portal sign-in link",
     signInBody: "Use the button below to sign in to the Leeward Vendor Portal. No password needed.",
@@ -194,7 +172,6 @@ const S = {
     coiAsk: "Suba su COI en formato PDF en la carpeta de este proyecto en el Portal de Proveedores de Leeward. Debe estar vigente e incluir la cobertura requerida para este proyecto.",
     coiLabel: "Suba su COI",
     coiButton: "Subir COI",
-    // Solicitud de propuesta (Contract Builder › Anexo E, 2026-12-11)
     bannerProposal: "Se Necesita su Propuesta",
     subjProposal: (p: string, c: string) => `Se necesita su propuesta para el contrato – ${p} – ${c}`,
     proposalIntro: (c: string, p: string) => `Estamos preparando el subcontrato de <b>${c}</b> para <b>${p}</b> y necesitamos una copia de su propuesta para adjuntarla.`,
@@ -243,10 +220,6 @@ export function strings(lng: Lang) {
   return S[lng] || S.en;
 }
 
-// ---------------------------------------------------------------------------
-// Building blocks
-// ---------------------------------------------------------------------------
-
 function p(html: string, extra = ""): string {
   return `<p style="margin:0 0 16px;${F};font-size:15px;line-height:1.6;color:${C.ink};${extra}">${html.replace(/<b>/g, "<strong>").replace(/<\/b>/g, "</strong>")}</p>`;
 }
@@ -255,7 +228,6 @@ function greeting(name: string, lng: Lang): string {
   return `<p style="margin:0 0 16px;${F};font-size:15px;line-height:1.6;color:${C.text};">${escapeHtml(strings(lng).hello(name))}</p>`;
 }
 
-// The label / value table (template: Project, Bid package, ... Bids due).
 function detailsTable(rows: { label: string; value: string; bold?: boolean }[]): string {
   if (!rows.length) return "";
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;${F};font-size:14px;line-height:1.5;margin:8px 0 8px;">`
@@ -271,7 +243,6 @@ function button(href: string, label: string): string {
   return `<a href="${escapeHtml(href)}" target="_blank" style="display:inline-block;background:${C.navy};color:#ffffff;text-decoration:none;${F};font-size:15px;font-weight:700;padding:14px 28px;border-radius:3px;">${label}</a>`;
 }
 
-// One navy button with a small grey note under it.
 function cta(href: string, label: string, noteHtml: string | null): string {
   return `<div style="padding:16px 0 8px;">${button(href, label)}`
     + (noteHtml ? `<p style="margin:14px 0 0;${F};font-size:13px;line-height:1.6;color:${C.muted};">${noteHtml.replace(/<b>/g, "<strong>").replace(/<\/b>/g, "</strong>")}</p>` : "")
@@ -280,8 +251,6 @@ function cta(href: string, label: string, noteHtml: string | null): string {
 
 interface Head { kicker: string; title: string; sub?: string | null }
 
-// The card: label + title (+ subtitle), a rule, the message, the sign-off,
-// then the grey footer (office address + why they got it).
 function shell(lng: Lang, head: Head, inner: string, footerNote: string, signoff = "The Leeward Group"): string {
   const s = strings(lng);
   return `<!DOCTYPE html>
@@ -317,10 +286,6 @@ ${inner}
 function stripTags(html: string): string {
   return html.replace(/<br\s*\/?>/g, "\n").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ");
 }
-
-// ---------------------------------------------------------------------------
-// Bid emails
-// ---------------------------------------------------------------------------
 
 export function inviteLink(token: string): string {
   return `${PORTAL_URL}/i.html?t=${encodeURIComponent(token)}`;
@@ -366,8 +331,6 @@ export function renderBidEmail(
   const link = inviteLink(invite.token);
   const due = formatWhen(pkg.due_at, lng);
 
-  // The COI PDF is only asked for once a vendor gets the job -- on its own,
-  // or as part of the award email.
   const coiBox = cta(link, s.coiButton, s.coiNote);
   if (kind === "coi_request") {
     const bodyHtml = p(s.coiIntro(company, pkgName, project)) + p(s.coiAsk);
@@ -378,7 +341,6 @@ export function renderBidEmail(
 
   if (kind === "awarded" || kind === "not_selected") {
     const awarded = kind === "awarded";
-    // The award amount after negotiation (Bid Leveling), else the bid.
     const amountValue = awarded && invite.awarded_amount != null && invite.awarded_amount !== "" ? invite.awarded_amount : invite.bid_amount;
     const amount = amountValue != null && amountValue !== "" ? formatMoney(amountValue) : "";
     const subject = awarded ? s.subjAward(pkg.project_name, pkg.name) : s.subjResults(pkg.project_name, pkg.name);
@@ -405,7 +367,6 @@ export function renderBidEmail(
     ? p(s.questionsBy(escapeHtml(pkg.contact_name), escapeHtml(formatWhen(pkg.questions_due_at, lng))))
     : p(s.questionsReply(escapeHtml(pkg.contact_name)))) + p(s.appreciate);
 
-  // First-time vendors: point them at the Vendor FAQ (canvas "Invite to Bid" note).
   const faq = kind === "invite" ? p(s.newToPortal(`${PORTAL_URL}/faq.html`), `font-size:14px;color:${C.muted};`) : "";
   const inner = greeting(who, lng) + p(intro) + faq + p(s.review)
     + detailsTable(detailsRows(pkg, options.fileCount || 0, lng))
@@ -448,10 +409,6 @@ export function packageForEmail(pkg: any, project: any): BidPackageForEmail {
     project_name: project?.name || "Project",
   };
 }
-
-// ---------------------------------------------------------------------------
-// Vendor Portal account emails
-// ---------------------------------------------------------------------------
 
 function simpleEmail(lng: Lang, banner: string, name: string, paragraphs: string[], buttonHref: string | null, buttonLabel: string | null, note: string | null): string {
   const inner = greeting(name, lng)
@@ -499,7 +456,6 @@ export function renderTeamInviteEmail(lng: Lang, name: string, inviterName: stri
   return { subject: s.subjTeam(companyName), html: simpleEmail(lng, s.bannerTeam, name, paras, link, s.signInButton, note), text: textOf(name, lng, paras, link, note) };
 }
 
-// "You've been added to a project" + COI request (vendor page › Manage Projects).
 export function renderProjectCoiEmail(lng: Lang, name: string, companyName: string, projectName: string, link: string, hours: number): Rendered {
   const s = strings(lng);
   const paras = [s.coiProjectIntro(escapeHtml(companyName), escapeHtml(projectName)), s.coiAsk];
@@ -511,8 +467,6 @@ export function renderProjectCoiEmail(lng: Lang, name: string, companyName: stri
   };
 }
 
-// Request proposal (Contract Builder › Exhibit E, 2026-12-11): Leeward needs
-// the vendor's proposal to finish their subcontract. reminder = "Remind again".
 export function renderProposalRequestEmail(lng: Lang, name: string, companyName: string, projectName: string, link: string, hours: number, reminder: boolean): Rendered {
   const s = strings(lng);
   const c = escapeHtml(companyName), pr = escapeHtml(projectName);
@@ -525,9 +479,6 @@ export function renderProposalRequestEmail(lng: Lang, name: string, companyName:
   };
 }
 
-// Leeward's decision on a vendor's project paperwork (2026-11-10, bid-invites
-// "paperwork_decide"): either everything approved (project unlocked) or one or
-// more items returned with Leeward's notes.
 export function renderPaperworkEmail(
   lng: Lang,
   name: string,
@@ -563,19 +514,12 @@ export function renderPaperworkEmail(
   return { subject, html: simpleEmail(lng, banner, name, paras, link, button, linkNote), text: textOf(name, lng, paras, link, linkNote) };
 }
 
-// ---------------------------------------------------------------------------
-// Vendor invoicing + schedule emails (designed 2026-11-13; templates 17-19 in
-// "Leeward Email Templates.pdf"). Not wired to a sender yet -- the invoicing
-// and vendor Schedule features call these once they're built.
-// ---------------------------------------------------------------------------
-
 function money2(value: unknown): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return "";
   return n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-// A calendar date (YYYY-MM-DD or ISO) in the reader's language, no time.
 export function formatDay(value: string | null | undefined, lng: Lang = "en"): string {
   if (!value) return "";
   const d = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00Z`) : new Date(value);
@@ -583,8 +527,6 @@ export function formatDay(value: string | null | undefined, lng: Lang = "en"): s
   return d.toLocaleDateString(lng === "es" ? "es-US" : "en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: TZ });
 }
 
-// 17 · Payment sent -- Accounting records a payment (Vendor Payments › Mark paid).
-// Payments are mailed checks only until late 2027.
 export function renderPaymentSentEmail(
   lng: Lang,
   name: string,
@@ -596,7 +538,7 @@ export function renderPaymentSentEmail(
     checkNumber: string;
     mailedOn: string;
     mailingAddress: string;
-    amountOwed?: number | string | null; // left out when paid in full
+    amountOwed?: number | string | null;
     expectedBy?: string | null;
   },
   link: string,
@@ -631,7 +573,6 @@ export function renderPaymentSentEmail(
   return { subject, html: simpleEmail(lng, banner, name, paras, link, button, note), text: textOf(name, lng, paras, link, note) };
 }
 
-// 18 · Invoice returned -- the project manager or Accounting returns an invoice.
 export function renderInvoiceReturnedEmail(
   lng: Lang,
   name: string,
@@ -663,8 +604,6 @@ export function renderInvoiceReturnedEmail(
   return { subject, html: simpleEmail(lng, banner, name, paras, link, button, note), text: textOf(name, lng, paras, link, note) };
 }
 
-// 19 · Schedule changed -- staff change dates on a Project Timeline item assigned
-// to this vendor (with "Email the vendor if the dates change" checked).
 export function renderScheduleChangedEmail(
   lng: Lang,
   name: string,
@@ -697,9 +636,6 @@ export function renderScheduleChangedEmail(
   return { subject, html: simpleEmail(lng, banner, name, paras, link, button, note), text: textOf(name, lng, textParas, link, note) };
 }
 
-// Purchase orders + pay requests (2026-12-05, vendor-admin po_notify /
-// pay_request_notify). The caller writes the words (English or Spanish);
-// this wraps them in the standard Leeward email.
 export function renderPlainVendorEmail(
   lng: Lang, name: string, subject: string, banner: string, paragraphs: string[], link: string | null, buttonLabel: string | null, note: string | null,
 ): Rendered {
@@ -710,9 +646,6 @@ export function renderPlainVendorEmail(
   };
 }
 
-// Emails to Leeward staff (bid submitted, COI reminder list changes...), in
-// the same design with "Staff Notice" over the title and the staff portal as
-// the sign-off. paragraphs are HTML (escape anything that came from a person).
 export function renderStaffEmail(opts: {
   subject: string; title: string; sub?: string | null; paragraphs: string[];
   rows?: { label: string; value: string }[]; link?: string | null; buttonLabel?: string | null;

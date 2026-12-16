@@ -1,18 +1,3 @@
-/* ===========================================================
-   VPO / back charge → purchase order line (2026-12-06)
-   plan: Project doc claude/purchase-orders-sov-plan.md
-
-   POApply.vpo(vpo)   After a VPO is filed (Account Activity › incident
-                      report), or from the PO page: adjust one of the
-                      vendor's PO lines by the VPO amount. The line keeps
-                      its original amount and shows the change + note.
-   POApply.bc(bc)     A back charge moves money from the charged vendor's
-                      line to whoever did the fix: their PO line, or the
-                      category's Miscellaneous line when they have no PO.
-                      The budget doesn't change (po_apply_back_charge()).
-   POApply.pick(projectId, kind)  list filed VPOs / BCs not applied yet.
-   All of it is optional: "Skip" leaves the PO alone.
-=========================================================== */
 (function () {
     "use strict";
     const sb = () => window.supabaseClient;
@@ -22,7 +7,6 @@
     function me() { const p = window.currentSupabaseProfile || (() => { try { return JSON.parse(localStorage.getItem("staffProfile")); } catch (e) { return null; } })(); return p || {}; }
     function toast(t, type) { if (window.showToast) window.showToast(t, { type: type || "success" }); else alert(t); }
 
-    // Billable lines on a vendor's open POs on this project.
     async function vendorLines(projectId, companyId) {
         if (companyId == null) return [];
         const { data: pos, error } = await sb().from("purchase_orders").select("id, po_number, title, status, company_id")
@@ -54,9 +38,8 @@
         });
     }
 
-    /* ---------- VPO ---------- */
     async function vpo(v) {
-        if (!v || !v.vendor_id) return false;   // a client VPO has no vendor PO
+        if (!v || !v.vendor_id) return false;
         const lines = await vendorLines(v.project_id, v.vendor_id);
         if (!lines.length) return false;
         const amount = num(v.price);
@@ -83,7 +66,6 @@
         return p;
     }
 
-    /* ---------- back charge ---------- */
     async function bc(b) {
         if (!b || !b.vendor_to_charge_id) return false;
         const from = await vendorLines(b.project_id, b.vendor_to_charge_id);
@@ -114,7 +96,6 @@
         return p;
     }
 
-    /* ---------- pick a filed VPO / BC that isn't on a PO yet ---------- */
     async function pick(projectId, kind) {
         const table = kind === "bc" ? "back_charges" : "vpos";
         const [{ data: rows }, { data: used }] = await Promise.all([

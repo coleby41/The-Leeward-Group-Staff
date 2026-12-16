@@ -1,26 +1,12 @@
-/* ============================================================================
-   home-today.js — "Today" on the Home page: Rows / Calendar switch (2026-11-18)
-
-   Rows     → the existing list from dashboard/calendar-card.js (unchanged).
-   Calendar → a month view:
-     - each day shows up to 3 dots: blue = your tasks / project to-dos,
-       purple = project deadlines & milestones (active projects' timelines),
-       gray = synced calendar events (calendar_events_cache)
-       blue = your own events (My Calendar, js/dashboard/my-calendar.js) —
-              tap one to edit it
-     - tap a day to list what's on it underneath (today is picked to start)
-     - ‹ › move between months; "Today" jumps back
-   The Rows / Calendar choice is remembered per person in this browser.
-============================================================================ */
 (function () {
   "use strict";
   const DS = window.DashboardShared;
   const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
   let staffId = null;
-  let shown = null;        // first day of the month on screen
-  let selected = null;     // "YYYY-MM-DD"
-  let items = new Map();   // "YYYY-MM-DD" → [{kind, title, sub, href, time}]
-  let calendars = [];      // linked calendars [{id, name, color}], for colors and the key
+  let shown = null;
+  let selected = null;
+  let items = new Map();
+  let calendars = [];
   let started = false;
 
   const pad = (n) => String(n).padStart(2, "0");
@@ -44,7 +30,7 @@
       cal.hidden = !isCal;
       list.hidden = isCal;
       buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
-      if (remember) { try { localStorage.setItem(prefKey(), view); } catch (_) { /* private mode */ } }
+      if (remember) { try { localStorage.setItem(prefKey(), view); } catch (_) {  } }
       if (isCal && !started) { started = true; const n = new Date(); selected = todayISO(); goTo(new Date(n.getFullYear(), n.getMonth(), 1)); }
     }
     buttons.forEach(b => b.addEventListener("click", () => setView(b.dataset.view, true)));
@@ -69,7 +55,6 @@
       else { render(); cal.querySelector(`[data-day="${selected}"]`)?.focus(); }
     });
 
-    // New events after a sync / connect / disconnect (home-calendar.js).
     window.addEventListener("calendar:synced", () => { if (started && shown) goTo(shown); });
     window.addEventListener("mycalendar:changed", () => { if (started && shown) goTo(shown); });
 
@@ -107,12 +92,9 @@
     const end = new Date(shown.getFullYear(), shown.getMonth() + 1, 1);
     const to = iso(new Date(end.getFullYear(), end.getMonth(), 0));
     const monthKey = from;
-    // Not done yet? Tasks, to-dos and deadlines from past days move to today
-    // (same as the Calendar page). Due dates themselves don't change.
     const today = todayISO();
     const showsToday = from <= today && today <= to;
     const doneFrom = showsToday ? iso(new Date(Date.now() - 365 * 86400000)) : (from < today ? today : from);
-    // Calendar settings › Overdue: which kinds move to today.
     const rolls = (kind) => { const cs = (window.MyCalendar && window.MyCalendar.settings) || {}; return cs[`overdue_${kind}s`] !== false; };
     const due = (date, item, kind) => {
       if (date >= today || !rolls(kind)) return add(date, item);
@@ -129,11 +111,11 @@
       DS.safeQuery("month calendar", sb.from("calendar_connections_status").select("id, provider_label, external_account_email").order("created_at"))
     ]);
     const colorOf = window.HomeCalendarColor || (() => "#12a08a");
-    if (window.MyCalendar) await window.MyCalendar.load().catch(() => null);   // your colors (Calendar settings)
+    if (window.MyCalendar) await window.MyCalendar.load().catch(() => null);
     const pick = (key, def) => (window.MyCalendar && window.MyCalendar.colorFor) ? window.MyCalendar.colorFor(key, def) : def;
     calendars = (conn.data || []).map((c, i) => ({ id: c.id, name: c.external_account_email || c.provider_label || "Calendar", color: pick(`linked:${c.id}`, colorOf(i)) }));
     const calById = new Map(calendars.map(c => [c.id, c]));
-    if (iso(shown) !== monthKey) return; // moved on while loading
+    if (iso(shown) !== monthKey) return;
 
     (tasks.data || []).forEach(t => due(t.due_date, { kind: "task", title: t.task_name, sub: "Personal", href: "/pages/staff-todo.html" }, "task"));
     (todos.data || []).forEach(t => due(t.due_date, { kind: "task", title: t.label, sub: (t.projects && t.projects.name) || "Project", href: `/pages/project-todo.html?id=${encodeURIComponent(t.project_id)}` }, "todo"));
@@ -143,13 +125,11 @@
       add(iso(s), { kind: "event", title: e.title || "Event", sub: [calendars.length > 1 && cal ? cal.name : "", e.location || ""].filter(Boolean).join(" · "),
         color: cal ? cal.color : "", cal: cal ? cal.id : "", time: s.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), sort: s.getTime() });
     });
-    // Your own events (My Calendar), repeats expanded.
     if (window.MyCalendar) {
       const mine = await window.MyCalendar.occurrences(from, to).catch(() => []);
       if (iso(shown) !== monthKey) return;
       if (mine.length) calendars.push({ id: "mine", name: "My events", color: window.MyCalendar.color });
       mine.forEach(o => {
-        // A multi-day event shows on each of its days.
         const last = new Date(o.end.getTime() - (o.all_day ? 1 : 0));
         for (let d = new Date(o.start.getFullYear(), o.start.getMonth(), o.start.getDate()); d <= last; d.setDate(d.getDate() + 1)) {
           add(iso(d), { kind: "event", title: o.title, sub: [o.repeat && o.repeat !== "none" ? "Repeats" : "", o.location].filter(Boolean).join(" · "),
@@ -182,7 +162,6 @@
       const key = iso(new Date(first.getFullYear(), first.getMonth(), d));
       const list = items.get(key) || [];
       const kinds = ["task", "deadline"].filter(k => list.some(x => x.kind === k));
-      // One dot per calendar that has something that day, in that calendar's color.
       const calDots = [...new Map(list.filter(x => x.kind === "event").map(x => [x.cal || "_", x.color])).values()];
       const cls = ["hm-mc-cell", key === today ? "is-today" : "", key === selected ? "is-selected" : "", key < today ? "is-past" : ""].filter(Boolean).join(" ");
       const label = new Date(`${key}T00:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) +

@@ -1,33 +1,3 @@
-// supabase/functions/calendar/index.ts
-// Calendar connections for the staff portal's Home › Today (2026-11-18).
-// See sql/supabase-calendar-sync-setup.sql for the tables.
-//
-// One function for everything:
-//   POST {action:"oauth_start", provider:"microsoft"|"google"}  -> { url }   (browser then goes there)
-//   GET  ?action=callback&code=…&state=…                         (Microsoft/Google send people back here)
-//   POST {action:"caldav_connect", username, app_password}       (Apple iCloud)
-//   POST {action:"ics_connect", provider, url}                    (pasted calendar link — what Home uses now)
-//   POST {action:"sync", account_id?}                             (refresh one or all calendars)
-//   POST {action:"rename", account_id, name}
-//   POST {action:"disconnect", account_id?}                       (remove one, or all)
-//   Each connect action takes an optional account_id to replace that calendar
-//   (reconnect); without it a new calendar is added (up to 8 per person).
-// Every POST must carry the signed-in staff member's session
-// (Authorization: Bearer <access token>). The callback is checked with a
-// signed "state" instead.
-//
-// Deploy:  supabase functions deploy calendar --no-verify-jwt
-//
-// Secrets (Supabase → Edge Functions → Secrets):
-//   CALENDAR_SECRET        any long random string — signs sign-in requests and
-//                          encrypts tokens/passwords. Don't change it later
-//                          (everyone would have to link again).
-//   MS_CLIENT_ID / MS_CLIENT_SECRET          Microsoft (Azure) app registration
-//   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  Google Cloud OAuth client
-//   STAFF_PORTAL_URL       optional — e.g. https://stafftheleewardgroup.vercel.app
-// Redirect URI to register with BOTH Microsoft and Google:
-//   https://<project-ref>.supabase.co/functions/v1/calendar?action=callback
-
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -67,8 +37,6 @@ const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession
 // deno-lint-ignore no-explicit-any
 type Row = any;
 
-/* ---------------- crypto: signed state + encrypted secrets ---------------- */
-
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const b64u = (buf: ArrayBuffer | Uint8Array) =>
@@ -107,8 +75,6 @@ async function unseal(s: string | null): Promise<Row> {
   return JSON.parse(dec.decode(pt));
 }
 
-/* ---------------- who's calling ---------------- */
-
 async function staffFrom(req: Request): Promise<{ id: string } | null> {
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
@@ -118,16 +84,12 @@ async function staffFrom(req: Request): Promise<{ id: string } | null> {
   return staff && staff.active !== false ? { id: staff.id } : null;
 }
 
-/* ---------------- time helpers ---------------- */
-
-// Offset (minutes) of a time zone at a given UTC instant, e.g. -300 for New York in winter.
 function tzOffset(tz: string, at: Date) {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
     .formatToParts(at).reduce((o: Row, p) => (o[p.type] = p.value, o), {});
   const asUTC = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second);
   return (asUTC - at.getTime()) / 60000;
 }
-// Outlook feeds name zones the Windows way ("Eastern Standard Time").
 const WIN_TZ: Record<string, string> = {
   "eastern standard time": "America/New_York", "us eastern standard time": "America/Indiana/Indianapolis",
   "central standard time": "America/Chicago", "mountain standard time": "America/Denver",
@@ -139,33 +101,28 @@ const WIN_TZ: Record<string, string> = {
 };
 function resolveTz(tz: string) {
   const t = String(tz || "").replace(/^"|"$/g, "").trim();
-  try { new Intl.DateTimeFormat("en-US", { timeZone: t }); return t; } catch { /* not an IANA name */ }
+  try { new Intl.DateTimeFormat("en-US", { timeZone: t }); return t; } catch {  }
   return WIN_TZ[t.toLowerCase()] || (/^\(UTC\)|^UTC$/i.test(t) ? "UTC" : TZ);
 }
-// A wall-clock time in a zone → the real instant.
 function zoned(y: number, m: number, d: number, h: number, mi: number, s: number, tzIn: string) {
   const tz = resolveTz(tzIn);
   const guess = Date.UTC(y, m - 1, d, h, mi, s);
   try {
     const off1 = tzOffset(tz, new Date(guess));
     let t = guess - off1 * 60000;
-    const off2 = tzOffset(tz, new Date(t));   // DST edge: re-check at the real instant
+    const off2 = tzOffset(tz, new Date(t));
     if (off2 !== off1) t = guess - off2 * 60000;
     return new Date(t);
   } catch {
-    return new Date(guess);                   // unknown zone: treat as UTC
+    return new Date(guess);
   }
 }
-// Staff Calendar (2026-11-20): "import all of that calendar" — the past
-// 5 years through the next 2 years (was last month → next 4 months).
 function windowRange() {
   const now = new Date();
   const from = new Date(Date.UTC(now.getUTCFullYear() - 5, now.getUTCMonth(), 1));
   const to = new Date(Date.UTC(now.getUTCFullYear() + 2, now.getUTCMonth(), 1));
   return { from, to };
 }
-
-/* ---------------- OAuth (Microsoft + Google) ---------------- */
 
 function oauthConfig(provider: string) {
   if (provider === "microsoft") return MS;
@@ -190,7 +147,6 @@ function emailFromIdToken(idToken?: string) {
   } catch { return null; }
 }
 
-// Fresh access token, refreshing if it's about to run out.
 async function accessToken(acct: Row): Promise<string> {
   const secret = await unseal(acct.secret_enc);
   const exp = acct.token_expires_at ? new Date(acct.token_expires_at).getTime() : 0;
@@ -205,8 +161,6 @@ async function accessToken(acct: Row): Promise<string> {
   }).eq("id", acct.id);
   return t.access_token;
 }
-
-/* ---------------- fetching events ---------------- */
 
 type Ev = { external_id: string; title: string; start_time: string; end_time: string | null; location: string | null; all_day: boolean };
 
@@ -256,13 +210,10 @@ async function googleEvents(acct: Row): Promise<Ev[]> {
   return out;
 }
 
-// Midnight of a calendar date in the office time zone.
 function dayStart(ymd: string) {
   const [y, m, d] = ymd.split("-").map(Number);
   return zoned(y, m, d, 0, 0, 0, TZ);
 }
-
-/* ---------------- Apple iCloud (CalDAV) ---------------- */
 
 const ICLOUD = "https://caldav.icloud.com";
 
@@ -306,7 +257,6 @@ async function icloudDiscover(username: string, password: string) {
   return cals;
 }
 
-// Parse VEVENTs out of iCalendar text (recurrences already expanded by iCloud).
 function parseIcs(ics: string, calName: string): Ev[] {
   const lines = ics.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "").split(/\r?\n/);
   const out: Ev[] = [];
@@ -354,10 +304,6 @@ function parseIcs(ics: string, calName: string): Ev[] {
   return out;
 }
 
-/* ---------------- Calendar link (ICS feed: Outlook, Google, iCloud) ---------------- */
-// A published calendar link gives the raw calendar: repeating events come as
-// one event + a rule (RRULE), so they're expanded here for the sync window.
-
 const WD = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 const DAY = 86400000;
 
@@ -376,7 +322,6 @@ function stamp(key: string, val: string): Stamp | null {
   if (!m) return null;
   return { y: +m[1], m: +m[2], d: +m[3], h: +m[4], mi: +m[5], s: +m[6], utc: !!m[7], tz, allDay: false };
 }
-// The real instant for a stamp moved to another calendar date (keeps the wall-clock time).
 function instant(st: Stamp, y = st.y, m = st.m, d = st.d): Date {
   if (st.allDay) return zoned(y, m, d, 0, 0, 0, TZ);
   if (st.utc) return new Date(Date.UTC(y, m - 1, d, st.h, st.mi, st.s));
@@ -391,7 +336,6 @@ const ymd = (t: number) => { const d = new Date(t); return { y: d.getUTCFullYear
 const dayNum = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d);
 const monthLen = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
-// Days (UTC midnight numbers) of one month that match BYDAY / BYMONTHDAY.
 function monthDays(y: number, m: number, byday: string[], bymonthday: number[], fallbackDay: number): number[] {
   const len = monthLen(y, m);
   const out: number[] = [];
@@ -414,7 +358,6 @@ function monthDays(y: number, m: number, byday: string[], bymonthday: number[], 
   return out.sort((a, b) => a - b);
 }
 
-// Start instants of every occurrence of a repeating event that starts before `to`.
 function expand(start: Stamp, rrule: string, to: Date): Date[] {
   const r: Row = Object.fromEntries(rrule.split(";").map(p => p.split("=")).filter(p => p.length === 2).map(([k, v]) => [k.toUpperCase(), v.toUpperCase()]));
   const freq = r.FREQ;
@@ -429,7 +372,7 @@ function expand(start: Stamp, rrule: string, to: Date): Date[] {
   const out: Date[] = [];
   let n = 0;
 
-  const take = (days: number[]) => {     // false = stop
+  const take = (days: number[]) => {
     for (const t of days) {
       if (t < d0) continue;
       const { y, m, d } = ymd(t);
@@ -472,7 +415,7 @@ function parseFeed(ics: string, from: Date, to: Date): Ev[] {
   for (const line of lines) {
     if (line === "BEGIN:VEVENT") { cur = { exdates: [] }; depth = 0; continue; }
     if (!cur) continue;
-    if (line.startsWith("BEGIN:")) { depth++; continue; }       // VALARM etc.
+    if (line.startsWith("BEGIN:")) { depth++; continue; }
     if (line.startsWith("END:") && line !== "END:VEVENT") { depth--; continue; }
     if (line === "END:VEVENT") { raw.push(cur); cur = null; continue; }
     if (depth > 0) continue;
@@ -491,7 +434,6 @@ function parseFeed(ics: string, from: Date, to: Date): Ev[] {
     else if (name === "EXDATE") val.split(",").forEach(v => { const s = stamp(key, v); if (s) cur.exdates.push(s); });
   }
 
-  // Single changed/cancelled occurrences of a repeating event.
   const moved = new Map<string, Set<number>>();
   for (const e of raw) if (e.rid && e.uid) {
     if (!moved.has(e.uid)) moved.set(e.uid, new Set());
@@ -541,7 +483,6 @@ async function fetchFeed(url: string) {
   return text;
 }
 
-// The calendar's own name inside the feed (X-WR-CALNAME), e.g. "Coleby's Work".
 function feedName(ics: string) {
   const m = ics.replace(/\r\n[ \t]/g, "").match(/^X-WR-CALNAME[^:]*:(.*)$/im);
   return m ? m[1].trim().replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\") : "";
@@ -575,11 +516,8 @@ async function icloudEvents(acct: Row): Promise<Ev[]> {
   return out;
 }
 
-/* ---------------- sync ---------------- */
-
 const MAX_CALENDARS = 8;
 
-// Refresh one linked calendar: replace its copied events with fresh ones.
 async function syncAccount(acct: Row) {
   try {
     const secret = await unseal(acct.secret_enc);
@@ -588,11 +526,10 @@ async function syncAccount(acct: Row) {
     if (secret.ics_url) {
       const feed = await feedEvents(secret.ics_url);
       events = feed.events;
-      calName = secret.name || feed.name;   // a name the person typed wins over the feed's
+      calName = secret.name || feed.name;
     } else events = acct.provider_id === "microsoft" ? await microsoftEvents(acct)
       : acct.provider_id === "google" ? await googleEvents(acct)
       : await icloudEvents(acct);
-    // Same event can come from more than one iCloud calendar — keep one.
     const seen = new Set<string>();
     const rows = events.filter(e => (seen.has(e.external_id + e.start_time) ? false : (seen.add(e.external_id + e.start_time), true)))
       .map(e => ({ ...e, user_id: acct.user_id, provider_id: acct.provider_id, account_id: acct.id }));
@@ -613,12 +550,10 @@ async function syncAccount(acct: Row) {
   }
 }
 
-// All of a person's calendars (or just one).
 async function syncUser(userId: string, accountId?: string) {
   let q = db.from("calendar_accounts").select("*").eq("user_id", userId).order("created_at");
   if (accountId) q = q.eq("id", accountId);
   const { data: accts } = await q;
-  // Events copied before calendars had their own ids.
   await db.from("calendar_events_cache").delete().eq("user_id", userId).is("account_id", null);
   const out = [];
   for (const acct of accts || []) out.push(await syncAccount(acct));
@@ -631,7 +566,6 @@ async function ownAccount(userId: string, id: unknown) {
   return data;
 }
 
-// Save a calendar: replaces `replaceId` if given (reconnect), else adds a new one.
 async function saveAccount(userId: string, replaceId: unknown, fields: Row) {
   const existing = await ownAccount(userId, replaceId);
   if (existing) {
@@ -646,15 +580,12 @@ async function saveAccount(userId: string, replaceId: unknown, fields: Row) {
   return data.id as string;
 }
 
-/* ---------------- handler ---------------- */
-
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (!SECRET) return json({ error: "CALENDAR_SECRET isn't set on the server yet." }, 500);
   const url = new URL(req.url);
 
   try {
-    // Microsoft / Google send the person back here after they approve.
     if (req.method === "GET" && url.searchParams.get("action") === "callback") {
       const state = await readState(url.searchParams.get("state") || "");
       if (!state) return back(false, "That sign-in link expired. Try again.");
@@ -711,7 +642,7 @@ Deno.serve(async (req) => {
         if (!prov) return json({ error: "Unknown calendar." }, 400);
         const link = feedUrl(body.url);
         const typed = String(body.name || "").trim().slice(0, 80);
-        const feed = await feedEvents(link);   // check it works before saving
+        const feed = await feedEvents(link);
         const events = feed.events;
         const id = await saveAccount(staff.id, body.account_id, {
           provider_id: prov.id, status: "connected",
@@ -734,7 +665,6 @@ Deno.serve(async (req) => {
         return json({ ok: true });
       }
       case "disconnect": {
-        // One calendar (account_id), or all of them.
         let q = db.from("calendar_accounts").select("id, provider_id, secret_enc").eq("user_id", staff.id);
         if (body.account_id) q = q.eq("id", String(body.account_id));
         const { data: accts } = await q;

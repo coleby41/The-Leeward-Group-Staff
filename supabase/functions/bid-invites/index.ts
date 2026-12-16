@@ -1,37 +1,3 @@
-// Bid Invites — staff actions (called from the portal with the signed-in
-// staff member's session):
-//
-//   { action: "preview", draft }                   → the invite email, for step 3 of the wizard
-//   { action: "send", package_id, invite_ids? }
-//       emails every invite on the package that hasn't gone out yet (or just
-//       invite_ids — used to retry a failed one)
-//   { action: "remind", invite_ids }               → reminder to vendors who haven't submitted a bid yet
-//   { action: "award", package_id, invite_id, notify_winner, notify_others }
-//       the winner's award email also asks for their COI PDF (unless the
-//       vendor is COI-exempt); without the email, use request_coi
-//   { action: "request_coi", invite_id }         → (re)sends the COI request to the awarded vendor
-//   { action: "paperwork", project_id }          → every vendor on the project and where
-//       their paperwork (contract, W-9, COI) stands, with review decisions
-//   { action: "paperwork_decide", project_id, company_id, items, note? }
-//   { action: "schedule_notify", project_id }  → emails vendors whose timeline task
-//       dates changed (schedule_vendor_changes not yet emailed), 2026-12-10. Any
-//       active staff member (it's called by the Project Timeline after a save).
-//   { action: "paperwork_release", project_id, company_id }  → Accounts page "Release to vendor"
-//       (2026-12-10): approves everything at once when the contract, W-9 and COI
-//       are all done, even if staff handled the COI on the Accounts page
-//       items: { contract|w9|coi: { decision: "approved"|"returned", note } }.
-//       Only once everything is in. Sends all decisions to the vendor in one
-//       email; the project unlocks for them when every item is approved.
-//   award (when a COI is needed) and request_coi refuse with code "no_template"
-//   until the project has a COI template (project_coi_templates).
-//
-// Every email's "View Invite & Bid" button signs the vendor into the Vendor
-// Portal (VENDOR_PORTAL_URL). Emails go out in the language the vendor
-// picked in the portal (English until they choose Spanish).
-//
-// Deploy:  supabase functions deploy bid-invites
-// Secrets: RESEND_API_KEY, RESEND_FROM_EMAIL, VENDOR_PORTAL_URL
-
 import {
   CORS_HEADERS, isValidEmail, json, pause, requireStaffPermission, sendEmail, serviceClient,
 } from "../_shared/bid-common.ts";
@@ -45,8 +11,6 @@ const MANAGE = "projects.manage_bid_invites";
 // deno-lint-ignore no-explicit-any
 type Row = any;
 
-// Each recipient's portal language (vendor_users.language), English if
-// they haven't signed in / picked one.
 // deno-lint-ignore no-explicit-any
 async function languagesFor(admin: any, emails: string[]): Promise<Map<string, Lang>> {
   const wanted = [...new Set(emails.map(normalizeEmail).filter(Boolean))];
@@ -186,15 +150,6 @@ async function handleRemind(body: Row) {
   return json({ ok: true, sent, failed });
 }
 
-// Bids v2 (2026-11-26): award a package to one OR several vendors. Each
-// line (area + cost code) has its own winner, so a package can be split
-// (Foundations to GBS, Termite to Reaves).
-//   body.package_id
-//   body.lines:   [{ area_id, cost_code, invite_id }]   the winner of each line
-//   body.amounts: { [invite_id]: number }              optional negotiated contract amount
-//   body.notify_winner / body.notify_others
-// Winners -> 'awarded' with awarded_amount (their won prices x buildings, or
-// the negotiated amount); other bidders -> 'not_selected'; package -> 'awarded'.
 async function handleAwardSplit(body: Row, staffName: string) {
   const packageId = String(body.package_id || "");
   const picks: Row[] = Array.isArray(body.lines) ? body.lines : [];
@@ -216,7 +171,6 @@ async function handleAwardSplit(body: Row, staffName: string) {
     if (inv.status !== "bid_received") return json({ ok: false, error: `${inv.company_name} hasn't submitted a bid yet.` }, 400);
   }
 
-  // What each winner won: their own price on each picked line x buildings.
   const { data: prices, error: pErr } = await admin.from("bid_invite_prices").select("invite_id, area_id, cost_code, amount").in("invite_id", winnerIds);
   if (pErr) throw pErr;
   const { data: areas, error: aErr } = await admin.from("bid_areas").select("id, kind, building_count").eq("project_id", pkg.project_id);
@@ -236,8 +190,6 @@ async function handleAwardSplit(body: Row, staffName: string) {
   });
   const losers = (invites || []).filter((i: Row) => !winnerIds.includes(i.id) && i.status === "bid_received");
 
-  // Award asks each winner for a COI, so the project needs a COI template
-  // first, unless every winner is COI-exempt.
   const coiNeeded = new Map<string, boolean>();
   for (const w of winners) coiNeeded.set(w.id, await needsCoi(admin, w.company_id));
   if ([...coiNeeded.values()].some(Boolean) && !(await hasCoiTemplate(admin, pkg.project_id))) {
@@ -260,7 +212,6 @@ async function handleAwardSplit(body: Row, staffName: string) {
     const { error: lErr } = await admin.from("bid_invites").update({ status: "not_selected" }).in("id", losers.map((i: Row) => i.id));
     if (lErr) throw lErr;
   }
-  // Remember the winner of each line (Bids tab shows it).
   for (const p of picks) {
     const { error: lineErr } = await admin.from("bid_lines").upsert(
       { project_id: pkg.project_id, area_id: String(p.area_id), cost_code: String(p.cost_code), winner_invite_id: String(p.invite_id), updated_by_name: staffName },
@@ -314,16 +265,12 @@ async function handleAward(body: Row, staffName: string) {
 
   const losers = (invites || []).filter((i: Row) => i.id !== inviteId && i.status === "bid_received");
 
-  // The award asks the winner for a COI, so the project needs a COI template
-  // first (vendors can't upload without one) — unless they're COI-exempt. (2026-11-10)
   const coiNeeded = await needsCoi(admin, winner.company_id);
   if (coiNeeded && !(await hasCoiTemplate(admin, pkg.project_id))) {
     return json({ ok: false, error: "Post this project's COI template before awarding. Vendors can't upload their COI without it.", code: "no_template" }, 409);
   }
   const now = new Date().toISOString();
 
-  // Close the package first (only if it's still open, so two people
-  // clicking Award at once can't both win), then the vendor statuses.
   const { data: closed, error: closeError } = await admin
     .from("bid_packages")
     .update({ status: "awarded", awarded_invite_id: winner.id, awarded_at: now, awarded_by_name: staffName })
@@ -333,7 +280,6 @@ async function handleAward(body: Row, staffName: string) {
   if (closeError) throw closeError;
   if (!closed?.length) return json({ ok: false, error: "This bid invite has already been awarded or closed." }, 409);
 
-  // The COI PDF is only requested once a vendor is awarded the job (coiNeeded, above).
   const { error: winError } = await admin.from("bid_invites").update({ status: "awarded" }).eq("id", winner.id);
   if (winError) throw winError;
   if (losers.length) {
@@ -359,7 +305,6 @@ async function handleAward(body: Row, staffName: string) {
     if (result.ok) {
       emailed++;
       const sentAt = new Date().toISOString();
-      // The award email doubles as the COI request (counted only once it's sent).
       const coiAsked = kind === "awarded" && coiNeeded ? { coi_requested_at: sentAt, coi_requested_by_name: "Leeward Systems", coi_received_at: null } : {};
       await admin.from("bid_invites").update({ result_emailed_at: sentAt, ...coiAsked }).eq("id", invite.id);
       if (kind === "awarded" && coiNeeded) coiRequested = true;
@@ -385,7 +330,6 @@ async function hasCoiTemplate(admin: any, projectId: unknown): Promise<boolean> 
   return Boolean(data);
 }
 
-// staffName: who pressed Request COI (shown in the staff COI reminder email).
 async function handleRequestCoi(body: Row, staffName: string) {
   const inviteId = String(body.invite_id || "");
   if (!inviteId) return json({ ok: false, error: "invite_id is required" }, 400);
@@ -409,13 +353,9 @@ async function handleRequestCoi(body: Row, staffName: string) {
   return json({ ok: true, coi_requested_at: now });
 }
 
-// ---- Vendor paperwork review (2026-11-10) ---------------------------------
-
 const DOCS_BUCKET = "project-documents";
 const W9_BUCKET = "company-w9s";
 
-// Every vendor on a project (awarded bid invites + vendors added directly),
-// with their paperwork state. onlyCompanyId narrows it to one vendor.
 // deno-lint-ignore no-explicit-any
 async function loadPaperwork(admin: any, projectId: string, onlyCompanyId?: number) {
   const must = (res: Row) => { if (res.error) throw res.error; return res.data || []; };
@@ -469,7 +409,6 @@ async function handlePaperwork(body: Row) {
   if (!projectId) return json({ ok: false, error: "project_id is required" }, 400);
   const admin = serviceClient();
   const list = await loadPaperwork(admin, projectId);
-  // General Liability dates the vendor entered for each COI (vendor_cois).
   const coiIds = list.map((v: Row) => v.state.items.coi.ref).filter(Boolean);
   const { data: certRows } = coiIds.length
     ? await admin.from("vendor_cois").select("file_id, gl_effective_on, gl_expires_on, status").in("file_id", coiIds)
@@ -527,9 +466,6 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
   const now = new Date().toISOString();
   const ref = (key: ItemKey) => decisions[key].decision === "returned" ? v.state.items[key].ref : null;
 
-  // The COI certificate itself (vendor_cois): approving it verifies its
-  // General Liability dates (staff can correct them); returning it marks it
-  // sent back with the note. Checked before anything is saved.
   const coiRef = v.state.items.coi.state === "exempt" ? null : v.state.items.coi.ref;
   let coiPatch: Row | null = null;
   if (coiRef) {
@@ -542,7 +478,7 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
     if (isDay(coiIn.gl_expires_on)) coiPatch.gl_expires_on = coiIn.gl_expires_on;
     if (coiPatch.status === "verified") {
       const { data: cur, error: curError } = await admin.from("vendor_cois").select("gl_effective_on, gl_expires_on").eq("file_id", coiRef).maybeSingle();
-      if (curError && curError.code === "42P01") coiPatch = null;   // setup SQL not run yet
+      if (curError && curError.code === "42P01") coiPatch = null;
       else {
         const from = coiPatch.gl_effective_on || cur?.gl_effective_on;
         const to = coiPatch.gl_expires_on || cur?.gl_expires_on;
@@ -575,8 +511,6 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
 }
 
 
-// Email the vendor about Leeward's decision: the awarded invite contacts who
-// have a portal login, else the account holder. Each gets a sign-in link.
 async function emailPaperworkDecision(
   // deno-lint-ignore no-explicit-any
   admin: any, v: Row, projectId: string, companyId: number,
@@ -604,9 +538,6 @@ async function emailPaperworkDecision(
   return { emailed, failed, no_recipient: recipients.length === 0 };
 }
 
-// Vendor schedule changes (2026-12-10). The database logs a row in
-// schedule_vendor_changes when a task with a vendor (Contractor) moves; this
-// emails each vendor once with every change they haven't been told about.
 async function handleScheduleNotify(body: Row) {
   const projectId = String(body.project_id || "");
   if (!/^[0-9a-f-]{36}$/i.test(projectId)) return json({ ok: false, error: "project_id is required" }, 400);
@@ -643,21 +574,11 @@ async function handleScheduleNotify(body: Row) {
       const result = await sendEmail({ to: u.email, subject: mail.subject, html: mail.html, text: mail.text });
       if (result.ok) emailed++; else failed.push(u.email);
     }
-    // Marked even with no portal user to email, so it isn't retried forever;
-    // the vendor still sees the change (and "Got it") in the portal.
     await admin.from("schedule_vendor_changes").update({ emailed_at: new Date().toISOString() }).in("id", changes.map((c: Row) => c.id));
   }
   return json({ ok: true, emailed, failed });
 }
 
-// Accounts page "Release to vendor" (2026-12-10). Vendors were getting stuck:
-// the portal only unlocks after a Bid Invites review, and a COI that staff
-// uploaded or verified on the Accounts page never counted there. This approves
-// every item at once when the Accounts page shows the vendor cleared:
-//   Contract  signed, not needed, or contract exempt
-//   W-9       on the vendor record, or W-9 exempt
-//   COI       on file through the portal, COI exempt, or a verified COI
-//             (vendor_cois) whose General Liability dates cover today
 async function handlePaperworkRelease(body: Row, staffName: string) {
   const projectId = String(body.project_id || "");
   const companyId = Number(body.company_id);

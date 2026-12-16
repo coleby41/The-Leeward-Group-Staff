@@ -1,34 +1,6 @@
-/* ===========================================================
-   INCIDENT REPORT — PDF generation + attachment merge.
-
-   Shared by pages/account-activity.html (the actual Approve action lives
-   there — see approveIncidentReport() in js/account-activity.js). Kept in
-   its own file, separate from account-activity.js, since the PDF layout
-   is a self-contained concern.
-
-   Two libraries, same split already used elsewhere in this app
-   (companies.js's vendor reports use pdfmake to BUILD a PDF from scratch;
-   form-builder.js's mergeSubmissionAttachments() uses pdf-lib to COMBINE
-   PDFs):
-     - pdfmake builds the base Incident Report page (the filled-in form
-       itself) as a proper laid-out document — title, letterhead, the
-       same three blue-bar sections the paper/Word template uses.
-     - pdf-lib then merges that base page with every attached PDF and
-       photo (each photo becomes its own full page) into ONE final file.
-
-   Both libraries are already loaded app-wide wherever this file is
-   included (see pdf-lib / pdfmake <script> tags already used by
-   form-template.html) — this file just needs its own <script> tag added
-   next to them on account-activity.html.
-=========================================================== */
-
 (function () {
     "use strict";
 
-    // Same "report blue" + logo already used by every other generated PDF
-    // in this app (companies.js's vendor reports) — reused here rather
-    // than inventing a second shade, so every PDF this app produces reads
-    // as one consistent, branded document set.
     const IR_REPORT_RULE_COLOR = "#1E76BD";
     const IR_REPORT_HEADER_TITLE_COLOR = "#595959";
     const IR_REPORT_META_COLOR = "#6B7280";
@@ -51,10 +23,6 @@
         }
     }
 
-    // Matches the original paper/Word template exactly: logo + a single
-    // inline "Leeward Construction - Incident Report" heading (not a
-    // generic company letterhead with a separate title further down the
-    // page).
     function irLetterhead(logoDataUrl) {
         const headerTitle = { text: "Leeward Construction - Incident Report", bold: true, fontSize: 20, color: IR_REPORT_HEADER_TITLE_COLOR, alignment: "left" };
         return {
@@ -71,8 +39,6 @@
         };
     }
 
-    // Mirrors the paper/Word template's own footer — page count, an
-    // attachments note, and the "ID – IR-xxx" stamp — as a 3-column row.
     function irFooter(irNumberText, hasAttachments) {
         return (currentPage, pageCount) => ({
             margin: [50, 10, 50, 0],
@@ -100,10 +66,6 @@
 
     function formatIncidentReportDate(dateStr) {
         if (!dateStr) return "—";
-        // dateStr is a plain "YYYY-MM-DD" from the incident_reports.report_date
-        // column — parse it as calendar-date parts (not `new Date(dateStr)`,
-        // which reads a bare date as UTC midnight and can print the wrong day
-        // depending on the viewer's timezone offset).
         const [y, m, d] = dateStr.split("-").map(Number);
         if (!y || !m || !d) return dateStr;
         return `${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}/${y}`;
@@ -116,14 +78,6 @@
         return num.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
-    // Converts the rich-text HTML saved by the "Reason for Report" /
-    // "Change In Scope" editors (contenteditable fields on
-    // pages/incident-report.html, see js/incident-report.js) into a pdfmake
-    // content stack -- so Bold/Italic/Underline/headings/lists/links/quotes
-    // the reporter applied on-screen still show up formatted in the filed
-    // PDF instead of as raw HTML tags. Falls back to a single plain-text
-    // line for legacy rows saved before the rich-text editor existed
-    // (detected by the absence of a "<" character).
     const IR_RICHTEXT_BASE_TEXT = { fontSize: 10.5, margin: [0, 0, 0, 8], lineHeight: 1.25 };
 
     function irRichTextInlineToPdf(node, marks) {
@@ -182,22 +136,14 @@
             const inline = irRichTextInlineToPdf(node);
             return inline.length ? [Object.assign({ text: inline }, IR_RICHTEXT_BASE_TEXT)] : [];
         }
-        // Unrecognized wrapper -- recurse into its children rather than
-        // silently dropping whatever content it holds.
         let out = [];
         node.childNodes.forEach((child) => { out = out.concat(irRichTextBlockToPdf(child)); });
         return out;
     }
 
-    // Plain-text rendering of the same rich-text HTML, for spots that just
-    // need a short preview (e.g. the report card on account-activity.html) --
-    // not something that needs pdfmake's inline/list structure.
     function irRichTextToPlainText(html) {
         if (!html) return "";
         if (!html.includes("<")) return html;
-        // Insert a space at block/line boundaries before reading textContent,
-        // otherwise adjacent blocks ("<p>A</p><p>B</p>") read back as one
-        // run-together word ("AB") instead of "A B".
         const spaced = html.replace(/<\/(p|div|li|h1|h2|h3|blockquote)>|<br\s*\/?>/gi, " $&");
         const container = document.createElement("div");
         container.innerHTML = spaced;
@@ -216,8 +162,6 @@
         return stack;
     }
 
-    // Builds the base Incident Report page as a pdf-lib-ready Uint8Array
-    // (pdfmake's own PDF bytes, not yet merged with any attachments).
     async function buildIncidentReportBasePdfBytes(report, project, irNumberText) {
         if (typeof pdfMake === "undefined") {
             throw new Error("Report library failed to load. Refresh and try again.");
@@ -311,14 +255,6 @@
         return "pdf";
     }
 
-    // Downloads every attachment's original bytes from the private
-    // incident-report-attachments bucket and merges them onto the end of
-    // the base PDF — the form's own page(s) first, then each attachment in
-    // the order it was added, same "base pages first" convention as
-    // form-builder.js's mergeSubmissionAttachments(). A PDF attachment's
-    // pages are copied in as-is; a photo becomes one new full page, scaled
-    // to fit a standard Letter page with a small margin, preserving its
-    // aspect ratio.
     async function mergeIncidentReportAttachments(baseBytes, attachments, supabaseClient) {
         const mergedDoc = await PDFLib.PDFDocument.create();
 
@@ -344,7 +280,6 @@
                 } catch (err) {
                     throw new Error(`"${attachment.name}" isn't a valid photo and couldn't be added.`);
                 }
-                // US Letter, 0.5" margins on all sides.
                 const pageWidth = 612, pageHeight = 792, margin = 36;
                 const maxW = pageWidth - margin * 2, maxH = pageHeight - margin * 2;
                 const scale = Math.min(maxW / embedded.width, maxH / embedded.height, 1);
@@ -371,9 +306,6 @@
         return mergedDoc.save();
     }
 
-    // Public entry point used by account-activity.js: builds the base page
-    // AND merges attachments in one call, returning the final Uint8Array
-    // ready to upload.
     async function buildMergedIncidentReportPdf(report, project, irNumberText, supabaseClient) {
         const baseBytes = await buildIncidentReportBasePdfBytes(report, project, irNumberText);
         return mergeIncidentReportAttachments(baseBytes, report.attachments, supabaseClient);

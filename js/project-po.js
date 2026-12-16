@@ -1,22 +1,3 @@
-/* ===========================================================
-   ACCOUNTING › PURCHASE ORDERS + PAY REQUESTS (pages/project-accounting.html)
-   2026-12-05 — plan: Project doc claude/purchase-orders-sov-plan.md
-
-   Purchase orders tab
-     - list of the project's POs (contract POs from awarded bids, manual POs)
-     - PO detail: schedule of values (SOV), each line's change history
-       (original → every VPO / back charge → current), the PO's pay requests
-     - New PO from an awarded bid: SOV pre-filled one line per cost code ×
-       building from the bid prices; staff split / rename / set budget lines,
-       then send it to the vendor (vendor accepts or comments in the portal)
-     - New manual PO: QuickBooks-style items (qty × unit cost), no contract
-   Pay requests tab
-     - every pay request on the project; open one to approve or reject
-       (PM first, then Accounting — approve / reject only, no edits)
-
-   Data: sql/supabase-purchase-orders-setup.sql. Access: po_access().
-   Vendors work through the vendor-api Edge Function, never these tables.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -26,17 +7,16 @@
 
     let project = null;
     let can = { view: false, manage: false, pm_approve: false, acct_approve: false };
-    let S = null;              // loaded data
+    let S = null;
     let openPoId = null;
     let openPrId = null;
     let poFilter = "all";
     let poQuery = "";
     let prFilter = "open";
     const openHist = new Set();
-    let editor = null;         // line editor state
+    let editor = null;
     let busy = false;
 
-    /* ---------- helpers ---------- */
     function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
     const num = v => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : 0; };
     const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
@@ -64,7 +44,6 @@
     };
     const tag = ([label, cls]) => `<span class="po-tag ${cls}">${esc(label)}</span>`;
 
-    /* ---------- access + load ---------- */
     async function access() {
         try {
             const { data, error } = await client().rpc("po_access", { p_project_id: project.id });
@@ -115,7 +94,7 @@
         });
         S.pos.forEach(p => {
             p.lines = S.lines.filter(l => l.po_id === p.id);
-            const money_lines = p.lines.filter(l => !l.is_retention); // a Retention draw releases money already in the other lines
+            const money_lines = p.lines.filter(l => !l.is_retention);
             p.prs = S.prs.filter(r => r.po_id === p.id);
             p.original = r2(money_lines.reduce((s, l) => s + Number(l.original_amount), 0));
             p.changeTotal = r2(money_lines.reduce((s, l) => s + l.changeTotal, 0));
@@ -146,7 +125,6 @@
         window.dispatchEvent(new CustomEvent("project-po:loaded", { detail: { data: S, can } }));
     }
 
-    /* ===================== PURCHASE ORDERS TAB ===================== */
     function renderPOs() {
         const root = $("poRoot");
         if (openPoId && S.pos.some(p => p.id === openPoId)) { renderPoDetail(root, S.pos.find(p => p.id === openPoId)); return; }
@@ -245,12 +223,6 @@
             </div>`;
     }
 
-    /* ---------- SOV groups (2026-12-06, matches the Exhibit B workbook) ----------
-       A group = one scope for one building type ("Turnkey Drywall" ·
-       "Building Type One" · buildings 3, 7, 8, 11, 12 · qty 5). Its lines are
-       numbered draw steps priced PER BUILDING, each with its own retainage %
-       (0% on material, 10% on labor…). An optional Retention draw is billed
-       per building once that building's other steps are 100%. */
     function groupsOf(lines) {
         const out = [], byKey = new Map();
         lines.forEach(l => {
@@ -330,7 +302,6 @@
         </table></div>`;
     }
 
-    /* ---------- new PO from an awarded bid ---------- */
     async function openNewFromAward() {
         const pop = popup("poAwardOverlay", "New PO from an awarded bid", `<p class="pov-empty">Loading awarded bids…</p>`);
         try {
@@ -355,8 +326,6 @@
         }
     }
 
-    // One group per cost code × building type (bid area), one starting step
-    // ("Full amount") priced per building. Staff split it into draws.
     async function buildFromAward(invite, pkg) {
         const codes = Array.isArray(pkg.cost_codes) ? pkg.cost_codes : [];
         const areaIds = Array.isArray(pkg.area_ids) ? pkg.area_ids : [];
@@ -429,7 +398,6 @@
         } finally { busy = false; }
     }
 
-    /* ---------- manual PO + editors ---------- */
     async function openNewManual() {
         const pop = popup("poManualOverlay", "New manual PO", `<p class="pov-empty">Loading vendors…</p>`, true);
         const { data: vendors, error } = await client().from("Companies").select("id, Name").order("Name");
@@ -489,8 +457,6 @@
             </div>`;
     }
 
-    // Grouped SOV editor: per group scope / building type / buildings / qty,
-    // its draw steps (description, per-building $, retainage %), Retention on/off.
     function renderSovEditor(pop) {
         const E = editor, p = E.po;
         const gTotal = g => g.steps.reduce((s, l) => s + num(l.per_building_amount), 0);
@@ -571,8 +537,6 @@
         }
     }
 
-    // Templates (2026-12-06, js/acct-templates.js): a trade's draw steps as %
-    // of the group's per-building price, with their retainage.
     function applySovTemplate(g, t) {
         const body = t.body || {};
         let total = g.steps.reduce((s, l) => s + num(l.per_building_amount), 0);
@@ -637,7 +601,6 @@
         }
         if (at("[data-g-add]")) { E.groups.push({ key: "g" + Date.now().toString(36), name: "", type: "", numbers: "", qty: 1, note: "", retention: true, budget_line_id: null, steps: [{ description: "", per_building_amount: "", retainage_pct: null }] }); re(); return true; }
         if ((b = at("[data-split]"))) {
-            // "30/30/30/10" → steps priced from the group's per-building total.
             const g = E.groups[+b.dataset.split];
             const total = g.steps.reduce((s, l) => s + num(l.per_building_amount), 0);
             const ans = prompt(`Split ${money(total)} per building into draws by %. Enter the percents separated by slashes, e.g. 30/30/30/10:`, "30/30/30/10");
@@ -731,7 +694,6 @@
         } finally { busy = false; }
     }
 
-    // Replace a PO's lines: update kept ones, insert new ones, delete removed ones.
     async function writeLines(po, before, rows) {
         const keep = rows.filter(r => r.id).map(r => r.id);
         const gone = (before || []).filter(l => !keep.includes(l.id)).map(l => l.id);
@@ -741,7 +703,6 @@
         if (fresh.length) { const i2 = await client().from("po_lines").insert(fresh); if (i2.error) throw i2.error; }
     }
 
-    /* ---------- send / close / void / adjust ---------- */
     async function setStatus(p, patch, done) {
         const { error } = await client().from("purchase_orders").update(patch).eq("id", p.id);
         if (error) { toast("Couldn't update the PO. " + error.message, "error"); return; }
@@ -762,7 +723,6 @@
         }
     }
 
-    // Email the vendor's account holder (vendor-admin Edge Function). Best effort.
     async function notifyVendor(p, event) {
         try { await client().functions.invoke("vendor-admin", { body: { action: "po_notify", po_id: p.id, event } }); }
         catch (e) { console.warn("[po] vendor email:", e); }
@@ -802,7 +762,6 @@
         closePopup("poAdjOverlay"); toast("Change applied."); await reload();
     }
 
-    /* ===================== PAY REQUESTS TAB ===================== */
     function renderPRs() {
         const root = $("prRoot");
         if (!root) return;
@@ -829,11 +788,9 @@
     function renderPrDetail(root, r) {
         const p = S.pos.find(x => x.id === r.po_id) || { lines: [] };
         const lines = S.prl.filter(l => l.pay_request_id === r.id);
-        // "Before" = everything billed on that line by earlier, still-counted requests.
         const earlier = S.prs.filter(x => x.po_id === r.po_id && x.request_number < r.request_number && BILLED.includes(x.status)).map(x => x.id);
         const before = new Map();
         S.prl.filter(l => earlier.includes(l.pay_request_id)).forEach(l => before.set(l.po_line_id, (before.get(l.po_line_id) || 0) + Number(l.amount)));
-        // "Before" and "to date" are per building (a draw step is billed building by building).
         const key = (lineId, bl) => lineId + "|" + (bl || "");
         const beforeB = new Map();
         S.prl.filter(l => earlier.includes(l.pay_request_id)).forEach(l => beforeB.set(key(l.po_line_id, l.building_label), (beforeB.get(key(l.po_line_id, l.building_label)) || 0) + Number(l.amount)));
@@ -899,7 +856,7 @@
             const { error } = await client().rpc("pay_request_decide", { p_id: id, p_decision: decision, p_note: note || null });
             if (error) throw error;
             toast({ approve: "Approved.", reject: "Sent back to the vendor with your note.", paid: "Marked paid." }[decision]);
-            try { await client().functions.invoke("vendor-admin", { body: { action: "pay_request_notify", pay_request_id: id, decision } }); } catch (e) { /* best effort */ }
+            try { await client().functions.invoke("vendor-admin", { body: { action: "pay_request_notify", pay_request_id: id, decision } }); } catch (e) {  }
             await reload();
         } catch (e) {
             const m = String(e.message || "");
@@ -924,7 +881,6 @@
         });
     }
 
-    /* ---------- popups (built on demand, portal popup styles) ---------- */
     function popup(id, title, html, wide) {
         let el = $(id);
         if (!el) {
@@ -987,7 +943,6 @@
         if (e.target.closest("[data-adj-save]") && ov._po) { saveAdjust(ov._po); }
     }
 
-    /* ---------- clicks in the panels ---------- */
     function onClick(e) {
         const b = e.target.closest("[data-po]"); if (!b) return;
         const a = b.dataset.po, p = openPoId ? S.pos.find(x => x.id === openPoId) : null;
@@ -1024,7 +979,7 @@
     async function init(p) {
         project = p;
         can = await access();
-        if (!can.view && !can.acct_approve) return; // tabs stay hidden
+        if (!can.view && !can.acct_approve) return;
         document.querySelectorAll('[data-acct-tab="po"], [data-acct-tab="payreq"]').forEach(b => { b.hidden = false; });
         if (window.AccountingTabs) window.AccountingTabs.refreshFromHash();
         await reload();

@@ -1,44 +1,3 @@
-/* ===========================================================
-   BC / VPO — TEMPLATE FILL + FILING (Phase 2)
-
-   Shared by pages/account-activity.html's BC and VPO popups. The two
-   templates turned out to be structurally identical (see
-   claude/incident-report-feature.md-style notes in
-   sql/supabase-bc-vpo-setup.sql) -- same info table, same Building
-   Number/Unit Number/Amount line-items table -- just tagged with their
-   own {FIELD} names. So this is one kind-parameterized module rather than
-   two near-duplicate ones.
-
-   Fill mechanism: docxtemplater + pizzip (loaded before this file, see
-   pages/account-activity.html) -- reads the uploaded .docx template as a
-   zip, replaces every {FIELD_NAME} tag with real data, keeping every bit
-   of the template's own formatting/logo/layout untouched (this is text
-   substitution inside the existing Word XML, not a redraw). Confirmed
-   against Coleby's actual templates -- see the filled-demo files sent
-   earlier in this project's history.
-
-   Template resolution: a project-specific template (bc_project_templates
-   / vpo_project_templates) if one's been uploaded for this project,
-   otherwise the company default (bc_default_template /
-   vpo_default_template). Uploading either is also handled here (see
-   uploadTemplate()) so the BC/VPO popups can offer "replace the template
-   for this project" inline rather than needing a separate settings page.
-
-   Filing: the filled .docx goes into the SAME project-documents bucket
-   the rest of the app already uses (not a new bucket -- only the raw,
-   pre-fill templates get their own private buckets), and gets indexed in
-   project_files same as everything else project Files shows. Both BC and
-   VPO now file into their own nested folder under 05 Contracts &
-   Procurement -- BC under Back Charges - BC / BC Without Signature, VPO
-   under Variance Purchase Order - VPO / VPO Without Signature (Coleby's
-   explicit instruction; BC used to file under 06 Construction -> Incident
-   Report, same folder as the IR itself -- see
-   claude/incident-report-feature.md for that history). Both "Without
-   Signature" folders are where a freshly auto-generated document lands by
-   default; the "With Signature" folder alongside it is for the signed
-   copy to be uploaded into by hand afterward.
-=========================================================== */
-
 window.BcVpoDocs = (function () {
     "use strict";
 
@@ -54,25 +13,9 @@ window.BcVpoDocs = (function () {
             fileLabel: "Back Charge",
             category: "contracts_procurement",
             subfolder: "back_charges",
-            // Was "construction" / "incident_report" (filed alongside the
-            // IR itself) -- Coleby asked for BC to file into its own
-            // nested folder instead, same as VPO already does, now that
-            // that folder exists: "BC gose Contracts & Procurement / Back
-            // Charges - BC / BC Without Signature". A freshly auto-filed
-            // BC has no signature yet, so it lands here by default; "BC
-            // With Signature" is for the signed copy to be uploaded into
-            // by hand afterward, same manual-filing role as VPO's pair.
             subSubfolder: "bc_without_signature",
             source: "back_charge",
             recordIdColumn: "back_charge_id",
-            // Shipped with the app itself (see assets/templates/) -- the
-            // actual tagged template built and confirmed against Coleby's
-            // real BC template earlier in this project. Used automatically
-            // whenever nobody's uploaded a project-specific or company
-            // default template yet, so a BC/VPO never hard-fails with "no
-            // template uploaded" -- Coleby's explicit call: "it should use
-            // the default one that was given before ... dont remake it
-            // jsut use the form [that was already given]."
             bundledPath: "/assets/templates/bc-default-template.docx",
             bundledFileName: "BC Default Template.docx",
         },
@@ -85,16 +28,6 @@ window.BcVpoDocs = (function () {
             fileLabel: "VPO",
             category: "contracts_procurement",
             subfolder: "vpo",
-            // "vpo" now has its own children (Coleby: "Variance Purchase
-            // Order - VPO" / "VPO With Signature" / "VPO Without
-            // Signature" -- see PROJECT_FILE_CATEGORIES) and, like Back
-            // Charges - BC, no longer accepts a file filed loose in it
-            // (project-files.js's folderAcceptsFiles()). A freshly filled
-            // VPO has no signature yet, so this fills that in automatically
-            // -- Without Signature is where every auto-generated VPO lands;
-            // the signed copy is expected to get uploaded into With
-            // Signature by hand afterward. This session's own call, not
-            // separately confirmed with Coleby.
             subSubfolder: "vpo_without_signature",
             source: "vpo",
             recordIdColumn: "vpo_id",
@@ -108,8 +41,6 @@ window.BcVpoDocs = (function () {
         if (!cfg) throw new Error(`Unknown BC/VPO kind: ${kind}`);
         return cfg;
     }
-
-    /* ---------- shared tag data (everything that comes off the IR) ---------- */
 
     function plainText(html) {
         if (!html) return "";
@@ -138,8 +69,6 @@ window.BcVpoDocs = (function () {
         }
     }
 
-    // report: the incident_reports row (or a back_charges/vpos row, which
-    // carries the same field names -- both are snapshots of the IR).
     function buildCommonTags(report, project) {
         return {
             PROJECT_NAME: project?.name || "",
@@ -157,13 +86,6 @@ window.BcVpoDocs = (function () {
         };
     }
 
-    /* ---------- template resolution ---------- */
-
-    // Returns { source: 'project' | 'default' | 'bundled', fileName, storagePath }.
-    // There's no "none" case any more -- a project template wins, then the
-    // company default (once Coleby uploads one via "Replace template"),
-    // and failing both, the bundled template shipped with the app itself.
-    // A BC/VPO can always be created; it just says which template it used.
     async function getTemplateStatus(kind, projectId) {
         const cfg = kindConfig(kind);
 
@@ -192,11 +114,6 @@ window.BcVpoDocs = (function () {
         return { source: "bundled", fileName: cfg.bundledFileName, storagePath: cfg.bundledPath };
     }
 
-    // Loads the actual template bytes for whatever getTemplateStatus()
-    // resolved to -- a Supabase Storage download for 'project'/'default',
-    // or a plain same-origin fetch of the static asset for 'bundled'
-    // (bundledPath is a real file under assets/templates/, not a Storage
-    // path, so it can't go through the Storage API).
     async function loadTemplateBytes(kind, templateStatus) {
         if (templateStatus.source === "bundled") {
             const res = await fetch(templateStatus.storagePath);
@@ -209,8 +126,6 @@ window.BcVpoDocs = (function () {
         return new Uint8Array(await data.arrayBuffer());
     }
 
-    // projectId null/undefined -> replaces the company default. Otherwise
-    // replaces (upserts) this project's own template.
     async function uploadTemplate(kind, projectId, file, staffId, staffName) {
         const cfg = kindConfig(kind);
         if (!file) throw new Error("No file selected.");
@@ -252,8 +167,6 @@ window.BcVpoDocs = (function () {
         }
     }
 
-    /* ---------- fill ---------- */
-
     function fillTemplate(templateBytes, tagData) {
         const zip = new PizZip(templateBytes);
         let doc;
@@ -274,8 +187,6 @@ window.BcVpoDocs = (function () {
         }
         return doc.getZip().generate({ type: "uint8array" });
     }
-
-    /* ---------- file the filled document into Project Files ---------- */
 
     async function fileFilledDocument(kind, { projectId, recordId, filledBytes, fileName, staffName, contentType }) {
         const type = contentType || "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -315,16 +226,6 @@ window.BcVpoDocs = (function () {
         return filedRow;
     }
 
-    // Files an already-existing document (raw bytes, e.g. an uploaded PDF)
-    // as-is -- no template resolution/fill step at all. Used by the
-    // "Submit Old Forms" legacy migration flow (js/legacy-forms-import.js
-    // + js/project-form-logs.js) to file the actual old signed PDF itself
-    // as the record's document, rather than generating a new one. Mirrors
-    // fileFilledDocument()'s storage-path/project_files shape exactly so a
-    // migrated record shows up identically to a normally-filed one;
-    // subSubfolderOverride lets the caller land it in "With Signature"
-    // instead of this kind's normal "Without Signature" default, since a
-    // migrated old form is already a finished, historical document.
     async function fileExistingDocument(kind, { projectId, recordId, fileBytes, fileName, contentType, staffName, subSubfolderOverride }) {
         const cfg = kindConfig(kind);
         const subSubfolder = subSubfolderOverride !== undefined ? subSubfolderOverride : cfg.subSubfolder;
@@ -370,13 +271,6 @@ window.BcVpoDocs = (function () {
         return { projectFileId: filedRow.id, filedAt: nowIso, fileName };
     }
 
-    // The one call the popups make: resolve the template, fill it, file
-    // it, and update the back_charges/vpos row with where it landed.
-    // `extraTags` carries whatever the kind-specific popup collected
-    // (BC's two vendors, or VPO's one) plus the ID tag itself.
-    // `toPdf` (2026-12-04): optional async (docxBytes) => pdfBytes. When given,
-    // the finalized BC/VPO is filed as a PDF only. If the conversion fails the
-    // Word file is filed instead, so the record still gets its document.
     async function fillAndFile(kind, { report, project, recordId, docNumber, extraTags, staffName, toPdf }) {
         const cfg = kindConfig(kind);
 
@@ -427,9 +321,6 @@ window.BcVpoDocs = (function () {
         return { projectFileId: filedRow.id, filedAt: nowIso, fileName, templateSource: templateStatus.source, pdfFailed };
     }
 
-    // Mockup only (2026-12-03): fills the template the same way fillAndFile()
-    // does but files nothing, saves nothing and uses no number. Used by the
-    // approver's "Preview VPO / Preview BC" in Account Activity.
     async function fillOnly(kind, { report, project, docNumber, extraTags }) {
         const cfg = kindConfig(kind);
         const templateStatus = await getTemplateStatus(kind, project?.id);
@@ -442,11 +333,6 @@ window.BcVpoDocs = (function () {
         return { bytes: fillTemplate(templateBytes, tagData), templateStatus };
     }
 
-    /* ---------- MOCKUP marks for a downloaded Word file (2026-12-03) ----------
-       Adds a real Word watermark (gray "MOCKUP", behind the text, the same
-       VML shape Word's Design › Watermark makes) to every header the page
-       uses, and "Not for official use." to every footer. Headers/footers
-       that exist are edited; missing ones are created and linked. */
     const MOCK_SHAPETYPE = '<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e"><v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/><v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/><v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas><v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/><v:textpath on="t" fitshape="t"/><v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles><o:lock v:ext="edit" text="t" shapetype="t"/></v:shapetype>';
     const W_NS = {
         "xmlns:v": "urn:schemas-microsoft-com:vml",
@@ -493,7 +379,6 @@ window.BcVpoDocs = (function () {
         const markHeader = (file) => {
             if (done.has(file)) return; done.add(file);
             let xml = withNs(zip.file(`word/${file}`).asText(), "hdr");
-            // Put the watermark inside the header's first paragraph (no layout shift).
             const firstP = /<w:p\b[^>]*\/>|<w:p\b[^>]*>(?:\s*<w:pPr>[\s\S]*?<\/w:pPr>)?/.exec(xml);
             if (firstP && !firstP[0].endsWith("/>")) xml = xml.slice(0, firstP.index + firstP[0].length) + wmRun() + xml.slice(firstP.index + firstP[0].length);
             else if (firstP) xml = xml.slice(0, firstP.index) + `<w:p>${wmRun()}</w:p>` + xml.slice(firstP.index + firstP[0].length);
@@ -523,7 +408,6 @@ window.BcVpoDocs = (function () {
                 if (f && relTarget[f[1] || f[2]]) markFooter(relTarget[f[1] || f[2]]);
                 else refs += `<w:footerReference w:type="${type}" r:id="${addRel("footer", newFooter())}"/>`;
             });
-            // Header/footer references come first inside a section.
             return `<w:sectPr${attrs}>${refs}${body}</w:sectPr>`;
         });
         doc = withNs(doc, "document");
@@ -533,24 +417,10 @@ window.BcVpoDocs = (function () {
         return zip.generate({ type: "uint8array" });
     }
 
-    // Files a COPY of a just-uploaded project-specific BC/VPO Word template
-    // into Project Files (Contracts & Procurement > Project Form
-    // Downloadable), so staff can browse to and download the current
-    // template without opening Form Settings. Called right after
-    // uploadTemplate() succeeds (js/incident-report.js's Form Settings
-    // popup); independent of it on purpose -- a failure here is non-fatal
-    // to the caller (the real template upload already succeeded and is
-    // what BC/VPO creation actually resolves against; this copy is only
-    // for visibility). Always replaces any previous copy for this kind
-    // under a fixed file name, rather than accumulating one per upload, so
-    // there's always exactly one current BC and one current VPO template
-    // showing in that folder.
     async function fileTemplateCopyIntoProjectFiles(kind, projectId, file, staffName) {
         const label = kind === "bc" ? "BC" : "VPO";
         const fileName = `${label} Word Template.docx`;
         const category = "contracts_procurement";
-        // Matches the subfolder key already present in js/project-fields.js's
-        // PROJECT_FILE_CATEGORIES taxonomy for Contracts & Procurement.
         const subfolder = "Project Forms Downloadable";
         const storagePath = `${projectId}/${category}/${subfolder}/${Date.now()}-${fileName}`;
         const contentType = file.type || "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -565,8 +435,6 @@ window.BcVpoDocs = (function () {
             });
         if (uploadError) throw uploadError;
 
-        // Replace rather than accumulate -- remove any prior filed copy for
-        // this project/kind before inserting the new project_files row.
         const { error: deleteError } = await window.supabaseClient
             .from("project_files")
             .delete()

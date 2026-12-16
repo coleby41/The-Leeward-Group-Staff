@@ -1,22 +1,9 @@
-/* ===========================================================
-   VENDOR PORTAL PREVIEW (pages/vendor-portal-preview.html, 2026-11-12)
-
-   Staff with vendors.view_as_vendor pick a vendor and see the Vendor Portal
-   exactly as that vendor's account holder does, inside this page.
-
-   vendor-admin "view_as" makes a read-only Vendor Portal session (1 hour,
-   never renews); the portal opens in the frame at …/invites.html#preview=<token>
-   and shows a "Staff preview · View only" banner. vendor-api refuses every
-   change on that session, and opening an invite there doesn't mark it viewed.
-   The Vendor Portal's vercel.json allows only this staff site to frame it.
-   ?company=<id> preselects a vendor (vendor page's "View as vendor" button).
-=========================================================== */
 (function () {
     "use strict";
     const PERMISSION = "vendors.view_as_vendor";
     const $ = id => document.getElementById(id);
     const client = () => window.supabaseClient;
-    let current = null;   // { portal_url, token, company_name, as_name, expires_at }
+    let current = null;
 
     function esc(str) { const d = document.createElement("div"); d.textContent = str ?? ""; return d.innerHTML; }
     function message(text, type) {
@@ -30,7 +17,7 @@
             const { data, error } = await client().functions.invoke("vendor-admin", { body });
             if (error) {
                 let msg = error.message || "The vendor service didn't respond.";
-                try { const p = error.context && typeof error.context.json === "function" ? await error.context.json() : null; if (p && p.error) msg = p.error; } catch (e) { /* keep */ }
+                try { const p = error.context && typeof error.context.json === "function" ? await error.context.json() : null; if (p && p.error) msg = p.error; } catch (e) {  }
                 return { error: msg };
             }
             if (data && data.ok === false) return { error: data.error || "Something went wrong." };
@@ -39,7 +26,6 @@
     }
 
     async function loadVendors() {
-        // Vendors with an active Vendor Portal login.
         const { data, error } = await client().from("vendor_users")
             .select("company_id, Companies(id, Name, FriendlyName)")
             .eq("status", "active").not("company_id", "is", null);
@@ -101,20 +87,18 @@
     }
 
     async function init() {
-        try { await window.Permissions?.initPermissions(); } catch (e) { /* checked below */ }
+        try { await window.Permissions?.initPermissions(); } catch (e) {  }
         if (!window.Permissions || !window.Permissions.hasPermission(PERMISSION)) {
             $("vppForm").classList.add("hidden");
             $("vppFrameWrap").innerHTML = `<div class="vpp-empty"><p>You don't have access to Vendor Portal Preview.</p><p class="card-subtitle">Ask IT to turn on <strong>View Vendor Portal as a Vendor</strong> for your workgroup on the Workgroups page.</p></div>`;
             return;
         }
         $("vppForm").addEventListener("submit", e => { e.preventDefault(); open(Number($("vppVendor").value)); });
-        // Reload = a fresh 1-hour session (the old one may have expired).
         $("vppReload").addEventListener("click", () => { if (current) open(Number($("vppVendor").value) || null); });
         $("vppEnd").addEventListener("click", end);
         loadVendors();
     }
 
-    // Wait for supabase-auth.js to set up the client.
     (function wait(n) {
         if (window.supabaseClient) init();
         else if (n < 100) setTimeout(() => wait(n + 1), 100);

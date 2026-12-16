@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -140,7 +138,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -362,7 +359,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </main>
 
 
-<!-- Form Builder Modal (create / edit) -->
 <div class="popup-overlay hidden" id="formBuilderModalOverlay">
     <div class="popup workbook-popup form-builder-popup">
 
@@ -392,14 +388,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
                 <textarea id="formDescriptionInput" name="description" rows="2" placeholder="A sentence or two about what this form is for."></textarea>
             </label>
 
-            <!-- Optional: file every submission of this form straight into a
-                 project's All Files folder (project-files.html). Leave
-                 Category as "No filing" for org-wide forms like HR requests —
-                 nothing about how those work changes. When Category/Subfolder
-                 are set, Project additionally locks the form to one specific
-                 project (skips the project picker at fill-out time) — leave
-                 it on "Ask which project" to keep asking each time, e.g. for
-                 a reusable template used across many projects. -->
             <div class="form-fields-section form-file-folder-box" id="formFileFolderSection">
                 <div class="form-file-folder-box-header">
                     <span class="modal-icon modal-icon--form" aria-hidden="true"></span>
@@ -422,11 +410,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
                 </label>
             </div>
 
-            <!-- Optional: shows an "Attach files" section on the fill-out
-                 form itself, letting the submitter add supporting PDFs
-                 (reordered by drag) that get merged onto the end of this
-                 submission's own generated PDF. Off by default — most forms
-                 don't need it. -->
             <label class="form-toggle-row" id="formAllowAttachmentsRow">
                 <input type="checkbox" id="formAllowAttachmentsCheckbox">
                 <span>
@@ -435,9 +418,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
                 </span>
             </label>
 
-            <!-- Legacy field editor — only shown when editing an older form that
-                 was built the manual way (record has no pdf_path). New forms are
-                 always PDF-based; see #formPdfBuilderSection below. -->
             <div class="form-fields-section" id="formLegacyFieldsSection" style="display:none;">
                 <span class="company-card-label">Questions</span>
                 <div id="formFieldsList"></div>
@@ -450,8 +430,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
                 </div>
             </div>
 
-            <!-- PDF-based builder: upload the real form, then click-drag on the
-                 rendered pages to drop fields onto it. -->
             <div class="form-fields-section mobile-unavailable" id="formPdfBuilderSection" style="display:none;">
 
                 <div class="mobile-unavailable__notice">
@@ -485,8 +463,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
                 </div>
             </div>
 
-            <!-- Floating popover for adding/editing a single field, positioned
-                 near whatever box was just drawn or clicked. -->
             <div id="pdfFieldPopover" class="pdf-field-popover hidden">
                 <label class="auth-field">
                     Field type
@@ -530,7 +506,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </div>
 
 
-<!-- Delete Form Confirmation Modal -->
 <div class="popup-overlay hidden" id="deleteFormConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -562,10 +537,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </div>
 
 
-<!-- Fill Out Form Modal — also reused (in "edit" mode, via
-     openEditSubmissionModal() in form-builder.js) to correct an
-     already-submitted response from the Responses modal below, rather than
-     being a separate modal of its own. -->
 <div class="popup-overlay hidden" id="fillFormModalOverlay">
     <div class="popup workbook-preview-popup">
         <div class="workbook-preview-header">
@@ -575,12 +546,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
         <p class="auth-inline-copy" id="fillFormDescription"></p>
 
         <form class="auth-form" id="fillForm">
-            <!-- Phone warning for PDF-based forms only: their inputs are overlaid
-                 on the real PDF page, which shrinks to ~40% on a phone and leaves
-                 the fields too small to tap or read. form-builder.js toggles
-                 .fill-form--pdf on #fillForm; below 768px that class hides the
-                 form and shows this notice. Plain question-list forms are fine
-                 on a phone and are unaffected. -->
             <div class="mobile-unavailable__notice fill-form-pdf-mobile-notice">
                 <span class="mobile-unavailable__notice-icon" aria-hidden="true">⚠️</span>
                 <div class="mobile-unavailable__notice-body">
@@ -590,18 +555,10 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
                 </div>
             </div>
 
-            <!-- Legacy forms (no source PDF): plain generic-question inputs. -->
             <div id="fillFormFieldsContainer"></div>
 
-            <!-- PDF-based forms: the real document rendered page by page, with
-                 real inputs overlaid exactly where the admin placed them. -->
             <div id="fillFormPdfContainer" class="pdf-pages-container" style="display:none;"></div>
 
-            <!-- Only shown when this form's template has allow_attachments
-                 on (toggled in the builder). Attached PDFs are reordered by
-                 drag (or the ↑/↓ buttons) and get merged onto the end of
-                 this submission's own generated PDF at submit time — see
-                 mergeSubmissionAttachments() in form-builder.js. -->
             <div class="form-fields-section form-attachments-section hidden" id="fillFormAttachmentsSection">
                 <span class="company-card-label">Attach files (optional)</span>
                 <p class="auth-inline-copy">Add supporting PDFs — drag to reorder. They'll be added to the end of this submission, in this order.</p>
@@ -626,11 +583,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </div>
 
 
-<!-- Name This File Modal — shown right after Submit is clicked on the
-     fill-out form (before the PDF is actually generated/uploaded), so the
-     person can give this submission's file a name of their own instead of
-     a hidden auto-generated one. That name becomes the display name in the
-     Responses list and the actual filename when the PDF is downloaded. -->
 <div class="popup-overlay hidden" id="nameSubmissionFileModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -645,9 +597,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
                 <input type="text" id="submissionFileNameInput" name="fileName" required placeholder="e.g. Smith Jobsite Inspection">
             </label>
 
-            <!-- Only shown for a project-mapped form (default_category set)
-                 when we didn't already get here via ?project=<id> from a
-                 project's All Files page. -->
             <label class="auth-field" id="submissionProjectRow" style="display:none;">
                 Project
                 <select id="submissionProjectSelect"></select>
@@ -664,7 +613,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </div>
 
 
-<!-- Responses Modal -->
 <div class="popup-overlay hidden" id="formResponsesModalOverlay">
     <div class="popup workbook-preview-popup">
         <div class="workbook-preview-header">
@@ -682,7 +630,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </div>
 
 
-<!-- Delete Submission Confirm -->
 <div class="popup-overlay hidden" id="deleteSubmissionConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -714,7 +661,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </div>
 
 
-<!-- Submission PDF Preview Modal -->
 <div class="popup-overlay hidden" id="submissionPreviewModalOverlay">
     <div class="popup workbook-preview-popup">
         <div class="workbook-preview-header">
@@ -730,10 +676,6 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 </div>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -796,24 +738,13 @@ VPO forms and BC forms are moving to the Incident Report page and will be comple
 <script src="/js/project-fields.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/pdfmake.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfmake@0.3.10/build/vfs_fonts.js"></script>
-<!-- pdf.js: renders the uploaded/source PDF to canvas so fields can be
-     placed on it (builder) or filled in on top of it (fill-out). -->
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-<!-- pdf-lib: draws submitted answers directly onto the source PDF's pages
-     to produce the final filled-in submission PDF. -->
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
-<!-- JSZip: bundles every response's PDF into one .zip for the Responses
-     modal's "Download All" button. -->
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="/js/form-builder.js"></script>
 
 
 <script>
-
-
-/* ===========================
-   SIGN OUT
-=========================== */
 
 
 const signOutButton =
@@ -845,11 +776,6 @@ if (signOutButton) {
 
 
 
-/* ===========================
-   ELEMENTS
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
@@ -862,11 +788,6 @@ const brandInitials =
     document.getElementById("brandInitials");
 
 
-
-
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
 
 
 function updateStaffName(profile) {
@@ -970,11 +891,6 @@ function updateStaffName(profile) {
 
 
 
-/* ===========================
-   NAV ACCESS
-=========================== */
-
-
 function updateNavAccess(profile) {
 
 
@@ -1005,8 +921,6 @@ function updateNavAccess(profile) {
         document.getElementById("payrollToolsNavItem");
 
 
-    // Payroll Tools is visible to the Office and Accounting
-    // workgroups only (see permissions matrix).
     const shouldShowPayrollTools =
         window.isSupabaseUserInGroup
 
@@ -1035,11 +949,6 @@ function updateNavAccess(profile) {
 
 
 
-
-
-/* ===========================
-   LOAD PROFILE
-=========================== */
 
 
 const storedProfile =
@@ -1100,11 +1009,6 @@ window.addEventListener("DOMContentLoaded", function() {
 
 
     }
-
-
-    // Notifications are handled by the shared notifications.js
-    // (loaded via <script src> above), which self-initializes.
-    // Form loading/search/builder logic is handled by form-builder.js.
 
 
 });

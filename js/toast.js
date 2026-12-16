@@ -1,22 +1,5 @@
-/* ===========================
-   TOAST — shared bottom-right "saved" popup, loaded on every page.
-
-   Usage:
-     showToast();                                   // "Your changes have been saved successfully!"
-     showToast("Contact saved.");                   // custom message
-     showToast("Couldn't save.", { type: "error" }); // red icon instead of green check
-     showToast("Done.", { duration: 8 });           // seconds (defaults: green 6, yellow 15, red 20)
-     showToast("New notification", { type: "notification", link: "/pages/x.html", linkLabel: "View" })
-                                                    // yellow bell version, used by notifications.js
-
-   Dark navy card, green check, close ✕, and a progress bar that counts
-   down the seconds left. Hovering pauses the countdown so it doesn't
-   vanish while someone's reading it. Several toasts stack upward.
-=========================== */
-
 (function () {
     const DEFAULT_MESSAGE = "Your changes have been saved successfully!";
-    // How long each kind stays up (seconds) unless a call passes its own duration.
     const DEFAULT_SECONDS = { success: 6, notification: 15, error: 20 };
 
     const ICONS = {
@@ -56,7 +39,6 @@
                 <span class="toast-seconds"></span>
             </div>
         `;
-        // textContent, not innerHTML — messages can include user-typed names.
         toast.querySelector(".toast-text").textContent = message || DEFAULT_MESSAGE;
         if (options.link) {
             const a = document.createElement("a");

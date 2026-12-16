@@ -1,31 +1,12 @@
-/* ============================================================================
-   home-calendar.js — linking a calendar on Home › Today (2026-11-18)
-   Replaces dashboard/calendar-card.js on pages/dashboard.html (that file is
-   left as is). Talks to the "calendar" Edge Function with the person's own
-   sign-in, so nobody can link, sync or disconnect someone else's calendar.
-
-   - Link calendar  → Outlook / Microsoft 365, Google or Apple iCloud: pick one,
-                      follow the short how-to, paste its private ICS link
-                      (sign-in / app-password paths stay for later use)
-   - Manage ›       → every linked calendar (up to 8): color, name, last sync,
-                      Rename / Reconnect / Remove, Sync now, Add another calendar
-   - Rows view      → your next 4 events, linked calendars + your own My
-                      Calendar events (js/dashboard/my-calendar.js); the month
-                      view is home-today.js
-   - Syncs quietly when Home opens, when you come back to the tab, or when Manage opens, if the last sync is over 5 minutes old.
-   Tables: calendar_providers, calendar_connections_status, calendar_events_cache
-   (sql/supabase-calendar-sync-setup.sql).
-============================================================================ */
 (function () {
   "use strict";
   const DS = window.DashboardShared;
   const FN = "calendar";
   const MAX_ROWS = 4;
   const STALE_MS = 5 * 60000;
-  let conns = [];          // the person's linked calendars, oldest first
+  let conns = [];
   let staffId = null;
 
-  // One color per linked calendar (by the order they were linked). home-today.js uses this too.
   const PALETTE = ["#12a08a", "#e0702b", "#c2418f", "#7a8c1e", "#0e8fb5", "#b8860b", "#8a5cc4", "#5a6878"];
   window.HomeCalendarColor = (i) => PALETTE[((i % PALETTE.length) + PALETTE.length) % PALETTE.length];
 
@@ -55,13 +36,10 @@
     afterRedirect();
     document.getElementById("linkCalendarLink")?.addEventListener("click", (e) => { e.preventDefault(); openLink(); });
     document.getElementById("manageCalendarLink")?.addEventListener("click", (e) => { e.preventDefault(); openManage(); });
-    // Coming back to the tab after a while also refreshes.
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && isStale()) backgroundSync(); });
     await refresh();
-    // Added / changed / deleted one of your own events (my-calendar.js).
     window.addEventListener("mycalendar:changed", () => refresh());
 
-    // Background sync when it's been a while.
     if (isStale()) backgroundSync();
   });
 
@@ -99,7 +77,6 @@
     if (manageEl) manageEl.style.display = conns.length ? "" : "none";
     if (synced) window.dispatchEvent(new CustomEvent("calendar:synced"));
 
-    // Your own events (My Calendar): the next 60 days, repeats expanded.
     const now = new Date();
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const later = new Date(now.getTime() + 60 * 86400000);
@@ -131,9 +108,6 @@
     }).join("");
   }
 
-  /* ---------- Link calendar ---------- */
-
-  // Where each calendar keeps its private subscribe (ICS) link.
   const HOW_TO = {
     microsoft: `<ol class="hm-cal-steps">
         <li>Open <a class="auth-link" href="https://outlook.office.com/calendar" target="_blank" rel="noopener">Outlook on the web</a> (not the desktop app).</li>
@@ -250,8 +224,6 @@
       backgroundSync().then(() => { if (overlay.isConnected && !overlay.classList.contains("hidden")) { DS.closePopup(overlay); openManage({ fresh: true }); } });
     }
   }
-
-  /* ---------- Manage (all linked calendars) ---------- */
 
   function openManage(opts = {}) {
     if (!conns.length) return;

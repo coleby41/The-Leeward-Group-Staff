@@ -1,38 +1,15 @@
-/* ===========================================================
-   VENDOR FILE ACCESS (2026-12-08) — project Files page
-   Staff choose which vendors can see a folder or a file in the Vendor
-   Portal (view and download only; vendors are never emailed about it).
-
-     folder:  Staff only (default) · All vendors on this project · Only these vendors
-     file:    Same as folder (default) · Staff only · All vendors · Only these vendors
-
-   Tables: project_folder_vendor_access, project_files.vendor_* —
-   sql/supabase-vendor-file-sharing-setup.sql. Vendors get the files
-   through vendor-api (shared_files / shared_file_url), which checks the
-   same rules and only on unlocked projects.
-
-   window.VendorFileAccess:
-     load(projectId)                     folder rules + the project's vendors
-     rule(file)                          { access, ids, from: "file"|"folder"|"default" }
-     folderRule(cat, sub, subsub)        { access, ids, from }
-     summary(rule)                       "Staff only" / "All vendors" / "2 vendors"
-     openFolder({ category, subfolder, subSubfolder, label }) -> Promise<boolean saved>
-     openFile(file, folderLabel)         -> Promise<boolean saved>
-=========================================================== */
 (function () {
     "use strict";
     const db = () => window.supabaseClient;
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
     let projectId = null;
-    let folders = new Map();     // "cat|sub|subsub" -> row
-    let vendors = [];            // [{ id, name }]
+    let folders = new Map();
+    let vendors = [];
     let ready = false;
 
     const key = (c, s, ss) => `${c}|${s || ""}|${ss || ""}`;
 
-    // Who's on the project: awarded bids + vendors added by hand (not hidden)
-    // + anyone with an invoice — same rule as the COI report.
     async function loadVendors(pid) {
         const { data: pk } = await db().from("bid_packages").select("id").eq("project_id", pid);
         const ids = (pk || []).map(p => p.id);
@@ -66,7 +43,6 @@
             vendors = list;
             ready = true;
         } catch (e) {
-            // Setup SQL not run yet: the page works as before, no Vendor access controls.
             console.warn("Vendor file access unavailable:", e);
             folders = new Map();
             vendors = [];
@@ -87,7 +63,6 @@
         return "Staff only";
     }
 
-    /* ---------- the picker ---------- */
     function open({ title, sub, forFile, current, inherited }) {
         return new Promise(resolve => {
             const overlay = document.createElement("div");

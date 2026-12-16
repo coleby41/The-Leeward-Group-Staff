@@ -1,28 +1,3 @@
-/* ===========================================================
-   IT TOOLS › VENDOR HELP CENTER BUILDER (Coleby, 2026-12-14)
-
-   Staff write the articles the Vendor Portal's Help Center shows.
-   Tables: help_topics / help_articles, pictures in the public
-   "help-center" bucket (sql/supabase-help-center-setup.sql). Needs
-   help.manage; nav-access.js shows / hides the page.
-
-   - Left: topics with their articles. Drag a topic or an article to
-     reorder it (articles can also be dragged into another topic).
-   - Right: the article editor. Title, topic, a one-line summary for
-     search, status (Draft = staff only, Coming soon = title only,
-     Published = live), and the body: headings, bold / italic /
-     underline / strikethrough, lists, quotes, links, pictures, yellow
-     warning and blue tip boxes, FAQ-style dropdowns and divider lines.
-   - Spanish: written in English, translated to Spanish on save with the
-     translator built into Google Chrome (runs on the computer, free, no
-     API key). The Spanish tab can be edited by hand, which turns the
-     automatic translation off for that article. Where the translator
-     isn't available (Safari, Firefox, phones) the Spanish is left empty
-     and vendors see the English until someone saves it from Chrome.
-
-   The Vendor Portal reads it through vendor-auth { action: "help" } and
-   { action: "help_article" } and cleans the HTML again before showing it.
-=========================================================== */
 (function () {
     "use strict";
 
@@ -44,16 +19,15 @@
     const STATUS_LABEL = { draft: "Draft", soon: "Coming soon", published: "Published" };
     const svg = (key, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[key] || ICONS.start}</svg>`;
 
-    let topics = [];          // [{ id, slug, name, name_es, summary, summary_es, icon, sort_order }]
-    let articles = [];        // [{ id, topic_id, slug, title, status, sort_order, ... }] (no bodies)
-    let current = null;       // full row of the article open in the editor
+    let topics = [];
+    let articles = [];
+    let current = null;
     let dirty = false;
     let lang = "en";
-    let editingTopic = null;  // topic row in the popup, or null for a new one
+    let editingTopic = null;
     let confirmAction = null;
-    let pictureSpot = null;   // cursor spot saved while the file picker is open
+    let pictureSpot = null;
 
-    /* ---------- who's signed in ---------- */
     function profile() {
         return window.currentSupabaseProfile || (() => { try { return JSON.parse(localStorage.getItem("staffProfile") || "null"); } catch { return null; } })();
     }
@@ -69,7 +43,6 @@
         } catch { return null; }
     }
 
-    /* ---------- cleaning the HTML (same rules as the Vendor Portal) ---------- */
     const ALLOWED = {
         P: [], H2: [], H3: [], STRONG: [], B: [], EM: [], I: [], U: [], S: [], STRIKE: [], BR: [], HR: [],
         UL: [], OL: [], LI: [], BLOCKQUOTE: [], A: ["href"], IMG: ["src", "alt"], FIGURE: [],
@@ -90,7 +63,7 @@
                 if (!keep) {
                     if (["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "SVG", "MATH", "TEMPLATE"].includes(el.tagName)) { el.remove(); return; }
                     walk(el);
-                    el.replaceWith(...el.childNodes); // unwrap unknown tags, keep their text
+                    el.replaceWith(...el.childNodes);
                     return;
                 }
                 [...el.attributes].forEach(a => { if (!keep.includes(a.name)) el.removeAttribute(a.name); });
@@ -111,11 +84,9 @@
             });
         })(root);
         root.querySelectorAll("details").forEach(d => d.removeAttribute("open"));
-        // Drop empty paragraphs left at the very end.
         while (root.lastElementChild && root.lastElementChild.tagName === "P" && !root.lastElementChild.textContent.trim() && !root.lastElementChild.querySelector("img")) root.lastElementChild.remove();
         return root.innerHTML.trim();
     }
-    // In the editor every dropdown stays open, so its answer can be edited.
     function forEditor(html) {
         const box = document.createElement("div");
         box.innerHTML = html || "";
@@ -123,7 +94,6 @@
         return box.innerHTML;
     }
 
-    /* ---------- Spanish (Chrome's built-in translator) ---------- */
     function translatorSupported() { return "Translator" in self; }
     let translator = null;
     async function getTranslator() {
@@ -157,7 +127,6 @@
         return box.innerHTML;
     }
 
-    /* ---------- loading ---------- */
     async function load() {
         const [t, a] = await Promise.all([
             db().from("help_topics").select("*").order("sort_order"),
@@ -176,7 +145,6 @@
         return true;
     }
 
-    /* ---------- left side: topics and articles ---------- */
     function articlesIn(topicId) { return articles.filter(a => a.topic_id === topicId).sort((x, y) => x.sort_order - y.sort_order); }
 
     function renderSide() {
@@ -211,8 +179,7 @@
         if (current) $("hcbTopic").value = current.topic_id;
     }
 
-    /* ---------- drag to reorder ---------- */
-    let drag = null; // { kind: "topic" | "article", id }
+    let drag = null;
     function wireDrag() {
         const box = $("hcbTopics");
         box.addEventListener("dragstart", e => {
@@ -222,7 +189,7 @@
             else if (top) drag = { kind: "topic", id: top.dataset.topic };
             else return;
             e.dataTransfer.effectAllowed = "move";
-            try { e.dataTransfer.setData("text/plain", drag.id); } catch { /* ignore */ }
+            try { e.dataTransfer.setData("text/plain", drag.id); } catch {  }
             (art || top).classList.add("is-dragging");
             e.stopPropagation();
         });
@@ -299,7 +266,6 @@
         else window.showToast?.("Order saved.");
     }
 
-    /* ---------- the editor ---------- */
     function bodyEl() { return lang === "es" ? $("hcbBodyEs") : $("hcbBodyEn"); }
     function setMessage(text, isError) { const m = $("hcbMessage"); m.textContent = text || ""; m.classList.toggle("error", Boolean(isError)); }
 
@@ -421,7 +387,6 @@
             }
         }
 
-        // First save with a real title: give it a link that matches the title.
         let slug = current.slug;
         if (/^new-article(-\d+)?$/.test(slug) && title !== "New article") slug = await freeSlug(slugify(title));
 
@@ -431,8 +396,6 @@
             body_html: bodyEn, body_es_html: bodyEs, auto_translate: auto,
             updated_at: new Date().toISOString(), updated_by_name: staffName(),
         };
-        // The byline is whoever publishes it: set when it goes from Draft /
-        // Coming soon to Published (or when a published one has no author yet).
         if (status === "published" && (current.status !== "published" || !current.author_id)) {
             const p = profile();
             if (!current.published_at) row.published_at = new Date().toISOString();
@@ -495,16 +458,12 @@
         openPopup("hcbConfirmOverlay");
     }
 
-    /* ---------- toolbar ---------- */
     function insertHtml(html) {
         bodyEl().focus();
         document.execCommand("insertHTML", false, html);
         dirty = true;
         emptyState();
     }
-    // Right after a box is added its sample text is selected, so typing
-    // replaces it. If another button is clicked instead, keep that text
-    // (just move the cursor to its end) rather than treating it as a selection.
     let placeholder = null;
     function keepPlaceholder() {
         const s = window.getSelection();
@@ -518,9 +477,6 @@
         placeholder = null;
     }
     function selectedText() { const s = window.getSelection(); return s && s.rangeCount ? s.toString() : ""; }
-    // Boxes, dropdowns, lines and pictures go in as their own block, right
-    // after the block the cursor is in (typing them into a paragraph would
-    // flatten them). Selected text moves into the new block.
     function insertBlock(html) {
         const body = bodyEl();
         body.focus();
@@ -568,7 +524,6 @@
             } else if (cmd === "quote") {
                 document.execCommand("formatBlock", false, "blockquote");
             } else if (cmd === "image") {
-                // Remember where the cursor was; the file picker takes focus away.
                 const s = window.getSelection();
                 pictureSpot = s && s.rangeCount && bodyEl().contains(s.getRangeAt(0).startContainer) ? s.getRangeAt(0).cloneRange() : null;
                 $("hcbImageInput").click();
@@ -594,13 +549,13 @@
         });
         const sync = () => {
             let tag = "p";
-            try { tag = (document.queryCommandValue("formatBlock") || "p").toLowerCase(); } catch { /* ignore */ }
+            try { tag = (document.queryCommandValue("formatBlock") || "p").toLowerCase(); } catch {  }
             block.value = ["h2", "h3"].includes(tag) ? tag : "p";
             bar.querySelectorAll(".hcb-tb[data-cmd]").forEach(btn => {
                 const c = btn.dataset.cmd;
                 if (!["bold", "italic", "underline", "strikeThrough", "insertUnorderedList", "insertOrderedList"].includes(c)) return;
                 let on = false;
-                try { on = document.queryCommandState(c); } catch { /* ignore */ }
+                try { on = document.queryCommandState(c); } catch {  }
                 btn.classList.toggle("is-on", on);
             });
         };
@@ -608,7 +563,6 @@
             b.addEventListener("keyup", sync);
             b.addEventListener("mouseup", sync);
             b.addEventListener("input", () => { dirty = true; emptyState(); });
-            // Keep pasted text plain-ish: paste as HTML but cleaned.
             b.addEventListener("paste", e => {
                 const html = e.clipboardData?.getData("text/html");
                 if (!html) return;
@@ -616,7 +570,6 @@
                 document.execCommand("insertHTML", false, cleanHtml(html));
             });
         });
-        // Editing the Spanish by hand turns automatic translation off, so it isn't overwritten.
         const manual = () => { if ($("hcbAuto").checked) { $("hcbAuto").checked = false; setMessage("Automatic translation is off for this article, so your Spanish edits are kept."); } };
         $("hcbBodyEs").addEventListener("input", manual);
         $("hcbTitleEs").addEventListener("input", () => { manual(); dirty = true; });
@@ -639,7 +592,6 @@
         });
     }
 
-    /* ---------- topics popup ---------- */
     function openPopup(id) { $(id).classList.remove("hidden"); document.body.classList.add("popup-active"); }
     function closePopup(id) { $(id).classList.add("hidden"); document.body.classList.remove("popup-active"); }
 
@@ -667,7 +619,7 @@
         let name_es = null, summary_es = null;
         const tr = await getTranslator();
         if (tr) {
-            try { name_es = await translateText(tr, name); summary_es = summary ? await translateText(tr, summary) : null; } catch { /* English is shown */ }
+            try { name_es = await translateText(tr, name); summary_es = summary ? await translateText(tr, summary) : null; } catch {  }
         }
         const row = { name, summary, icon, name_es, summary_es, updated_at: new Date().toISOString() };
         let res;
@@ -707,7 +659,6 @@
         openPopup("hcbConfirmOverlay");
     }
 
-    /* ---------- wiring ---------- */
     function wire() {
         $("hcbTopics").addEventListener("click", e => {
             const open = e.target.closest("[data-open]");
@@ -747,11 +698,10 @@
     }
 
     async function start() {
-        // Wait for the Supabase client and profile (same polling as other pages).
         for (let i = 0; i < 50 && !(window.supabaseClient && profile()); i++) await new Promise(r => setTimeout(r, 100));
         if (!window.supabaseClient) { $("hcbTopics").innerHTML = `<p class="auth-message error">Couldn't connect. Reload the page.</p>`; return; }
-        try { document.execCommand("styleWithCSS", false, false); } catch { /* ignore */ }
-        try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch { /* ignore */ }
+        try { document.execCommand("styleWithCSS", false, false); } catch {  }
+        try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch {  }
         wire();
         await load();
         const want = new URLSearchParams(location.search).get("article");

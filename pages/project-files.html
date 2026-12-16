@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,27 +17,16 @@
     <link rel="stylesheet" href="/css/styles.css?v=20261118pf2">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body>
 
-<!-- Header/sidebar shell shared by every project-dashboard page
-     (project-shell.js). Keep this block in sync across projects.html,
-     project-files.html, project-timeline.html, project-to-do.html,
-     project-accounting.html if you change it here. -->
-
 <header class="header">
 
     <div class="header-left">
 
-        <!-- Phone-only nav button (hidden above 820px via .menu-btn--mobile-only).
-             These project pages use the collapse tab instead of a hamburger on
-             desktop, but on a phone the sidebar is a hidden drawer, so without
-             this there's no way to reach the other project tabs. script.js
-             picks it up by id like every other page's #menuBtn. -->
         <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">☰</button>
 
         <div class="project-switcher" id="projectSwitcher">
@@ -95,7 +83,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -103,10 +90,6 @@
         <input type="text" id="sidebarSearchInput" class="sidebar-search-input" placeholder="Search this project…" autocomplete="off">
         <kbd class="sidebar-search-shortcut-hint" id="sidebarSearchShortcutHint">⌘F</kbd>
         <div class="sidebar-search-results hidden" id="sidebarSearchResults"></div>
-        <!-- Icon-only stand-in shown only once the sidebar collapses to its
-             68px rail (body.sidebar-collapsed in styles.css hides the input/
-             hint/results above but keeps this) — clicking it expands the
-             sidebar and focuses the real search input, same as ⌘F/Ctrl+F. -->
         <button type="button" class="sidebar-search-collapsed-btn" id="sidebarSearchCollapsedBtn" aria-label="Search this project" title="Search this project">
             <span class="sidebar-search-collapsed-icon" aria-hidden="true"></span>
         </button>
@@ -129,8 +112,6 @@
             <span class="nav-text">Form Logs</span>
         </a>
 
-        <!-- Bid Invites (beta): hidden until project-shell.js confirms the
-             vendors.send_bid_invites or projects.manage_bid_invites permission. -->
         <a href="#" class="nav-item" data-nav-page="/pages/project-bids.html" id="bidsNavItem" style="display:none;">
             <span class="companies-nav-icon"></span>
             <span class="nav-text">Bids</span>
@@ -175,11 +156,6 @@
 
     <div id="filesBody" style="display:none;">
 
-        <!-- List view / Folders view — same underlying selection state
-             (window.ProjectFields taxonomy), just two different ways to
-             browse to a folder. The right-hand panel (#filesMainPanel,
-             defined once below) gets moved into whichever view is active
-             instead of being duplicated. -->
         <div class="all-files-topbar">
             <div class="all-files-view-toggle" id="filesViewToggle" role="group" aria-label="View">
                 <button type="button" class="all-files-view-toggle-btn is-active" data-view="list">List</button>
@@ -190,30 +166,18 @@
 
         <div class="all-files-layout" id="filesListView">
 
-            <!-- Left: 11-category folder tree. Built once from
-                 window.ProjectFields.PROJECT_FILE_CATEGORIES (the shared
-                 taxonomy constant — also used by form-builder.js's "file
-                 into a project folder?" pickers), with live file counts
-                 per folder. -->
             <aside class="all-files-tree" id="filesTree"></aside>
 
             <div class="all-files-main-slot" id="filesListMainSlot"></div>
 
         </div>
 
-        <!-- Folder view: blue folder-icon tiles, drill from the 11
-             categories into a category's subfolders into that subfolder's
-             files (the same shared panel again). -->
         <div class="all-files-folder-view" id="filesFolderView" style="display:none;">
             <div class="all-files-folder-breadcrumb" id="filesFolderBreadcrumb"></div>
             <div class="all-files-folder-grid" id="filesFolderGrid"></div>
             <div class="all-files-main-slot" id="filesFolderMainSlot"></div>
         </div>
 
-        <!-- The actual folder-contents panel — a single instance, moved
-             (via appendChild) into #filesListMainSlot or
-             #filesFolderMainSlot depending on which view is active and
-             whether a subfolder is selected. -->
         <section class="all-files-main" id="filesMainPanel">
             <div class="all-files-main-header">
                 <h2 id="filesCurrentFolderTitle">Select a folder</h2>
@@ -224,15 +188,8 @@
 
             <p class="all-files-hint" id="filesNoFolderHint">Pick a folder to see its files, upload a document, or fill a form into it.</p>
 
-            <!-- A folder inside a folder: shown only when the currently
-                 selected subfolder has its own children (see
-                 PROJECT_FILE_CATEGORIES' optional `subfolders` on a
-                 subfolder) and none of them is picked yet — reuses the same
-                 .all-files-folder-grid tiles as the Folders view's own
-                 category/subfolder grid. -->
             <div class="all-files-folder-grid all-files-panel-child-grid" id="filesPanelChildGrid" style="display:none;"></div>
 
-            <!-- COI template (js/coi-template.js) — only in Contracts & Procurement › Vendors -->
             <div class="card bid-package-card" id="filesCoiTemplateSlot" style="display:none;margin-bottom:16px"></div>
 
             <div class="workbook-empty" id="filesFolderEmpty" style="display:none;">
@@ -241,12 +198,6 @@
 
             <div id="filesFolderList"></div>
 
-            <!-- Same pagination component as project-home.html's project list
-                 (renderProjectPagination() in projects-page.js) — reuses its
-                 exact CSS classes so it looks identical, just wired to this
-                 folder's file count (renderFilesPagination() in
-                 project-files.js). Starts at 10 per page instead of 6, since
-                 a folder of documents runs bigger than a project list. -->
             <div class="project-pagination" id="filesPagination" style="display:none;">
                 <p class="project-pagination-summary" id="filesPaginationSummary"></p>
                 <div class="project-pagination-controls">
@@ -261,10 +212,6 @@
                 </select>
             </div>
 
-            <!-- Shown while dragging file(s) over the panel (any tab —
-                 see the dragenter/dragover/drop wiring in project-files.js);
-                 pointer-events:none so the drop event still lands on the
-                 panel underneath, not this overlay. -->
             <div class="all-files-drop-overlay" id="filesDropOverlay">Drop to upload into this folder</div>
         </section>
 
@@ -272,11 +219,6 @@
 
 </main>
 
-<!-- Upload status widget — bottom-right floating tray, Google-Drive-style,
-     showing progress for uploadFiles() in project-files.js (both the file
-     picker and drag-and-drop funnel through it). Lives outside #filesBody
-     as a fixed-position sibling of <main> so it isn't affected by the
-     List/Folders view toggle or by render() rebuilding the folder panel. -->
 <div class="upload-status-widget hidden" id="uploadStatusWidget">
     <div class="upload-status-header" id="uploadStatusHeader">
         <span class="upload-status-title" id="uploadStatusTitle">Uploading…</span>
@@ -291,7 +233,6 @@
 </div>
 
 
-<!-- Delete Confirmation -->
 <div class="popup-overlay hidden" id="deleteFileConfirmOverlay">
     <div class="popup popup--danger">
         <div class="delete-confirm-header">
@@ -323,16 +264,6 @@
 </div>
 
 
-<!-- Rename File — same permission as Delete (uploader or project
-     leadership, per project_files_update_owner_or_leadership). For a plain
-     upload, this actually moves the storage object to a new path (see
-     confirmRenameFile() in project-files.js); a form-filed PDF's storage
-     key is submission-id-based, not filename-based, so there's nothing to
-     move there — its name is kept in sync across project_files and
-     form_submissions instead. The extension is split out into its own
-     fixed, non-editable suffix (#renameFileExtSuffix) so it's simply not
-     possible to type a different one — not just validated after the
-     fact — since the field the person types into never contains it. -->
 <div class="popup-overlay hidden" id="renameFileModalOverlay">
     <div class="popup">
         <h2>Rename file</h2>
@@ -357,12 +288,6 @@
 </div>
 
 
-<!-- File Preview — opened by the "Preview" action in a file row's "⋯" menu
-     (and by right-clicking a row, which opens that same menu instead of the
-     browser's native context menu — see project-files.js). Images render
-     inline via <img>, PDFs via <iframe>; anything else falls back to a
-     message with a Download button rather than attempting an unsupported
-     inline preview. -->
 <div class="popup-overlay hidden" id="filePreviewModalOverlay">
     <div class="popup popup--preview">
         <div class="file-preview-header">
@@ -374,10 +299,6 @@
 </div>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -418,7 +339,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -447,10 +367,6 @@
 
 <script>
 
-/* ===========================
-   SIGN OUT
-=========================== */
-
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {
     signOutButton.addEventListener("click", function (event) {
@@ -462,12 +378,6 @@ if (signOutButton) {
         }
     });
 }
-
-/* ===========================
-   HEADER NAME / NAV ACCESS
-   (same pattern as every other page — project-shell.js owns the project
-   name/breadcrumb, this owns the signed-in staff member's own name)
-=========================== */
 
 const userNameElement = document.getElementById("headerUserName");
 

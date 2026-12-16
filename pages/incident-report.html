@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -142,7 +140,6 @@
 
 
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -468,10 +465,6 @@
                 report is approved it's automatically numbered and filed to the project's Incident Report folder.
             </p>
         </div>
-        <!-- Shown only to whoever's workgroup has at least one of the two
-             Form Settings permissions (checked in updateFormSettingsButtonVisibility());
-             hidden entirely otherwise, same as the old Default Approver
-             card used to be. -->
         <div class="hero-actions">
             <button type="button" class="auth-button auth-button--secondary hidden" id="irFormSettingsBtn">
                 Form Settings
@@ -479,18 +472,11 @@
         </div>
     </section>
 
-    <!-- Shown to anyone once a project's selected, only while that project
-         has no default approver set yet (submission is blocked at the
-         database level in that case anyway — this just explains why). -->
     <p class="auth-message error ir-no-approver-banner hidden" id="irNoApproverBanner">
         No approver is set up for incident reports yet for this project. Ask a Super Admin or IT staff member to
         set one from Form Settings before you can submit.
     </p>
 
-    <!-- Shown only when this page was opened to fix and resubmit a
-         rejected report (pages/account-activity.html's "Edit & Resubmit"
-         button links here with ?edit=<id>) — see loadReportForEdit() in
-         js/incident-report.js. -->
     <p class="auth-message ir-edit-banner hidden" id="irEditBanner"></p>
     <p class="auth-message ir-edit-banner hidden" id="irDraftBanner"></p>
 
@@ -498,7 +484,6 @@
 
         <form id="incidentReportForm" novalidate>
 
-            <!-- Today by default; tap to pick another day (2026-12-03). -->
             <label class="ir-date-row ir-date-row--pick" for="irDateInput">
                 <span class="ir-date-label">Date</span>
                 <input type="date" id="irDateInput" class="ir-date-input" aria-label="Report date">
@@ -625,14 +610,6 @@
 
 </main>
 
-<!-- Form Settings — per-project. Approval Settings (who approves incident
-     reports for whichever project is picked above) and Word Template
-     Settings (this project's BC/VPO Word template) each live on their own
-     tab, each gated by its own permission so a workgroup can have one tab
-     without the other -- see canManageApprovalSettings() /
-     canManageTemplateSettings() in js/incident-report.js. -->
-<!-- Opens with the page when there are saved forms (Save for later,
-     2026-12-03): start a new report or continue one anyone saved. -->
 <div class="popup-overlay hidden" id="irStartOverlay">
     <div class="popup workbook-popup rpt-pick ir-start-popup" role="dialog" aria-modal="true" aria-labelledby="irStartTitle">
         <div class="rpt-head">
@@ -678,7 +655,6 @@
                 <button type="button" class="dash-tab" id="irFsTemplateTabBtn">Word Template Settings</button>
             </div>
 
-            <!-- Approval Settings tab -->
             <div id="irFsApprovalPane">
                 <p class="auth-message error hidden" id="irFsApprovalLocked">You don't have permission to manage approval settings.</p>
                 <p class="auth-inline-copy hidden" id="irFsApprovalNoProject">Select a project above first.</p>
@@ -696,7 +672,6 @@
                 </div>
             </div>
 
-            <!-- Word Template Settings tab -->
             <div class="hidden" id="irFsTemplatePane">
                 <p class="auth-message error hidden" id="irFsTemplateLocked">You don't have permission to manage template settings.</p>
                 <p class="auth-inline-copy hidden" id="irFsTemplateNoProject">Select a project above first.</p>
@@ -731,10 +706,6 @@
 </div>
 
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -774,7 +745,6 @@
     </div>
 </div>
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -795,17 +765,6 @@
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
 
-<!-- pizzip + docxtemplater fill the BC/VPO .docx templates (the
-     {FIELD_NAME} tags) -- see js/bc-vpo-docs.js. window.PizZip and
-     window.docxtemplater (the constructor itself, not a namespace) are
-     the globals docxtemplater's own browser quickstart documents. Same
-     two libraries account-activity.html and project-form-logs.html load,
-     pinned to the same versions for consistency. Added 2026-10-07 -- the
-     Form Settings popup's Word Template Settings tab calls
-     window.BcVpoDocs directly from this page too (uploadTemplate/
-     getTemplateStatus), but this page never actually loaded bc-vpo-docs.js
-     or its two dependencies, so window.BcVpoDocs was undefined here the
-     whole time. -->
 <script src="https://cdn.jsdelivr.net/npm/pizzip@3.1.7/dist/pizzip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/docxtemplater@3.47.1/build/docxtemplater.min.js"></script>
 <script src="/js/bc-vpo-docs.js"></script>

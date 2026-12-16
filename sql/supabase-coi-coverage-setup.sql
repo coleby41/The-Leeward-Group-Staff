@@ -1,37 +1,10 @@
--- =============================================================================
--- supabase-coi-coverage-setup.sql  (Coleby, 2026-11-30)
--- Plan: Project docs › coi-coverage-plan.md
---
--- What this adds:
---   1. vendor_cois           one row per certificate. Never deleted, so every
---                            COI stays on file for audits. Policy dates are the
---                            Commercial General Liability start and end dates.
---   2. vendor_project_work   work start / work complete for each vendor on each
---                            project (awarded through Bids or added by hand).
---   3. Companies             "COIExemptBy" / "COIExemptAt": who marked a vendor
---                            COI exempt, and when (stamped automatically).
---   4. Companies."COIExpiresOn" is now filled automatically from the vendor's
---                            newest verified certificate.
---   5. Existing COI PDFs (bid_invites / vendor_project_assignments coi_file_id)
---                            are copied into vendor_cois with blank dates
---                            ("dates needed"). New uploads keep being copied
---                            in automatically.
---   6. generated_reports.file_path + a private "generated-reports" bucket, so a
---                            saved coverage report PDF is kept in the database.
---
--- Safe to run more than once. Nothing existing is removed.
--- =============================================================================
-
-
--- 1. vendor_cois ------------------------------------------------------------------
-
 create table if not exists public.vendor_cois (
   id uuid primary key default gen_random_uuid(),
   company_id bigint not null references public."Companies"(id) on delete cascade,
-  project_id uuid references public.projects(id) on delete cascade,   -- null = not tied to one project
+  project_id uuid references public.projects(id) on delete cascade,
   file_id uuid references public.project_files(id) on delete set null,
-  gl_effective_on date,                       -- General Liability policy start (from the certificate)
-  gl_expires_on date,                         -- General Liability policy end
+  gl_effective_on date,
+  gl_expires_on date,
   source text not null default 'vendor_portal'
     check (source in ('vendor_portal', 'staff', 'migrated')),
   uploaded_at timestamptz not null default now(),
@@ -51,7 +24,7 @@ create index if not exists vendor_cois_project_idx on public.vendor_cois (projec
 
 alter table public.vendor_cois enable row level security;
 revoke all on public.vendor_cois from anon, authenticated;
-grant select, insert, update on public.vendor_cois to authenticated;   -- no delete: kept forever
+grant select, insert, update on public.vendor_cois to authenticated;
 grant all on public.vendor_cois to service_role;
 
 drop policy if exists vendor_cois_select on public.vendor_cois;
@@ -69,8 +42,6 @@ create policy vendor_cois_update on public.vendor_cois
   using (public.has_permission('projects.manage_bid_invites') or public.has_permission('vendors.add_edit_vendor'))
   with check (public.has_permission('projects.manage_bid_invites') or public.has_permission('vendors.add_edit_vendor'));
 
--- A certificate's PDF can't be deleted from Files while its project exists.
--- (Deleting the whole project still works.)
 create or replace function public.protect_coi_files()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -88,8 +59,6 @@ create trigger project_files_protect_cois
   before delete on public.project_files
   for each row execute function public.protect_coi_files();
 
-
--- 2. vendor_project_work ------------------------------------------------------------
 
 create table if not exists public.vendor_project_work (
   company_id bigint not null references public."Companies"(id) on delete cascade,
@@ -109,8 +78,6 @@ revoke all on public.vendor_project_work from anon, authenticated;
 grant select, insert, update on public.vendor_project_work to authenticated;
 grant all on public.vendor_project_work to service_role;
 
--- Anyone on staff can read and set work dates. (If the project visibility
--- lock is on, they also have to be on the project — added below.)
 drop policy if exists vendor_project_work_select on public.vendor_project_work;
 create policy vendor_project_work_select on public.vendor_project_work
   for select to authenticated using (public.is_active_staff());
@@ -132,8 +99,6 @@ create trigger vendor_project_work_touch
   for each row execute function public.touch_vendor_project_work();
 
 
--- Project visibility lock (supabase-project-visibility-lock.sql): if it's on,
--- the two new tables get the same "only your projects" rule.
 do $$
 begin
   if to_regprocedure('public.can_see_project(uuid)') is not null then
@@ -146,8 +111,6 @@ begin
   end if;
 end $$;
 
-
--- 3. Who marked a vendor COI exempt, and when ---------------------------------------
 
 alter table public."Companies" add column if not exists "COIExemptBy" text;
 alter table public."Companies" add column if not exists "COIExemptAt" timestamptz;
@@ -177,8 +140,6 @@ create trigger companies_stamp_coi_exempt
   for each row execute function public.stamp_coi_exempt();
 
 
--- 4. Companies."COIExpiresOn" follows the newest verified certificate -------------
-
 create or replace function public.sync_company_coi_date(p_company_id bigint)
 returns void language sql security definer set search_path = public as $$
   update public."Companies" c
@@ -203,9 +164,6 @@ create trigger vendor_cois_sync_company
   for each row execute function public.vendor_cois_after_change();
 
 
--- 5. Copy COI PDFs into vendor_cois ------------------------------------------------
-
--- Existing ones (dates blank = "dates needed").
 insert into public.vendor_cois (company_id, project_id, file_id, source, uploaded_at)
 select distinct on (bi.coi_file_id)
        bi.company_id, bp.project_id, bi.coi_file_id, 'migrated', coalesce(bi.coi_received_at, now())
@@ -223,8 +181,6 @@ select a.company_id, a.project_id, a.coi_file_id, 'migrated', coalesce(a.coi_rec
  where a.coi_file_id is not null
 on conflict do nothing;
 
--- New ones, whenever a COI PDF is set on a bid invite or an assignment
--- (vendor portal upload, staff upload). The vendor portal fills the dates in.
 create or replace function public.capture_vendor_coi()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare v_project uuid;
@@ -255,9 +211,7 @@ create trigger vendor_project_assignments_capture_coi
   for each row execute function public.capture_vendor_coi();
 
 
--- 6. Saved report PDFs ---------------------------------------------------------------
-
-alter table public.generated_reports add column if not exists file_path text;   -- in the generated-reports bucket
+alter table public.generated_reports add column if not exists file_path text;
 
 insert into storage.buckets (id, name, public)
 select 'generated-reports', 'generated-reports', false
@@ -270,17 +224,3 @@ drop policy if exists generated_reports_bucket_insert on storage.objects;
 create policy generated_reports_bucket_insert on storage.objects
   for insert to authenticated with check (bucket_id = 'generated-reports' and public.is_active_staff());
 
-
--- Sanity checks -----------------------------------------------------------------------
---   select status, count(*), count(gl_expires_on) as with_dates from public.vendor_cois group by 1;
---   select count(*) from public.vendor_project_work;    -- 0 at first
-
--- UNDO (removes everything above; certificates copied into vendor_cois go too) ---------
--- drop trigger if exists bid_invites_capture_coi on public.bid_invites;
--- drop trigger if exists vendor_project_assignments_capture_coi on public.vendor_project_assignments;
--- drop trigger if exists project_files_protect_cois on public.project_files;
--- drop trigger if exists companies_stamp_coi_exempt on public."Companies";
--- drop table if exists public.vendor_cois;
--- drop table if exists public.vendor_project_work;
--- drop function if exists public.capture_vendor_coi(), public.protect_coi_files(), public.stamp_coi_exempt(),
---   public.vendor_cois_after_change(), public.sync_company_coi_date(bigint), public.touch_vendor_project_work();

@@ -1,24 +1,8 @@
-/* ===========================
-   ACCOUNT SETTINGS — pages/account-settings.html (Coleby, 2026-12-04)
-
-   Profile (photo, name, job title, phone), which notifications push to
-   your phone (+ quiet hours), calendar reminders, signed-in devices and
-   your start page. Everything saves on change.
-
-   Database: sql/supabase-account-settings.sql
-     staff_users.job_title / phone / avatar_path   via update_my_profile(), set_my_avatar()
-     account_settings                              push_off, quiet hours, start_page, new_signin_alert
-     my_sessions(), sign_out_my_session(), sign_out_my_other_sessions()
-   Calendar reminders reuse calendar_settings.default_reminders (same as
-   Calendar settings). push-send reads account_settings before pushing.
-=========================== */
 (function () {
     const $ = (sel, root = document) => root.querySelector(sel);
     const sb = () => window.supabaseClient;
     const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-    // Kinds of notifications you can keep off your phone. The bell always gets them.
-    // Keep the keys in step with pushKind() in supabase/functions/push-send/index.ts.
     const PUSH_KINDS = [
         ["calendar", "Calendar invites", "Someone invites you to an event or changes one you're on."],
         ["reminders", "Event reminders", "Before your events, at the times you picked."],
@@ -33,8 +17,6 @@
     const DEFAULTS = { push_off: [], quiet_on: false, quiet_start: "21:00", quiet_end: "07:00", start_page: "dashboard", new_signin_alert: true };
 
     const state = { me: null, extra: {}, settings: { ...DEFAULTS }, cal: null, linked: 0, sessions: [], setupMissing: false, sessionsMissing: false };
-
-    /* ---------- loading ---------- */
 
     async function waitForProfile() {
         for (let i = 0; i < 50; i++) {
@@ -65,8 +47,6 @@
         state.sessions = sessions.data || [];
         render();
     }
-
-    /* ---------- helpers ---------- */
 
     function initials(name) {
         const w = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -107,8 +87,6 @@
     const PHONE_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>';
     const COMPUTER_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M1 20h22"/></svg>';
     const CAMERA_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
-
-    /* ---------- render ---------- */
 
     function avatarHtml() {
         const url = photoUrl();
@@ -240,8 +218,6 @@
         wire();
     }
 
-    /* ---------- saving ---------- */
-
     async function saveSettings(patch) {
         Object.assign(state.settings, patch);
         const { error } = await sb().from("account_settings").upsert({ staff_id: state.me.id, ...patch, updated_at: new Date().toISOString() }, { onConflict: "staff_id" });
@@ -257,7 +233,7 @@
         const { error } = await sb().rpc("update_my_profile", { p_full_name: name, p_job_title: title, p_phone: phone });
         if (error) { console.error("update_my_profile failed:", error); saved(error.message || "Couldn't save your profile.", true); return; }
         state.me.full_name = name; state.extra.job_title = title || null; state.extra.phone = phone || null;
-        try { localStorage.setItem("staffProfile", JSON.stringify(state.me)); } catch (_) { /* fine */ }
+        try { localStorage.setItem("staffProfile", JSON.stringify(state.me)); } catch (_) {  }
         const head = document.getElementById("headerUserName"); if (head) head.textContent = name;
         const tile = document.getElementById("brandInitials"); if (tile) tile.textContent = initials(name);
         if (!state.extra.avatar_path) { const av = $("#acctAvatar > span"); if (av) av.textContent = initials(name); }
@@ -329,8 +305,6 @@
         refreshSessions(`Signed out ${data || 0} other device${data === 1 ? "" : "s"}. They go to the login page the next time they open the portal.`);
     }
 
-    /* ---------- profile picture ---------- */
-
     const crop = { img: null, scale: 1, base: 1, x: 0, y: 0, size: 280, url: "" };
 
     function openCrop(file) {
@@ -365,7 +339,7 @@
 
     function zoomTo(z) {
         const S = crop.size, old = crop.scale, next = crop.base * z;
-        const cx = (S / 2 - crop.x) / old, cy = (S / 2 - crop.y) / old; // keep the middle where it is
+        const cx = (S / 2 - crop.x) / old, cy = (S / 2 - crop.y) / old;
         crop.scale = next; crop.x = S / 2 - cx * next; crop.y = S / 2 - cy * next;
         placeCrop();
     }

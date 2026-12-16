@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -17,19 +16,12 @@
 
     <link rel="stylesheet" href="/css/styles.css">
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body class="changelog-page">
 
-<!-- Get the App: plain page like Release Notes (no header/sidebar), linked
-     from the sidebar footer on every page. Opens on the guide for the
-     device you're on; the tabs switch to the others. The Install button
-     uses the browser's one-click install where it exists (Edge/Chrome on
-     Windows, Mac and Android — js/install-app.js); iPhone gets Apple's
-     Share → Add to Home Screen guide. -->
 <a href="/pages/dashboard.html" class="auth-button changelog-back">&larr; Back to Dashboard</a>
 
 <main class="changelog-main getapp-main">
@@ -57,7 +49,6 @@
         <button type="button" role="tab" class="getapp-tab" data-device="android">Android</button>
     </div>
 
-    <!-- Windows -->
     <section class="getapp-guide" data-device="windows" role="tabpanel" hidden>
         <h2>Microsoft Edge</h2>
         <ol class="getapp-steps">
@@ -80,7 +71,6 @@
         </ul>
     </section>
 
-    <!-- Mac -->
     <section class="getapp-guide" data-device="mac" role="tabpanel" hidden>
         <h2>Safari</h2>
         <ol class="getapp-steps">
@@ -103,7 +93,6 @@
         </ul>
     </section>
 
-    <!-- iPhone & iPad (iPad uses the same steps) -->
     <section class="getapp-guide" data-device="iphone" role="tabpanel" hidden>
         <h2>Safari</h2>
         <ol class="getapp-steps">
@@ -121,7 +110,6 @@
         </ul>
     </section>
 
-    <!-- Android -->
     <section class="getapp-guide" data-device="android" role="tabpanel" hidden>
         <h2>Google Chrome</h2>
         <ol class="getapp-steps">
@@ -144,7 +132,6 @@
 (function () {
     "use strict";
 
-    // Which device are we on? (iPad on iPadOS reports as a Mac with touch.)
     var ua = navigator.userAgent || "";
     var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     var device = isIOS ? "iphone"
@@ -170,7 +157,6 @@
     });
     show(device);
 
-    // Status box: already installed / one-click install / follow the steps.
     var title = document.getElementById("getAppStatusTitle");
     var body = document.getElementById("getAppStatusBody");
     var isFirefox = /Firefox\//.test(ua);

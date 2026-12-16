@@ -1,20 +1,3 @@
--- ============================================================================
--- Your own calendars (Coleby, 2026-11-30) — pages/calendar.html
---
--- Create › Calendar makes a new calendar (name + color) that shows on the
--- left under "My calendars". New / edited events pick which calendar they go
--- on. Calendars are private to the person who made them.
---
---   1. staff_calendars: one row per calendar (only you see / change yours).
---   2. my_calendar_events.calendar_id: which calendar an event is on.
---      Empty = the built-in "My events". Deleting a calendar moves its
---      events back to "My events".
---
--- Run after supabase-my-calendar-setup.sql and supabase-staff-calendar-setup.sql.
--- Then redeploy: supabase functions deploy staff-calendar
--- Safe to re-run.
--- ============================================================================
-
 create table if not exists public.staff_calendars (
   id uuid primary key default gen_random_uuid(),
   staff_id uuid not null default public.current_staff_id() references public.staff_users(id) on delete cascade,
@@ -39,7 +22,6 @@ alter table public.my_calendar_events
   add column if not exists calendar_id uuid references public.staff_calendars(id) on delete set null;
 create index if not exists my_calendar_events_calendar_idx on public.my_calendar_events (calendar_id);
 
--- Sanity check: should return the table and the new column.
 select 'staff_calendars' as what, count(*) as rows from public.staff_calendars
 union all
 select 'my_calendar_events.calendar_id', count(*) from information_schema.columns

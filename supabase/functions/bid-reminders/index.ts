@@ -1,18 +1,3 @@
-// Bid Invites — automatic reminders, run once a day by pg_cron (see
-// sql/supabase-bid-invites-cron-setup.sql), same setup as the COI reminders.
-//
-//   - No response: 3+ days after the invite went out and the vendor hasn't
-//     said whether they're bidding → one reminder (only if the package has
-//     "Remind if no response in 3 days" on).
-//   - Due tomorrow: the day before bids are due, to everyone who hasn't
-//     submitted a bid or said they're not bidding (only if "Remind 1 day
-//     before bids are due" is on).
-//
-// Each reminder is only ever sent once per vendor.
-//
-// Deploy:  supabase functions deploy bid-reminders
-// Only the service role may call it (the daily job does).
-
 import { BUSINESS_TZ, SERVICE_ROLE_KEY, businessDate, json, pause, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { packageForEmail, renderBidEmail } from "../_shared/bid-email.ts";
 import { normalizeEmail } from "../_shared/vendor-common.ts";
@@ -41,9 +26,6 @@ function addDays(isoDate: string, days: number): string {
 }
 
 Deno.serve(async (req: Request) => {
-  // Only the service role key is accepted — either the exact key this
-  // function runs with, or a service_role JWT (whose signature the platform
-  // has already checked, since this is deployed with JWT verification on).
   const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   const isServiceKey = (SERVICE_ROLE_KEY && bearer === SERVICE_ROLE_KEY) || callerRole(req) === "service_role";
   if (!isServiceKey) return json({ ok: false, error: "Not allowed" }, 401);

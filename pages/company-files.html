@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -144,7 +142,6 @@
 
 
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -444,8 +441,6 @@
 
     <div id="cfBody" style="display:none;">
 
-        <!-- Same two ways to browse as Project Files: List (tree + files) and
-             Folders (blue folder tiles). One file panel, moved between them. -->
         <div class="all-files-topbar">
             <div class="all-files-view-toggle" id="cfViewToggle" role="group" aria-label="View">
                 <button type="button" class="all-files-view-toggle-btn is-active" data-view="list">List</button>
@@ -516,7 +511,6 @@
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
 <script src="/js/company-files.js"></script>
-<!-- Name, initials, workgroup pill and sidebar items for this page (2026-12-04: was missing here). -->
 <script>
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {

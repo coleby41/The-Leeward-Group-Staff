@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -17,16 +16,11 @@
 
     <link rel="stylesheet" href="/css/styles.css">
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body class="changelog-page">
-
-<!-- Accounts & accounting guide (2026-12-01). Help center article, same layout as
-     bids-help.html (built by the help-center generator). Covers project-accounts.html (vendors, COIs, work dates, coverage report, utility accounts) and project-accounting.html (invoices, draws, budget).
-     Colors and callouts: .bg-* / .hc-* in css/styles.css. -->
 
 <main class="changelog-main bl-guide bg-guide hc-full">
     <div class="hm-head">
@@ -104,7 +98,6 @@
 
 <script src="/js/help-buddies.js"></script>
 <script>
-// "Back" returns to the page this guide is about (with ?id=<project> for project pages).
 (function () {
     var id = new URLSearchParams(window.location.search).get("id");
     var back = document.getElementById("blHelpBack");

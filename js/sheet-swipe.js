@@ -1,32 +1,8 @@
-/* ===========================
-   SWIPE DOWN TO CLOSE (phones only)
-
-   On phones every popup is a bottom sheet, so it closes the native way:
-   drag it down and let go. The X / Close / Cancel-in-the-header buttons
-   are hidden on phones (styles.css, "Phone: swipe-down sheets") — they're
-   still in the page, and this script clicks the hidden one when a sheet
-   is swiped away, so each page's own close logic (resetting forms,
-   stopping the camera, etc.) still runs exactly as before.
-
-   Covers:
-     - every .popup-overlay > .popup
-     - the photo sheet (project-photos.js), the invoice sheet
-       (project-invoices.js) and the invoice search sheet
-       (project-accounting.js)
-   The "More" sheet (mobile-app.js) already has its own drag-to-close.
-
-   A drag only starts when the sheet is scrolled to the top and the finger
-   moves mostly downward, so scrolling inside a sheet, horizontal tables,
-   inputs and signature canvases keep working normally. If a sheet can't
-   be closed right now (no close control, a disabled one, mid-upload, or
-   data-no-swipe on the sheet/overlay) it just springs back.
-=========================== */
 (function () {
     "use strict";
 
     const phone = window.matchMedia("(max-width: 768px)");
 
-    // Close buttons inside .popup (same list styles.css hides on phones).
     const POPUP_CLOSE = ".sheet-close, .file-preview-close-btn, .pav-close-btn, .permission-editor-close, button[aria-label^='Close']";
 
     const SHEETS = [
@@ -45,7 +21,7 @@
 
     const NO_DRAG = "input, textarea, select, canvas, [contenteditable], [data-no-swipe]";
 
-    let drag = null; // { sheet, info, startX, startY, dy, lastY, lastT, v, active }
+    let drag = null;
 
     function findSheet(target) {
         for (const info of SHEETS) {
@@ -55,8 +31,6 @@
         return null;
     }
 
-    // True if the finger is inside something that's scrolled down (so a
-    // downward drag should scroll it back up, not move the sheet).
     function insideScrolled(el, sheet) {
         for (let n = el; n; n = n.parentElement) {
             if (n.scrollTop > 0) {
@@ -70,8 +44,6 @@
 
     function closeControl(sheet, info) {
         let btn = sheet.querySelector(info.close);
-        // Popups with no X: fall back to a plain "Cancel" (never anything
-        // that saves/deletes).
         if (!btn && info.close === POPUP_CLOSE) {
             btn = [...sheet.querySelectorAll("button")].find(b => b.textContent.trim().toLowerCase() === "cancel") || null;
         }
@@ -82,7 +54,6 @@
         if (sheet.closest("[data-no-swipe]") || sheet.classList.contains("is-uploading")) return false;
         const btn = closeControl(sheet, info);
         if (btn) return !btn.disabled;
-        // No button: only the backdrop-tap handler can close it (popups only).
         return info.close === POPUP_CLOSE;
     }
 
@@ -107,8 +78,8 @@
         setTimeout(() => {
             const btn = closeControl(sheet, info);
             if (btn) btn.click();
-            else sheet.parentElement.dispatchEvent(new MouseEvent("click", { bubbles: true })); // backdrop tap
-            if (info.isOpen(sheet)) springBack(sheet); // page refused to close it
+            else sheet.parentElement.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            if (info.isOpen(sheet)) springBack(sheet);
             else clearStyles(sheet);
         }, 200);
     }
@@ -132,12 +103,11 @@
 
         if (!drag.active) {
             if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-            // Up or sideways: not ours, let it scroll.
             if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) { drag = null; return; }
             drag.active = true;
         }
 
-        e.preventDefault(); // stop the page/sheet rubber-banding under the finger
+        e.preventDefault();
         const dt = Math.max(1, e.timeStamp - drag.lastT);
         drag.v = (t.clientY - drag.lastY) / dt;
         drag.lastY = t.clientY;

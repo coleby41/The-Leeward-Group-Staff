@@ -1,48 +1,13 @@
-/* ===========================
-   FORM BUILDER
-   Requires: window.supabaseClient (supabase-auth.js), pdfMake (form PDF
-   generation), notifications.js (for the "view it here" link convention).
-
-   Lets IT / Super Admin / Office (or whoever created a given form) build
-   custom forms right in the app; any signed-in staff member can fill one
-   out. Submitting generates a PDF (pdfMake, same library/pattern as the
-   vendor report generator in companies.js), uploads it to a private bucket,
-   and sends the submitter a notification with a link back to view it.
-
-   Known limitation: editing a form's fields after people have already
-   submitted doesn't retroactively update old submissions — each submission
-   snapshots its own answers keyed by field id at the time it was filled
-   out. If a field is later removed, that submission's PDF/record still has
-   the original answer; the Responses list just labels it by its old id.
-=========================== */
-
 const FORM_TEMPLATES_TABLE = "form_templates";
 const FORM_SUBMISSIONS_TABLE = "form_submissions";
 const FORM_SUBMISSIONS_BUCKET = "form-submissions";
 const FORM_TEMPLATE_SOURCES_BUCKET = "form-template-sources";
 
-// Session freshness gate for this file's higher-stakes writes (submitting a
-// form, deleting one). supabase-js's own background auto-refresh runs on a
-// timer that browsers throttle heavily for a backgrounded/idle tab, so on a
-// long-lived page — someone spends 20 minutes filling out a form, or leaves
-// the tab open — the in-memory access token can sit quietly expired well
-// before that timer ever fires, and the very first write after that goes out
-// with a stale/missing token. Different Supabase services react differently
-// to that: a plain REST call (e.g. deleting a form) gets a flat 401 from
-// Supabase Auth's own JWT check; a storage/table write whose bearer token
-// silently dropped out gets treated as anonymous and blocked by RLS instead,
-// which surfaces as "new row violates row-level security policy" — a
-// confusing, data-sounding error for what's really just a stale login.
-// Calling this right before a write forces a check (and refresh, if needed)
-// so the request that follows carries a genuinely current token, instead of
-// finding out only after the write already failed.
 async function ensureFreshSupabaseSession() {
     try {
         const { data, error } = await window.supabaseClient.auth.getSession();
         if (error || !data?.session) return false;
 
-        // expires_at is unix seconds; refresh proactively inside the last
-        // minute rather than waiting to actually hit the wall.
         const expiresAt = data.session.expires_at;
         const isStaleOrExpiring = !expiresAt || (expiresAt * 1000) < (Date.now() + 60000);
         if (!isStaleOrExpiring) return true;
@@ -55,10 +20,6 @@ async function ensureFreshSupabaseSession() {
     }
 }
 
-// True when a caught error looks like the request went out without a valid
-// session (see ensureFreshSupabaseSession above) rather than an actual data
-// problem — so the person gets told to sign back in instead of a generic
-// "try again" that will just fail the exact same way every time.
 function isAuthSessionError(error) {
     const status = error?.status ?? error?.statusCode;
     const message = String(error?.message || "");
@@ -69,8 +30,6 @@ function isAuthSessionError(error) {
 
 const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please refresh the page and sign in again.";
 
-// Legacy (pre-PDF) field types — still used to edit older forms that were
-// built the manual way (record.pdf_path is null).
 const FORM_FIELD_TYPES = [
     { value: "short_text", label: "Short text" },
     { value: "paragraph", label: "Paragraph text" },
@@ -84,8 +43,6 @@ const FORM_FIELD_TYPES = [
 
 const FORM_FIELD_TYPES_WITH_OPTIONS = ["dropdown", "checkboxes", "radio"];
 
-// PDF-based field types — placed by click-dragging directly on the uploaded
-// source PDF. New forms are always built this way.
 const PDF_FIELD_TYPES = [
     { value: "text", label: "Text" },
     { value: "number", label: "Number" },
@@ -98,48 +55,36 @@ const PDF_FIELD_TYPES = [
 const PDF_RENDER_SCALE = 1.4;
 
 let formRecords = [];
-let editingFormRecord = null;   // the form_templates row being edited, or null for a new form
-let editingFields = [];         // working copy of the fields array while the builder modal is open
-let fillFormRecord = null;      // the form currently open in the fill-out modal
-let editingSubmission = null;   // the form_submissions row being edited via the fill-out modal, or null when filling a brand-new response
-let responsesFormRecord = null; // the form currently open in the Responses modal
-let responsesCurrentSubmissions = []; // the Responses modal's currently-loaded rows, for "Download All"
-let submissionPendingDelete = null; // { record, submission } queued up in the delete-confirm popup, or null
-let pendingSubmission = null;   // validated answers/blob-inputs waiting on a file name from the "Name this file" popup, between handleSubmitFillForm() and handleConfirmSubmissionFileName()
-let previewingSubmission = null; // the form_submissions row currently shown in the PDF preview modal, so its Download button knows what to fetch
+let editingFormRecord = null;
+let editingFields = [];
+let fillFormRecord = null;
+let editingSubmission = null;
+let responsesFormRecord = null;
+let responsesCurrentSubmissions = [];
+let submissionPendingDelete = null;
+let pendingSubmission = null;
+let previewingSubmission = null;
 
-// All Files project-filing state (see project-files.html for the other
-// side of this). Both nullable/empty by default — every existing form
-// keeps working exactly as before unless a template sets a folder mapping.
-let projectIdFromUrl = null;      // ?project=<id> — set when we got here from a project's All Files page
-let templateIdFromUrl = null;     // ?template=<id> — auto-opens that template's fill modal on load
-let projectsForPicker = [];       // [{id, name}] the current user is a member of, loaded lazily for the name-submission-file project <select>
+let projectIdFromUrl = null;
+let templateIdFromUrl = null;
+let projectsForPicker = [];
 let projectsForPickerLoaded = false;
 
-// PDF builder state (form-template.html "New Form" / editing a PDF-based form)
-let pdfBuilderDoc = null;         // pdf.js PDFDocumentProxy currently loaded in the builder
-let pdfBuilderBytes = null;       // ArrayBuffer copy of that PDF, kept for upload (pdf.js consumes its own copy)
-let pdfBuilderIsNewUpload = false; // true if pdfBuilderBytes came from a file picked this session (vs. an existing form's stored PDF)
+let pdfBuilderDoc = null;
+let pdfBuilderBytes = null;
+let pdfBuilderIsNewUpload = false;
 let pdfBuilderPageCount = 0;
-let pdfPopoverState = null;       // { pageIndex, overlay, x, y, width, height, fieldId } for the field currently being added/edited
+let pdfPopoverState = null;
 
-// PDF fill-out state (form-template.html fill-out modal)
-let fillPdfDoc = null; // pdf.js PDFDocumentProxy currently loaded in the fill-out modal
+let fillPdfDoc = null;
 
-// Per-submission PDF attachments (only shown when fillFormRecord.allow_attachments
-// is on). Each entry is { id, name, file, path }: a newly-added attachment
-// has `file` (a File, not yet uploaded) and `path: null`; an existing
-// attachment loaded from an in-progress edit has `path` (already in
-// storage) and `file: null`. Order in this array is the merge order.
 let fillFormAttachments = [];
-let fillFormAttachmentDragId = null; // id of the attachment row currently being dragged, between dragstart and drop
+let fillFormAttachmentDragId = null;
 
 if (window.pdfjsLib) {
     pdfjsLib.GlobalWorkerOptions.workerSrc =
         "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
 }
-
-/* ---------- helpers ---------- */
 
 function formEscapeHtml(str) {
     const d = document.createElement("div");
@@ -168,16 +113,12 @@ function formsCan(permissionKey) {
 
 async function applyFormPermissionsToUI() {
     if (window.Permissions) {
-        try { await window.Permissions.initPermissions(); } catch { /* hasPermission() fails open regardless */ }
+        try { await window.Permissions.initPermissions(); } catch {  }
     }
     const newFormBtn = document.getElementById("newFormBtn");
     if (newFormBtn) newFormBtn.style.display = formsCan("forms.create_template") ? "inline-flex" : "none";
 }
 
-// Whoever created a specific form can also edit it or manage its responses,
-// even if they don't hold the general workgroup permission (e.g. their group
-// changed later) -- same fallback the old canManageThisForm() had, just
-// split across the two permissions it used to bundle together.
 function canEditThisForm(record) {
     if (formsCan("forms.edit_any_template")) return true;
     const myId = getFormStaffId();
@@ -190,23 +131,12 @@ function canManageResponsesForThisForm(record) {
     return Boolean(myId && record && record.created_by && String(record.created_by) === String(myId));
 }
 
-// Deleting wasn't previously its own gate at all -- it was reachable any
-// time the edit modal was (i.e. whenever canManageThisForm() was true), so
-// this keeps that same reach (group permission OR creator) now that
-// forms.delete_template is a distinct, separately-toggleable permission.
 function canDeleteThisForm(record) {
     if (formsCan("forms.delete_template")) return true;
     const myId = getFormStaffId();
     return Boolean(myId && record && record.created_by && String(record.created_by) === String(myId));
 }
 
-/* ---------- All Files folder mapping (form_templates.default_category/subfolder/project_id) ---------- */
-
-// Populates the category select once, the subfolder select for whichever
-// category is currently chosen, and the project-lock select (disabled until
-// a category is picked, same as subfolder). Called on modal open and again
-// whenever the category select changes; async because the project list is
-// loaded lazily, same as the fill-out project picker.
 async function renderFileFolderPicker(selectedCategory, selectedSubfolder, selectedProjectId) {
     const categorySelect = document.getElementById("formFileCategorySelect");
     const subfolderSelect = document.getElementById("formFileSubfolderSelect");
@@ -241,11 +171,6 @@ function renderFileSubfolderOptions(categoryKey, selectedSubfolder) {
     subfolderSelect.value = selectedSubfolder || "";
 }
 
-// Lets the form's creator optionally lock the form to one specific project
-// (skips the project picker at fill-out time — see the priority chain in
-// openNameSubmissionFileModal/handleConfirmSubmissionFileName). Only
-// meaningful once a category is chosen; disabled and reset otherwise, same
-// pattern as the subfolder select.
 async function renderFileProjectLockOptions(categoryKey, selectedProjectId) {
     const projectSelect = document.getElementById("formFileProjectSelect");
     if (!projectSelect) return;
@@ -265,13 +190,6 @@ async function renderFileProjectLockOptions(categoryKey, selectedProjectId) {
     projectSelect.value = selectedProjectId || "";
 }
 
-// Reads the category/subfolder/project selects back into a
-// {default_category, default_subfolder, default_project_id} payload — all
-// null if "No filing" is chosen. Returns `false` (and sets an error
-// message) if a category was chosen but no subfolder, since a partial
-// mapping can't file anything. default_project_id is only ever non-null
-// alongside a real category/subfolder — the select is disabled (and its
-// value ignored) whenever category is blank.
 function readFileFolderPickerValue(messageEl) {
     const categorySelect = document.getElementById("formFileCategorySelect");
     const subfolderSelect = document.getElementById("formFileSubfolderSelect");
@@ -321,14 +239,9 @@ function showFormPageMessage(text, type) {
     el.className = `workbook-page-message ${type || ""}`;
     el.style.display = "block";
     if (type === "success") setTimeout(() => { el.style.display = "none"; }, 4000);
-    if (type === "success") window.showToast?.(text); // shared bottom-right popup (js/toast.js)
+    if (type === "success") window.showToast?.(text);
 }
 
-/* ---------- projects (for the name-submission-file project picker) ---------- */
-
-// Loaded lazily (first time a project-mapped form is filled without a
-// ?project= param) rather than on every page load, since most visits to
-// form-template.html never touch a project-mapped form at all.
 async function loadProjectsForPicker() {
     if (projectsForPickerLoaded || !window.supabaseClient) return projectsForPicker;
     const PROJECTS_READ_VIEW = (window.ProjectFields && window.ProjectFields.PROJECTS_READ_VIEW) || "projects_overview";
@@ -347,8 +260,6 @@ async function loadProjectsForPicker() {
     projectsForPickerLoaded = true;
     return projectsForPicker;
 }
-
-/* ---------- loading + rendering the grid ---------- */
 
 async function loadFormTemplates() {
     const loadingEl = document.getElementById("formLoadingState");
@@ -472,8 +383,6 @@ function removeFormCardFromDom(id) {
     }
 }
 
-/* ---------- builder modal: field editor ---------- */
-
 function renderFieldEditorList() {
     const list = document.getElementById("formFieldsList");
     if (!list) return;
@@ -576,8 +485,6 @@ function addFieldOfType(type) {
     renderFieldEditorList();
 }
 
-/* ---------- PDF builder: upload + render + place fields ---------- */
-
 async function handlePdfFileSelected(event) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -596,7 +503,7 @@ async function handlePdfFileSelected(event) {
         console.error("Failed to read PDF file:", error);
         if (messageEl) { messageEl.textContent = "Couldn't read that PDF. Please try a different file."; messageEl.className = "auth-message error"; }
     } finally {
-        event.target.value = ""; // allow re-selecting the same file later
+        event.target.value = "";
     }
 }
 
@@ -609,8 +516,6 @@ async function loadPdfIntoBuilder(arrayBuffer, isNewUpload) {
     }
 
     try {
-        // pdf.js takes ownership of the buffer it's given, so keep our own
-        // independent copy around for uploading to storage later.
         pdfBuilderBytes = arrayBuffer.slice(0);
         pdfBuilderIsNewUpload = isNewUpload;
 
@@ -618,9 +523,6 @@ async function loadPdfIntoBuilder(arrayBuffer, isNewUpload) {
         pdfBuilderPageCount = pdfBuilderDoc.numPages;
 
         if (isNewUpload) {
-            // A freshly uploaded PDF replaces whatever fields were placed
-            // against the previous document (their coordinates wouldn't
-            // line up with a different layout).
             editingFields = [];
         }
 
@@ -667,10 +569,6 @@ async function renderPdfBuilderPages() {
 
         const pageWrap = document.createElement("div");
         pageWrap.className = "pdf-page";
-        // Only width is set inline — height is left to flow from the canvas
-        // (which preserves its own aspect ratio via CSS), so the whole page
-        // scales down responsively if the popup is narrower than the PDF's
-        // native render width (see .pdf-page / .pdf-page-canvas in styles.css).
         pageWrap.style.width = `${viewport.width}px`;
 
         const canvas = document.createElement("canvas");
@@ -692,10 +590,9 @@ async function renderPdfBuilderPages() {
     }
 }
 
-// Click-and-drag on a page's overlay to draw a new field box.
 function wireBuilderPageDrawing(overlay, pageIndex) {
     overlay.addEventListener("pointerdown", (e) => {
-        if (e.target !== overlay) return; // let clicks on existing boxes open the edit popover instead
+        if (e.target !== overlay) return;
         e.preventDefault();
 
         const rect = overlay.getBoundingClientRect();
@@ -733,7 +630,7 @@ function wireBuilderPageDrawing(overlay, pageIndex) {
             const height = parseFloat(dragBox.style.height);
             dragBox.remove();
 
-            if (width < 12 || height < 10) return; // too small — treat as an accidental click
+            if (width < 12 || height < 10) return;
 
             openPdfFieldPopover(
                 {
@@ -873,13 +770,7 @@ function handlePdfFieldDelete() {
     closePdfFieldPopover();
 }
 
-/* ---------- builder modal: open/close/save/delete ---------- */
-
 async function openFormBuilderModal(record) {
-    // Defense in depth -- the entry points (newFormBtn, each card's edit
-    // button) are already hidden when the relevant permission is missing,
-    // so this silently no-ops rather than trying to show an error against a
-    // modal that isn't open yet.
     if (!(record ? canEditThisForm(record) : formsCan("forms.create_template"))) return;
 
     editingFormRecord = record || null;
@@ -907,17 +798,12 @@ async function openFormBuilderModal(record) {
 
     if (messageEl) { messageEl.textContent = ""; messageEl.className = "auth-message"; }
 
-    // Older forms built the manual way (no pdf_path) keep editing through
-    // the legacy field list. Everything else — new forms, and existing
-    // PDF-based forms — uses the PDF builder.
     const isLegacyEdit = Boolean(record && !record.pdf_path);
 
     if (legacySection) legacySection.style.display = isLegacyEdit ? "flex" : "none";
     if (pdfSection) pdfSection.style.display = isLegacyEdit ? "none" : "block";
     popupEl?.classList.toggle("form-builder-popup--pdf", !isLegacyEdit);
 
-    // Reset the PDF upload UI to its empty state; loadExistingPdfIntoBuilder
-    // (below) repopulates it if this form already has a source PDF.
     const uploadPrompt = document.getElementById("formPdfUploadPrompt");
     const workspace = document.getElementById("formPdfWorkspace");
     const pagesContainer = document.getElementById("formPdfPagesContainer");
@@ -1144,9 +1030,6 @@ async function savePdfForm(title, description, messageEl) {
     }
 }
 
-// Typing the form's own title to confirm (same pattern used for project
-// deletion) -- cheap insurance against a one-click delete landing on the
-// wrong form, which is otherwise unrecoverable.
 function deleteFormConfirmNameMatches() {
     const expected = (editingFormRecord && editingFormRecord.title) || "";
     const typed = document.getElementById("deleteFormConfirmNameInput").value;
@@ -1219,8 +1102,6 @@ async function confirmDeleteForm() {
     }
 }
 
-/* ---------- fill-out modal ---------- */
-
 function renderFillField(field) {
     const isRequired = Boolean(field.required);
     const requiredMark = isRequired ? ` <span class="form-required-mark">*</span>` : "";
@@ -1286,7 +1167,6 @@ function renderFillField(field) {
         `;
     }
 
-    // short_text and anything unrecognized fall back to a plain text input.
     return `
         <label class="auth-field" data-field-id="${field.id}">
             ${formEscapeHtml(field.label)}${requiredMark}
@@ -1296,12 +1176,6 @@ function renderFillField(field) {
 }
 
 async function openFillFormModal(record, existingSubmission) {
-    // Defense in depth -- the card's "Fill out" button is already hidden
-    // when this permission is missing, so this silently no-ops. Only guards
-    // a fresh fill-out, though: editing an existing submission also reaches
-    // this function via openEditSubmissionModal(), which is already gated
-    // by forms.manage_responses (or the same creator fallback) at the
-    // Responses modal, and shouldn't additionally require forms.fill_out.
     if (!existingSubmission && !formsCan("forms.fill_out")) return;
 
     fillFormRecord = record;
@@ -1322,8 +1196,6 @@ async function openFillFormModal(record, existingSubmission) {
 
     initFillFormAttachments(record, existingSubmission);
 
-    // Phone layout: PDF-overlay forms get swapped for a "needs a bigger
-    // screen" notice below 768px (see .fill-form--pdf in styles.css).
     document.getElementById("fillForm")?.classList.toggle("fill-form--pdf", Boolean(record.pdf_path));
 
     document.getElementById("fillFormModalOverlay")?.classList.remove("hidden");
@@ -1363,13 +1235,6 @@ async function openFillFormModal(record, existingSubmission) {
     }
 }
 
-// Pre-fills the just-rendered fill-out inputs (legacy generic-question
-// inputs, or the real overlaid inputs on a PDF-based form) from a
-// previously-submitted answers object — used when editing an existing
-// response instead of starting a blank one. Dispatches a synthetic "input"
-// event on PDF text/textarea inputs so their auto-fit font-size
-// (wireAutoFitTextarea, wired at creation time against an empty value)
-// recomputes for the pre-filled text instead of staying sized for "".
 function applyExistingAnswers(record, answers) {
     if (!answers) return;
     const isPdfForm = Boolean(record.pdf_path);
@@ -1427,10 +1292,6 @@ async function renderFillPdfPages(record) {
 
         const pageWrap = document.createElement("div");
         pageWrap.className = "pdf-page";
-        // Only width is set inline — height is left to flow from the canvas
-        // (which preserves its own aspect ratio via CSS), so the whole page
-        // scales down responsively if the popup is narrower than the PDF's
-        // native render width (see .pdf-page / .pdf-page-canvas in styles.css).
         pageWrap.style.width = `${viewport.width}px`;
 
         const canvas = document.createElement("canvas");
@@ -1462,10 +1323,6 @@ function buildFillPdfFieldInput(field, viewport) {
     wrap.style.height = `${field.height * 100}%`;
     if (field.label) wrap.title = field.label;
 
-    // Pixel box size (from the fraction stored on the field + this page's
-    // rendered viewport) — used to size the auto-fit textareas below.
-    // Percentage-based CSS sizing alone isn't enough for that since it
-    // requires a layout pass to resolve; this is known immediately.
     const boxWidthPx = field.width * viewport.width;
     const boxHeightPx = field.height * viewport.height;
 
@@ -1488,8 +1345,6 @@ function buildFillPdfFieldInput(field, viewport) {
         inputEl.type = "number";
         inputEl.className = "pdf-fill-input";
     } else if (field.type === "signature") {
-        // Textarea (not input) so long typed answers can wrap instead of
-        // scrolling out of view — auto-fit shrinks the font to match.
         inputEl = document.createElement("textarea");
         inputEl.rows = 1;
         inputEl.placeholder = "Type your name";
@@ -1519,25 +1374,11 @@ function closeFillFormModal() {
     editingSubmission = null;
     fillFormAttachments = [];
 
-    // Editing a response opens on top of the Responses modal (see
-    // openEditSubmissionModal), which is only *hidden* rather than fully
-    // closed/reset for the duration — reveal it again here (refetching so a
-    // saved edit's new answers/timestamp show immediately; unchanged on
-    // Cancel) whether this close was a save, a Cancel, the ✕, or a
-    // click-outside, since all four paths route through this function.
     if (wasEditingResponse && responsesFormRecord) {
         openResponsesModal(responsesFormRecord);
     }
 }
 
-/* ---------- per-submission PDF attachments (fill-out form) ---------- */
-
-// Shows/hides the "Attach files" section and (re)seeds fillFormAttachments
-// for the form now open in the fill-out modal — called from
-// openFillFormModal(). A brand-new submission starts with an empty list;
-// editing an existing one starts from its already-saved attachments
-// (path set, file null — the raw bytes aren't re-downloaded unless the
-// person removes and re-adds one).
 function initFillFormAttachments(record, existingSubmission) {
     const section = document.getElementById("fillFormAttachmentsSection");
     if (section) section.classList.toggle("hidden", !record.allow_attachments);
@@ -1628,11 +1469,6 @@ function removeFillFormAttachment(id) {
     renderFillFormAttachmentsList();
 }
 
-// Wired to #fillFormAttachmentsInput's change event. Silently skips
-// anything that isn't actually a PDF (the accept="application/pdf" filter
-// on the picker is a hint, not an enforcement — some OS file pickers let
-// people override it) rather than letting a non-PDF into the merge, where
-// PDFLib would just throw later at submit time.
 function addFillFormAttachmentFiles(fileList) {
     const messageEl = document.getElementById("fillFormAttachmentsMessage");
     const files = Array.from(fileList || []);
@@ -1652,10 +1488,6 @@ function addFillFormAttachmentFiles(fileList) {
     renderFillFormAttachmentsList();
 }
 
-// Reads an attachment's raw bytes from whichever source it currently has —
-// a fresh File (a new attachment picked this session) or an existing
-// storage path (one kept as-is while editing) — so both look the same to
-// mergeSubmissionAttachments()/PDFLib below.
 async function fetchAttachmentBytes(attachment) {
     if (attachment.file) return attachment.file.arrayBuffer();
     const { data, error } = await window.supabaseClient
@@ -1666,11 +1498,6 @@ async function fetchAttachmentBytes(attachment) {
     return data.arrayBuffer();
 }
 
-// Merges the base submission PDF with every attached PDF, in the order
-// they're arranged in the Attach files list, into one output PDF — the
-// base form's own pages first, then each attachment's pages in sequence.
-// Returns baseBlob unchanged (no-op) when there are no attachments, so
-// forms without this feature enabled see zero behavior change.
 async function mergeSubmissionAttachments(baseBlob, attachments) {
     if (!attachments.length) return baseBlob;
     if (typeof PDFLib === "undefined") throw new Error("PDF library failed to load");
@@ -1705,11 +1532,6 @@ async function mergeSubmissionAttachments(baseBlob, attachments) {
     return new Blob([finalBytes], { type: "application/pdf" });
 }
 
-// Uploads the raw bytes of any newly-added attachment (attachment.file set)
-// to storage so it can be re-fetched and re-merged on a future edit, and
-// returns the final ordered [{name, path}] metadata to save on the
-// submission row. Attachments already in storage (attachment.path set,
-// kept as-is) pass through unchanged.
 async function persistFillFormAttachments(formId, submissionId, attachments) {
     const metadata = [];
     for (let i = 0; i < attachments.length; i++) {
@@ -1730,10 +1552,6 @@ async function persistFillFormAttachments(formId, submissionId, attachments) {
     return metadata;
 }
 
-// After a save, removes from storage any attachment that was on the
-// submission before this edit but isn't in the final saved list — i.e.
-// something the person removed this pass. Best-effort: logs and moves on
-// rather than failing the save over a cleanup step.
 async function cleanupDetachedAttachments(previousAttachments, currentAttachments) {
     const keptPaths = new Set(currentAttachments.map(a => a.path));
     const removedPaths = (previousAttachments || []).map(a => a.path).filter(p => p && !keptPaths.has(p));
@@ -1743,8 +1561,6 @@ async function cleanupDetachedAttachments(previousAttachments, currentAttachment
     if (error) console.error("Failed to remove detached attachment(s) from storage:", error);
 }
 
-// Reads the currently-rendered fill-out inputs back into { fieldId: value }.
-// Returns { ok: false, missingLabel } if a required field was left blank.
 function collectFillAnswers(record) {
     const container = document.getElementById("fillFormFieldsContainer");
     const answers = {};
@@ -1774,8 +1590,6 @@ function collectFillAnswers(record) {
     return { ok: true, answers };
 }
 
-// Same contract as collectFillAnswers, but reads the overlaid real inputs
-// used for PDF-based forms instead of the generic-question inputs.
 function collectFillPdfAnswers(record) {
     const container = document.getElementById("fillFormPdfContainer");
     const answers = {};
@@ -1833,18 +1647,6 @@ function buildSubmissionPdfDocDefinition(record, answers, footerText) {
     };
 }
 
-/* ===========================================================
-   TEXT AUTO-FIT — shared by the live fill-out textareas (below) and the
-   final generated PDF (buildPdfSubmissionBlob). Same greedy-wrap-then-
-   shrink algorithm in both places; only how text width gets *measured*
-   differs (canvas 2D for the live DOM view, pdf-lib's font metrics for
-   the PDF), since a passed-in measureFn is all wrapTextGreedy needs.
-=========================================================== */
-
-// Greedy word-wrap: packs words onto a line until the next word would
-// push it past maxWidth, then starts a new line. A single word wider than
-// maxWidth on its own (long email, URL, etc.) gets hard-broken character
-// by character so it still wraps instead of overflowing sideways.
 function wrapTextGreedy(text, maxWidth, measureFn, fontSize) {
     const words = String(text).split(/\s+/).filter(Boolean);
     if (!words.length) return [""];
@@ -1884,11 +1686,6 @@ function wrapTextGreedy(text, maxWidth, measureFn, fontSize) {
     return lines.length ? lines : [""];
 }
 
-// Shrinks fontSize from maxFontSize down to minFontSize (half-point steps)
-// looking for the largest size whose wrapped lines fit within maxHeight.
-// If even minFontSize doesn't fit everything, truncates to however many
-// lines DO fit and ellipsizes the last one — so an answer that's just too
-// long for its box gets cut off cleanly instead of spilling out of it.
 function computeAutoFitText({ text, maxWidth, maxHeight, maxFontSize, minFontSize, lineHeightRatio, measureFn }) {
     const safeMaxWidth = Math.max(maxWidth, 4);
     const safeMaxHeight = Math.max(maxHeight, lineHeightRatio * minFontSize);
@@ -1918,8 +1715,6 @@ function computeAutoFitText({ text, maxWidth, maxHeight, maxFontSize, minFontSiz
     return { fontSize: size, lines: kept, truncated: true };
 }
 
-// Offscreen canvas reused for every live-preview measurement — cheaper
-// than creating one per field/keystroke.
 const autoFitMeasureCtx = document.createElement("canvas").getContext("2d");
 const AUTO_FIT_TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const AUTO_FIT_SIGNATURE_FONT_FAMILY = '"Brush Script MT", cursive';
@@ -1929,8 +1724,6 @@ function measureDomTextWidth(text, fontSizePx, fontFamily) {
     return autoFitMeasureCtx.measureText(text).width;
 }
 
-// Wires a textarea so its font-size shrinks (and wraps) live as the person
-// types, matching the same fit logic used when the final PDF is generated.
 function wireAutoFitTextarea(textarea, boxWidthPx, boxHeightPx, fontFamily) {
     const padding = 4;
     const lineHeightRatio = 1.2;
@@ -1956,10 +1749,6 @@ function wireAutoFitTextarea(textarea, boxWidthPx, boxHeightPx, fontFamily) {
     recompute();
 }
 
-// Draws the submitted answers directly onto the source PDF's pages (at each
-// field's stored page/x/y/width/height) and flattens to a new PDF — so the
-// output looks like the real form, filled in, instead of a freshly
-// generated document.
 async function buildPdfSubmissionBlob(record, answers) {
     const { data, error } = await window.supabaseClient
         .storage
@@ -1982,7 +1771,7 @@ async function buildPdfSubmissionBlob(record, answers) {
         const { width: pageWidth, height: pageHeight } = page.getSize();
 
         const boxX = field.x * pageWidth;
-        const boxTopY = pageHeight - field.y * pageHeight; // PDF y-axis is bottom-up; field.y is measured from the top
+        const boxTopY = pageHeight - field.y * pageHeight;
         const boxWidth = field.width * pageWidth;
         const boxHeight = field.height * pageHeight;
 
@@ -2008,8 +1797,6 @@ async function buildPdfSubmissionBlob(record, answers) {
         const minFontSize = 5;
         const maxFontSize = Math.max(minFontSize, Math.min(boxHeight * 0.6, 12));
 
-        // Auto-fit: shrinks (and wraps if needed) so the answer stays
-        // inside the drawn box instead of overflowing it.
         const { fontSize, lines } = computeAutoFitText({
             text,
             maxWidth: Math.max(boxWidth - padding * 2, 6),
@@ -2037,10 +1824,6 @@ async function buildPdfSubmissionBlob(record, answers) {
     return new Blob([finalBytes], { type: "application/pdf" });
 }
 
-// Step 1 of submitting: validate the answers, then hand off to the "Name
-// this file" popup rather than uploading right away — the actual PDF
-// build + upload happens in handleConfirmSubmissionFileName() once a name
-// has been chosen.
 async function handleSubmitFillForm(event) {
     event.preventDefault();
     if (!fillFormRecord) return;
@@ -2049,9 +1832,6 @@ async function handleSubmitFillForm(event) {
     const isEditing = Boolean(editingSubmission);
     const messageEl = document.getElementById("fillFormMessage");
 
-    // See openFillFormModal's comment -- a fresh fill-out needs forms.fill_out;
-    // editing an existing submission is gated by forms.manage_responses
-    // instead (already checked when the Responses modal opened).
     if (!isEditing && !formsCan("forms.fill_out")) {
         if (messageEl) { messageEl.textContent = "You don't have permission to do this."; messageEl.className = "auth-message error"; }
         return;
@@ -2083,9 +1863,6 @@ async function handleSubmitFillForm(event) {
         return;
     }
 
-    // Attachments always merge via PDFLib regardless of legacy vs. PDF-based
-    // form (a legacy form's own base PDF comes from pdfMake, not PDFLib —
-    // the isPdfForm check above only covers that base build, not the merge).
     if (fillFormAttachments.length && typeof PDFLib === "undefined") {
         if (messageEl) {
             messageEl.textContent = "The PDF library failed to load. Refresh and try again.";
@@ -2099,38 +1876,19 @@ async function handleSubmitFillForm(event) {
     const submittedByName = isEditing ? (editingSubmission.submitted_by_name || "Staff") : getFormStaffName();
     const submittedById = isEditing ? editingSubmission.submitted_by : getFormStaffId();
 
-    // On an edit, the generated PDF's footer keeps crediting the original
-    // submitter/date and adds who edited it and when — it doesn't rewrite
-    // history to look like a fresh submission just because the file got
-    // regenerated.
     const footerText = isEditing
         ? `Submitted by ${submittedByName} on ${new Date(editingSubmission.created_at).toLocaleString()} • Edited by ${getFormStaffName()} on ${new Date().toLocaleString()}`
         : `Submitted by ${submittedByName} on ${new Date().toLocaleString()}`;
 
-    // Snapshot the attachment list as it stands right now — the fill-out
-    // modal gets hidden (not reset) while the "Name this file" popup is up,
-    // so fillFormAttachments itself stays live and shouldn't be trusted to
-    // hold still until handleConfirmSubmissionFileName() actually runs.
     pendingSubmission = { record, isEditing, isPdfForm, answers: result.answers, footerText, submittedByName, submittedById, attachments: fillFormAttachments.slice() };
     openNameSubmissionFileModal();
 }
 
-// Strips characters that aren't safe in a downloaded filename. Keeps it
-// simple/permissive (spaces, letters, numbers, most punctuation) rather
-// than trying to allowlist every valid filesystem character.
 function sanitizeSubmissionFileName(name) {
     const cleaned = String(name || "").trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ");
     return cleaned.slice(0, 120) || "Form submission";
 }
 
-// Guarantees a name ends in exactly one ".pdf" (strips any existing one
-// first, case-insensitively, then adds it back) — every submission's own
-// underlying file genuinely is a PDF (the base form, or the base form
-// merged with its attachments), but sanitizeSubmissionFileName() itself
-// deliberately doesn't enforce that, since it's also reused for attachment
-// base names (see addFillFormAttachmentFiles()), where forcing an
-// extension on would be wrong. Kept separate so callers that want a real
-// PDF-suffixed name opt into it explicitly.
 function ensurePdfExtension(name) {
     const trimmed = String(name || "").trim();
     return `${trimmed.replace(/\.pdf$/i, "")}.pdf`;
@@ -2153,12 +1911,6 @@ async function openNameSubmissionFileModal() {
     const confirmBtn = document.getElementById("confirmNameSubmissionFileBtn");
     if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = "Submit"; }
 
-    // Project picker: only for a project-mapped template (default_category
-    // set) — and only when we don't already know the project from the URL
-    // (came here via a project's All Files page "+ Fill <template>" link),
-    // from the submission being edited, or from the form itself being
-    // locked to one project (default_project_id — see the Add/Edit Form
-    // modal's "File submissions into a project folder?" section).
     const projectRow = document.getElementById("submissionProjectRow");
     const projectSelect = document.getElementById("submissionProjectSelect");
     const isProjectMapped = Boolean(record.default_category && record.default_subfolder);
@@ -2184,39 +1936,24 @@ async function openNameSubmissionFileModal() {
     input?.focus();
 }
 
-// Cancelling just backs out of the name popup — the fill-out form
-// underneath is left exactly as filled in, nothing has been uploaded yet.
 function closeNameSubmissionFileModal() {
     document.getElementById("nameSubmissionFileModalOverlay")?.classList.add("hidden");
     document.body.classList.remove("popup-active");
     pendingSubmission = null;
 }
 
-// Step 2 of submitting: now that a file name has been chosen, actually
-// build the PDF and upload it (the part handleSubmitFillForm used to do
-// immediately, before the naming step existed).
 async function handleConfirmSubmissionFileName(event) {
     event.preventDefault();
     if (!pendingSubmission) return;
 
     const { record, isEditing, isPdfForm, answers, footerText, submittedByName, submittedById, attachments } = pendingSubmission;
 
-    // Always stored (and displayed everywhere — the Responses list, All
-    // Files) with a real .pdf suffix, not just whatever the person typed —
-    // the underlying file is always a PDF regardless of what name they
-    // gave it, and All Files' own preview/download rely on the extension
-    // to know how to render/save it (see project-files.js's
-    // getPreviewKind()).
     const nameInput = document.getElementById("submissionFileNameInput");
     const fileName = ensurePdfExtension(sanitizeSubmissionFileName(nameInput ? nameInput.value : ""));
     const messageEl = document.getElementById("nameSubmissionFileMessage");
     const confirmBtn = document.getElementById("confirmNameSubmissionFileBtn");
     const fillMessageEl = document.getElementById("fillFormMessage");
 
-    // Project this submission files into, in priority order: known from the
-    // URL/the submission being edited/the form's own project lock, otherwise
-    // whatever was picked in the project select just shown (blank/no select
-    // = not a project-mapped form, stays null exactly like it does today).
     const isProjectMapped = Boolean(record.default_category && record.default_subfolder);
     const projectSelect = document.getElementById("submissionProjectSelect");
     const knownProjectId = projectIdFromUrl || (isEditing ? editingSubmission?.project_id : null) || record.default_project_id || null;
@@ -2240,29 +1977,18 @@ async function handleConfirmSubmissionFileName(event) {
             ? await buildPdfSubmissionBlob(record, answers)
             : await pdfMake.createPdf(buildSubmissionPdfDocDefinition(record, answers, footerText)).getBlob();
 
-        // Attaches merge onto the end of the base PDF, in the order they're
-        // arranged in the Attach files list — a no-op passthrough when
-        // there are none, so this line is safe to run unconditionally.
         const blob = await mergeSubmissionAttachments(baseBlob, attachments || []);
 
         if (isEditing) {
             const submissionId = editingSubmission.id;
             const pdfPath = editingSubmission.pdf_path || `${record.id}/${submissionId}.pdf`;
 
-            // Overwrite the file at its existing storage path (upsert: true)
-            // — this is a deliberate replace of that one submission's PDF,
-            // not a new record, so it keeps its original id/path rather than
-            // getting a fresh one the way a brand-new submission does below.
             const { error: uploadError } = await window.supabaseClient
                 .storage
                 .from(FORM_SUBMISSIONS_BUCKET)
                 .upload(pdfPath, blob, { cacheControl: "3600", upsert: true, contentType: "application/pdf" });
             if (uploadError) throw uploadError;
 
-            // Uploads any newly-added attachment's raw bytes (kept
-            // separately from the merged PDF above so they can be re-fetched
-            // and re-merged on a future edit); attachments still present
-            // from before this edit pass through unchanged.
             const attachmentsMetadata = await persistFillFormAttachments(record.id, submissionId, attachments || []);
 
             const { error: updateError } = await window.supabaseClient
@@ -2280,14 +2006,10 @@ async function handleConfirmSubmissionFileName(event) {
                 .eq("id", submissionId);
             if (updateError) throw updateError;
 
-            // Best-effort cleanup: any attachment this edit removed no
-            // longer has a reason to sit in storage. Doesn't block the save
-            // on a cleanup failure (e.g. it was already gone) — the answers/
-            // attachments the person actually asked to save just did.
             await cleanupDetachedAttachments(editingSubmission.attachments || [], attachmentsMetadata);
 
             closeNameSubmissionFileModal();
-            closeFillFormModal(); // also re-opens the Responses modal this edit was opened from, refreshed
+            closeFillFormModal();
             showFormPageMessage(`Response updated.`, "success");
         } else {
             const submissionId = crypto.randomUUID();
@@ -2346,11 +2068,7 @@ async function handleConfirmSubmissionFileName(event) {
     }
 }
 
-/* ---------- responses modal ---------- */
-
 async function openResponsesModal(record) {
-    // Defense in depth -- the card's "Responses" button is already hidden
-    // when this permission is missing, so this silently no-ops.
     if (!canManageResponsesForThisForm(record)) return;
 
     responsesFormRecord = record;
@@ -2437,12 +2155,6 @@ async function openResponsesModal(record) {
     }
 }
 
-/* ---------- per-row "⋯" menu ---------- */
-// Same open/toggle/close-all shape as All Files' per-file menu
-// (project-files.js's openFileRowMenu/toggleFileRowMenu/closeAllFileMenus)
-// — only one row's dropdown open at a time, closed on an outside click or
-// Escape (wired in the DOMContentLoaded block below).
-
 function openResponseRowMenu(menuBtn, dropdown) {
     closeAllResponseRowMenus();
     if (!dropdown || !menuBtn) return;
@@ -2452,13 +2164,6 @@ function openResponseRowMenu(menuBtn, dropdown) {
     positionResponseMenuDropdown(menuBtn, dropdown);
 }
 
-// The dropdown is position: fixed (see its CSS rule for why -- escaping
-// #formResponsesList's internal scroll clipping), so unlike the old
-// position: absolute it no longer anchors itself to the "⋯" button on
-// its own. Same clamp-to-viewport approach as positionPdfPopover above:
-// right-align under the button by default (matching the old `right: 0`
-// look), nudge back on screen if that would run off an edge, and flip
-// above the button if there's no room below it.
 function positionResponseMenuDropdown(menuBtn, dropdown) {
     const margin = 4;
     const btnRect = menuBtn.getBoundingClientRect();
@@ -2493,19 +2198,12 @@ function closeAllResponseRowMenus() {
     });
 }
 
-/* ---------- "Download All" ---------- */
-
 function updateDownloadAllResponsesBtnState() {
     const btn = document.getElementById("downloadAllResponsesBtn");
     if (!btn) return;
     btn.disabled = !responsesCurrentSubmissions.some(s => s.pdf_path);
 }
 
-// Bundles every response's PDF into a single .zip (via JSZip, loaded from
-// jsdelivr in form-template.html alongside the app's other CDN libraries)
-// rather than triggering one browser download per file — one file to
-// save, and no risk of a browser's "this site is downloading multiple
-// files" guard silently blocking anything past the first couple.
 async function downloadAllFormResponses() {
     const btn = document.getElementById("downloadAllResponsesBtn");
     const label = btn?.querySelector(".form-responses-download-all-label");
@@ -2521,7 +2219,7 @@ async function downloadAllFormResponses() {
     btn.disabled = true;
     const originalLabel = label ? label.textContent : "";
     const zip = new JSZip();
-    const usedZipNames = new Set(); // two submissions can share a chosen file name (or both fall back to the form title) — zip entries need unique names
+    const usedZipNames = new Set();
 
     try {
         for (let i = 0; i < downloadable.length; i++) {
@@ -2529,10 +2227,6 @@ async function downloadAllFormResponses() {
             const submission = downloadable[i];
             const blob = await fetchSubmissionPdfBlob(submission);
 
-            // submission.file_name already ends in .pdf for anything saved
-            // since ensurePdfExtension() was added above — strip it back off
-            // here so it isn't doubled, since older submissions saved before
-            // that fix won't have it and still need it added once.
             const baseName = sanitizeSubmissionFileName(submission.file_name || submission.form_title).replace(/\.pdf$/i, "");
             let zipName = `${baseName}.pdf`;
             for (let suffix = 2; usedZipNames.has(zipName); suffix++) zipName = `${baseName} (${suffix}).pdf`;
@@ -2561,15 +2255,6 @@ async function downloadAllFormResponses() {
     }
 }
 
-// Opens the fill-out modal (in edit mode) for an existing response. It
-// reuses #fillFormModalOverlay rather than a separate modal, but that
-// element sits *earlier* in form-template.html's DOM order than
-// #formResponsesModalOverlay it's opening from — unlike the submission-PDF
-// preview modal (which comes later and so naturally paints on top when both
-// are visible), simply revealing it wouldn't paint over the Responses list
-// behind it. Hiding (not fully closing — responsesFormRecord stays set) the
-// Responses modal here sidesteps that; closeFillFormModal() reveals it again
-// once the edit is done, saved or not.
 function openEditSubmissionModal(record, submission) {
     document.getElementById("formResponsesModalOverlay")?.classList.add("hidden");
     openFillFormModal(record, submission);
@@ -2583,16 +2268,8 @@ function closeResponsesModal() {
     closeAllResponseRowMenus();
 }
 
-/* ---------- delete a submission ---------- */
-// Reuses the same "hide the Responses modal underneath while this one's
-// open, reveal it again on close" trick as openEditSubmissionModal, since
-// this popup is opened from inside the Responses modal too.
-
 let submissionPendingDeleteName = "";
 
-// Typing the submission's own name to confirm (same pattern used for
-// project deletion) -- cheap insurance against a one-click delete landing
-// on the wrong response, which is otherwise unrecoverable.
 function deleteSubmissionConfirmNameMatches() {
     const typed = document.getElementById("deleteSubmissionConfirmNameInput").value;
     return submissionPendingDeleteName.length > 0 && typed.trim() === submissionPendingDeleteName;
@@ -2633,8 +2310,6 @@ function closeDeleteSubmissionConfirm() {
     document.getElementById("deleteSubmissionConfirmOverlay")?.classList.add("hidden");
     submissionPendingDelete = null;
     submissionPendingDeleteName = "";
-    // Reveal the Responses modal again, refreshed if a delete actually
-    // happened (harmless no-op re-fetch if the user just hit Cancel).
     if (responsesFormRecord) {
         openResponsesModal(responsesFormRecord);
     } else {
@@ -2652,18 +2327,12 @@ async function confirmDeleteSubmission() {
     if (confirmBtn) confirmBtn.disabled = true;
 
     try {
-        // Submission's own merged PDF, plus any attachment originals kept
-        // separately in storage for re-merging on edit — both are done with
-        // once the record itself is gone.
         const pathsToRemove = [submission.pdf_path, ...(submission.attachments || []).map(a => a.path)].filter(Boolean);
         if (pathsToRemove.length) {
             const { error: storageError } = await window.supabaseClient
                 .storage
                 .from(FORM_SUBMISSIONS_BUCKET)
                 .remove(pathsToRemove);
-            // Don't block the delete on a storage cleanup failure (e.g. the
-            // file was already gone) — the response record disappearing is
-            // what the person actually asked for.
             if (storageError) console.error("Failed to remove submission files from storage:", storageError);
         }
 
@@ -2673,7 +2342,7 @@ async function confirmDeleteSubmission() {
             .eq("id", submission.id);
         if (deleteError) throw deleteError;
 
-        closeDeleteSubmissionConfirm(); // re-opens + refreshes the Responses modal
+        closeDeleteSubmissionConfirm();
         showFormPageMessage(`"${submission.file_name || submission.form_title || "Submission"}" was deleted.`, "success");
     } catch (error) {
         console.error("Failed to delete submission:", error);
@@ -2682,8 +2351,6 @@ async function confirmDeleteSubmission() {
         if (confirmBtn) confirmBtn.disabled = false;
     }
 }
-
-/* ---------- submission PDF preview (signed URL, bucket is private) ---------- */
 
 async function viewFormSubmission(submission) {
     if (!submission?.pdf_path) return;
@@ -2705,7 +2372,7 @@ async function viewFormSubmission(submission) {
     const { data, error } = await window.supabaseClient
         .storage
         .from(FORM_SUBMISSIONS_BUCKET)
-        .createSignedUrl(submission.pdf_path, 60 * 10); // 10 minute link
+        .createSignedUrl(submission.pdf_path, 60 * 10);
 
     if (error || !data?.signedUrl) {
         console.error("Failed to create signed URL for submission PDF:", error);
@@ -2730,10 +2397,6 @@ function closeSubmissionPreviewModal() {
     previewingSubmission = null;
 }
 
-// Fetches one submission's PDF as a Blob via a short-lived signed URL.
-// Shared by the single-file "Download" action (downloadFormSubmission
-// below) and "Download All" (downloadAllFormResponses, which zips several
-// of these together) so both go through the exact same fetch path.
 async function fetchSubmissionPdfBlob(submission) {
     const { data, error } = await window.supabaseClient
         .storage
@@ -2746,17 +2409,6 @@ async function fetchSubmissionPdfBlob(submission) {
     return response.blob();
 }
 
-// Downloads a submission's PDF to the person's computer under the name
-// they chose in the "Name this file" popup at submit time (falling back to
-// the form's title for submissions made before that feature existed).
-// Fetches the file as a blob first rather than just linking the signed
-// URL — a plain <a download> on a cross-origin Supabase Storage URL can't
-// force a custom filename, but a same-origin blob: URL can.
-//
-// Doesn't touch triggerBtn's textContent — it's called both by the
-// labeled "Download" button in the PDF preview modal and by the "Download"
-// item in the Responses list's "⋯" menu — a disabled/dimmed class covers
-// the busy state for both without caring which kind it is.
 async function downloadFormSubmission(submission, triggerBtn) {
     if (!submission?.pdf_path) return;
 
@@ -2781,10 +2433,6 @@ async function downloadFormSubmission(submission, triggerBtn) {
     }
 }
 
-// If we landed here from a project's All Files page ("+ Fill <template>"),
-// open that template's fill-out modal directly instead of making the person
-// find it in the grid — form-files.html links here as
-// form-template.html?project=<id>&template=<templateId>.
 async function checkForTemplateLinkParam() {
     if (!templateIdFromUrl) return;
     const record = formRecords.find(r => r.id === templateIdFromUrl);
@@ -2792,8 +2440,6 @@ async function checkForTemplateLinkParam() {
     openFillFormModal(record);
 }
 
-// If we landed here from a notification's "View it here" link
-// (form-template.html?viewSubmission=<id>), open that submission directly.
 async function checkForSubmissionLinkParam() {
     const submissionId = new URLSearchParams(window.location.search).get("viewSubmission");
     if (!submissionId || !window.supabaseClient) return;
@@ -2811,8 +2457,6 @@ async function checkForSubmissionLinkParam() {
 
     viewFormSubmission(data);
 }
-
-/* ---------- search ---------- */
 
 function initFormSearch() {
     const searchInput = document.getElementById("formSearchInput");
@@ -2840,8 +2484,6 @@ function initFormSearch() {
     searchInput.addEventListener("input", applyFilter);
     new MutationObserver(applyFilter).observe(grid, { childList: true });
 }
-
-/* ---------- wire up ---------- */
 
 window.addEventListener("DOMContentLoaded", function () {
     const urlParams = new URLSearchParams(window.location.search);
@@ -2897,7 +2539,7 @@ window.addEventListener("DOMContentLoaded", function () {
     document.getElementById("fillForm")?.addEventListener("submit", handleSubmitFillForm);
     document.getElementById("fillFormAttachmentsInput")?.addEventListener("change", (e) => {
         addFillFormAttachmentFiles(e.target.files);
-        e.target.value = ""; // allow picking the same file again later (e.g. after removing it)
+        e.target.value = "";
     });
 
     document.getElementById("nameSubmissionFileForm")?.addEventListener("submit", handleConfirmSubmissionFileName);
@@ -2938,16 +2580,11 @@ window.addEventListener("DOMContentLoaded", function () {
         if (e.target === this) closeDeleteSubmissionConfirm();
     });
 
-    // Close an open response row "⋯" menu on an outside click or Escape —
-    // same pattern as All Files' per-file menu (project-files.js).
     document.addEventListener("click", (event) => {
         if (!event.target.closest(".form-response-actions")) closeAllResponseRowMenus();
     });
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape") closeAllResponseRowMenus();
     });
-    // The dropdown is position: fixed now (see its CSS rule), so it no
-    // longer scrolls along with its row -- close it if the list scrolls
-    // instead of leaving it floating over the wrong row.
     document.getElementById("formResponsesList")?.addEventListener("scroll", closeAllResponseRowMenus, { passive: true });
 });

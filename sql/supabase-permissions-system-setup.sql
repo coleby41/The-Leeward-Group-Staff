@@ -1,28 +1,3 @@
--- ============================================================================
--- Full granular permission system -- replaces workgroup_nav_access's 11 whole-tab
--- grants with one table covering every real action in the app (both the old
--- nav-tab grants AND the ~55 action-level checks previously hardcoded across
--- individual JS files), grouped by category/page for the new Workgroups screen
--- and the per-page right-click permission editor.
---
--- IMPORTANT -- this migration is seeded to reproduce TODAY'S REAL ACCESS EXACTLY.
--- Running this changes nobody's access on day one. Coleby can then loosen/tighten
--- individual permissions per workgroup going forward from the new Workgroups UI.
---
--- Six permissions (project_accounts.*, project_files.*, project_timeline.manage,
--- project_todo.manage) are listed here for documentation/completeness but are
--- NOT governed by workgroup at all -- they're controlled per-project by the
--- existing project_members.role system (project_admin/project_manager/accounting/
--- staff/viewer, see supabase-auth-rearchitecture-schema.sql). Their governed_by
--- column is 'project_role', not 'workgroup', and no workgroup_permissions rows
--- exist for them -- the app's UI shows a note instead of checkboxes for these.
---
--- "Manager" stays a personal staff_users.role attribute, not a workgroup, exactly
--- like today: manager.* and general.view_manage_employees are additionally granted
--- in application code to anyone with role = 'Manager', on top of whatever this
--- table says for their actual workgroup(s). See js/permissions.js.
--- ============================================================================
-
 create table if not exists public.permissions (
   key text primary key,
   category text not null,
@@ -58,9 +33,6 @@ create policy "workgroup_permissions_write_it_superadmin" on public.workgroup_pe
   using (public.is_workgroup('IT') or public.is_super_admin())
   with check (public.is_workgroup('IT') or public.is_super_admin());
 
--- ---------------------------------------------------------------------------
--- Seed permission catalog
--- ---------------------------------------------------------------------------
 insert into public.permissions (key, category, page_label, label, description, governed_by, sort_order) values
   ('general.view_dashboard', 'General Access', 'Dashboard', 'View Dashboard', 'See the dashboard tab and its widgets', 'workgroup', 0),
   ('general.view_excel_workbook_templates', 'General Access', 'Excel Workbook Templates', 'View Excel Workbook Templates', 'See and open the Excel Workbook Templates library', 'workgroup', 1),
@@ -125,9 +97,6 @@ on conflict (key) do update set
   category = excluded.category, page_label = excluded.page_label, label = excluded.label,
   description = excluded.description, governed_by = excluded.governed_by, sort_order = excluded.sort_order;
 
--- ---------------------------------------------------------------------------
--- Seed grants -- reproduces today's real access exactly, per workgroup name
--- ---------------------------------------------------------------------------
 do $$
 declare
   wg record;

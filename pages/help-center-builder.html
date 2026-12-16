@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +17,6 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -140,7 +138,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -313,16 +310,6 @@
 </aside>
 
 
-<!-- ===========================================================
-     IT TOOLS › VENDOR HELP CENTER (Coleby, 2026-12-14)
-     Write the articles vendors see in the Vendor Portal's Help Center:
-     topics and their order, articles with formatting, screenshots,
-     warning / tip boxes and FAQ-style dropdowns, written in English and
-     translated to Spanish. Saved in help_topics / help_articles
-     (sql/supabase-help-center-setup.sql); needs help.manage (IT + Super
-     Admin to start). Script: js/help-center-builder.js. Styles: the hcb-
-     block at the end of styles.css.
-=========================================================== -->
 <main class="main-content hcb-main">
 
     <section class="hm-head hcb-head">
@@ -441,7 +428,6 @@
 
 </main>
 
-<!-- New / edit topic -->
 <div class="popup-overlay hidden" id="hcbTopicOverlay">
     <div class="popup hcb-popup" role="dialog" aria-modal="true" aria-labelledby="hcbTopicTitle">
         <div class="workbook-preview-header">
@@ -469,7 +455,6 @@
     </div>
 </div>
 
-<!-- Delete confirm (article or topic) -->
 <div class="popup-overlay hidden" id="hcbConfirmOverlay">
     <div class="popup hcb-popup" role="dialog" aria-modal="true" aria-labelledby="hcbConfirmTitle">
         <h2 id="hcbConfirmTitle">Delete this article?</h2>
@@ -481,10 +466,6 @@
     </div>
 </div>
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -549,11 +530,6 @@
 <script>
 
 
-/* ===========================
-   SIGN OUT
-=========================== */
-
-
 const signOutButton =
     document.getElementById("signOutButton");
 
@@ -580,22 +556,12 @@ if (signOutButton) {
 }
 
 
-/* ===========================
-   ELEMENTS
-=========================== */
-
-
 const userNameElement =
     document.getElementById("headerUserName");
 
 
 const brandInitials =
     document.getElementById("brandInitials");
-
-
-/* ===========================
-   UPDATE STAFF NAME
-=========================== */
 
 
 function updateStaffName(profile) {
@@ -662,9 +628,6 @@ window.addEventListener("DOMContentLoaded", function() {
     if (profile) {
         updateStaffName(profile);
     }
-    // Nav item visibility (including the adminNavGroup wrapper) is handled
-    // by nav-access.js; this page's content gate too
-    // (help.manage, PAGE_CONTENT_GATES).
 });
 
 

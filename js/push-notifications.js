@@ -1,19 +1,3 @@
-/* ===========================
-   PHONE PUSH NOTIFICATIONS — 2026-11-20
-
-   Everything in the notification center also goes to the devices where
-   this person tapped "Turn on phone notifications". Works on:
-     - iPhone / iPad (iOS 16.4+) ONLY from the portal saved to the Home
-       Screen (Share › Add to Home Screen) — not from a Safari tab
-     - Android and desktop browsers
-   Loaded by notifications.js on every page with the bell.
-
-   - registers /sw.js (shows the push, opens its link when tapped)
-   - Notifications page: a "Phone notifications" panel (turn on / off, test)
-   - Bell dropdown: a "Turn on" row while it's off on a device that can
-   - keeps the app icon badge = unread count
-   Server: supabase/functions/push-send + sql/supabase-push-notifications-setup.sql
-=========================== */
 (function () {
     "use strict";
     if (window.PushNotifications) return;
@@ -31,7 +15,7 @@
         const { data, error } = await window.supabaseClient.functions.invoke(FN, { body: { action } });
         if (error) {
             let message = error.message;
-            try { const b = await error.context?.json?.(); if (b?.error) message = b.error; } catch { /* keep */ }
+            try { const b = await error.context?.json?.(); if (b?.error) message = b.error; } catch {  }
             throw new Error(message);
         }
         if (data && data.ok === false) throw new Error(data.error || "Something went wrong.");
@@ -44,7 +28,6 @@
         return registration;
     }
 
-    // 'needs-install' | 'unsupported' | 'blocked' | 'on' | 'off'
     async function state() {
         if (isIos && !standalone) return "needs-install";
         if (!supported) return "unsupported";
@@ -70,7 +53,6 @@
         if (error) throw error;
     }
 
-    // Must run from a tap (iOS only asks for permission after one).
     async function enable() {
         const permission = await Notification.requestPermission();
         if (permission !== "granted") throw new Error(permission === "denied"
@@ -93,8 +75,6 @@
         await sub.unsubscribe();
         await window.supabaseClient.from("push_subscriptions").delete().eq("endpoint", endpoint);
     }
-
-    /* ---------- Notifications page panel ---------- */
 
     async function renderPanel() {
         const list = document.getElementById("ncList");
@@ -151,8 +131,6 @@
         }
     }
 
-    /* ---------- Bell dropdown row ---------- */
-
     async function refreshBellRow() {
         const dropdown = document.getElementById("notificationDropdown");
         const list = document.getElementById("notificationList");
@@ -179,15 +157,12 @@
         }
     }
 
-    /* ---------- app icon badge ---------- */
-
     function syncBadge() {
         if (!("setAppBadge" in navigator)) return;
         try {
-            // currentNotifications = unread list from notifications.js
             const n = typeof currentNotifications !== "undefined" ? currentNotifications.length : 0;
             (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
-        } catch { /* ignore */ }
+        } catch {  }
     }
     if (typeof window.renderNotifications === "function") {
         const original = window.renderNotifications;
@@ -198,15 +173,8 @@
         };
     }
 
-    /* ---------- start ---------- */
-
     async function start(attempts = 0) {
         if (!window.supabaseClient) { if (attempts < 50) setTimeout(() => start(attempts + 1), 200); return; }
-        // Keep this device's subscription saved under whoever is signed in now.
-        // 2026-11-30: if the phone already allowed notifications but lost its
-        // subscription (happens on iPhone after a sign-out / app reset),
-        // re-subscribe quietly so nobody has to tap "Turn on" again. When
-        // iOS has reset the permission itself, it still needs one tap.
         if (supported && !(isIos && !standalone) && Notification.permission === "granted") {
             try {
                 const reg = await getRegistration();

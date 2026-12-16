@@ -1,15 +1,3 @@
-/* ===========================================================
-   IT TOOLS › VENDOR SETTINGS (Coleby, 2026-12-11)
-
-   Settings for the Vendor Portal, saved in vendor_portal_settings
-   (sql/supabase-vendor-portal-settings.sql). Needs
-   vendors.manage_portal_settings; nav-access.js shows / hides the page.
-
-   Banner message: text, colour and pages. The Vendor Portal shows it right
-   under its header (js/portal.js placeBanner, via vendor-auth "banner");
-   vendors see changes within about 5 minutes (each tab remembers it that
-   long).
-=========================================================== */
 (function () {
     "use strict";
 
@@ -17,7 +5,6 @@
     const db = () => window.supabaseClient;
     const esc = s => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
 
-    // Same page names as BANNER_PAGES in the Vendor Portal's js/portal.js.
     const PAGES = [
         ["signin", "Sign in"],
         ["apply", "Access request (apply)"],
@@ -43,7 +30,6 @@
         return (p && (p.full_name || p.username)) || "Staff";
     }
 
-    // White or navy text, whichever reads on the colour (same rule as the portal).
     function textOn(hex) {
         const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
             .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -159,9 +145,8 @@
         wire();
         fill({});
         const P = window.Permissions;
-        if (P && typeof P.initPermissions === "function") { try { await P.initPermissions(); } catch { /* nav-access.js gates the page */ } }
+        if (P && typeof P.initPermissions === "function") { try { await P.initPermissions(); } catch {  } }
         if (P && typeof P.hasPermission === "function" && !P.hasPermission("vendors.manage_portal_settings")) return;
-        // The Supabase client is created by supabase-auth.js; wait for it briefly.
         for (let i = 0; i < 25 && !db(); i++) await new Promise(r => setTimeout(r, 200));
         if (db() && !loaded) load();
     });

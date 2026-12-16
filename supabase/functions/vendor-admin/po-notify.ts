@@ -1,12 +1,3 @@
-// Purchase orders + pay requests: emails to the vendor (2026-12-05).
-// Called from the staff portal (js/project-po.js) with the staff member's
-// session. Allowed for anyone po_access() lets manage / approve on that
-// project -- checked as the signed-in user, not with a workgroup permission,
-// because the project's PM may not be in a workgroup that has po.manage.
-//
-//   { action: "po_notify", po_id, event: "sov_sent" | "po_sent" }
-//   { action: "pay_request_notify", pay_request_id, decision: "approve" | "reject" | "paid" }
-
 import { formatMoney, json, sendEmail, serviceClient, userClient } from "../_shared/bid-common.ts";
 import { renderPlainVendorEmail } from "../_shared/bid-email.ts";
 import { type Row, createLoginLink, lang } from "../_shared/vendor-common.ts";
@@ -66,7 +57,6 @@ export async function payRequestNotify(req: Request, body: Row): Promise<Respons
   const { data: pr } = await admin.from("pay_requests").select("*").eq("id", String(body.pay_request_id || "")).maybeSingle();
   if (!pr) return json({ ok: false, error: "not_found" }, 404);
   if (!(await canOnProject(req, pr.project_id, ["pm_approve", "acct_approve"]))) return json({ ok: false, error: "not_allowed" }, 403);
-  // Only tell the vendor about outcomes they act on: sent back, fully approved, paid.
   const outcome = pr.status === "rejected" ? "rejected" : pr.status === "approved" ? "approved" : pr.status === "paid" ? "paid" : null;
   if (!outcome) return json({ ok: true, sent: false });
   const { data: po } = await admin.from("purchase_orders").select("*").eq("id", pr.po_id).maybeSingle();

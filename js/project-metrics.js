@@ -1,30 +1,7 @@
-/* ===========================================================
-   PROJECT METRICS (2026-11-16)
-
-   One place that turns live data into the numbers the Overview page
-   (pages/projects.html) and the project list cards (project-home.html)
-   show — so the two never disagree. Nothing here is hand-typed: every
-   number comes from the timeline, invoices, VPOs, bids or vendor records.
-
-   window.ProjectMetrics
-     .schedule(project, tasks, today?)       → % done, plan %, days behind, finish…
-     .phases(phases, tasks)                   → per-phase dates + progress
-     .money(project, invoices, vpos)          → contract (+VPOs), paid, unpaid, left
-     .upcoming(tasks, bidPackages, days?)     → next N days of tasks/milestones/bid due dates
-     .loadOverview(project)                   → everything the Overview needs, in one call
-     .loadScheduleForProjects(projects)       → Map(projectId → schedule()) for list cards
-
-   "Days behind" compares the timeline's current finish with the finish
-   saved by Lock plan / Update plan on the Timeline page
-   (schedule_tasks.plan_end_date, sql/supabase-project-overview-plan.sql).
-   No plan locked yet → hasPlan = false and daysBehind = null.
-=========================================================== */
 (function () {
     "use strict";
 
     const DAY = 86400000;
-
-    /* ---------- dates (all plain YYYY-MM-DD, compared as UTC days) ---------- */
 
     function todayISO() {
         const d = new Date();
@@ -39,10 +16,6 @@
     function maxISO(list) { const v = list.filter(Boolean).sort(); return v.length ? v[v.length - 1] : null; }
     function minISO(list) { const v = list.filter(Boolean).sort(); return v.length ? v[0] : null; }
 
-    /* ---------- schedule ---------- */
-
-    // Only "leaf" tasks count toward progress — a parent task and its
-    // subtasks would otherwise be counted twice.
     function leafTasks(tasks) {
         const parents = new Set(tasks.map(t => t.parent_task_id).filter(Boolean));
         return tasks.filter(t => t.item_type !== "milestone" && !parents.has(t.id) && t.end_date);
@@ -63,13 +36,10 @@
         const all = (tasks || []).filter(t => t.end_date);
         const leaves = leafTasks(all);
 
-        // % done — weighted by task length
         let w = 0, done = 0;
         leaves.forEach(t => { const d = duration(t.start_date, t.end_date); w += d; done += d * taskProgress(t); });
         const percentDone = w ? Math.round(done / w) : 0;
 
-        // Plan % by today — how much of each task's plan window has passed
-        // (falls back to the current dates when no plan is locked)
         const t0 = dayNum(today);
         let pw = 0, pdone = 0;
         leaves.forEach(t => {
@@ -94,13 +64,13 @@
             percentDone,
             planPercent,
             hasPlan,
-            daysBehind,           // >0 behind, <0 ahead, 0 on plan, null = no plan locked
+            daysBehind,
             finishDate,
             planFinish,
             daysLeft,
             startDate: minISO(all.map(t => t.start_date || t.end_date)),
             openCount: open.filter(t => t.item_type !== "milestone").length,
-            overdue,              // incomplete tasks/milestones past their end date
+            overdue,
             doneCount: all.filter(t => t.status === "complete" && t.item_type !== "milestone").length,
             milestonesLeft: open.filter(t => t.item_type === "milestone").length,
             hasTasks: all.length > 0
@@ -126,8 +96,6 @@
             };
         });
     }
-
-    /* ---------- money ---------- */
 
     function money(project, invoices, vpos, today) {
         today = today || todayISO();
@@ -157,8 +125,6 @@
         };
     }
 
-    /* ---------- coming up ---------- */
-
     function upcoming(tasks, bidPackages, days, today) {
         today = today || todayISO();
         const until = addDays(today, days || 14);
@@ -184,10 +150,6 @@
         return items.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
     }
 
-    /* ---------- loading ---------- */
-
-    // A missing table (feature not set up yet) or a failed query returns []
-    // so one broken section never blanks the whole page.
     async function safe(query, label) {
         try {
             const { data, error } = await query;
@@ -217,13 +179,11 @@
             safe(sb.from("project_files").select("file_name, category, created_at, uploaded_by_name").eq("project_id", id).order("created_at", { ascending: false }).limit(8), "files")
         ]);
 
-        // Bid invites for this project's packages
         const packageIds = packages.map(p => p.id);
         const invites = packageIds.length
             ? await safe(sb.from("bid_invites").select("id, package_id, company_id, company_name, status, sent_at, responded_at").in("package_id", packageIds), "bid invites")
             : [];
 
-        // Vendor names + COI dates for vendors tied to the project
         const companyIds = [...new Set([
             ...assignments.filter(a => !a.hidden).map(a => a.company_id),
             ...invites.filter(i => packages.some(p => p.awarded_invite_id === i.id)).map(i => i.company_id)
@@ -231,14 +191,11 @@
         const companies = companyIds.length
             ? await safe(sb.from("Companies").select("id, Name, COIExpiresOn").in("id", companyIds), "companies")
             : [];
-        // Vendors whose work on this project is complete (vendor_project_work; [] until its SQL runs).
         const finished = await safe(sb.from("vendor_project_work").select("company_id, work_completed_on").eq("project_id", id).not("work_completed_on", "is", null), "work dates");
         const finishedIds = new Set(finished.map(r => String(r.company_id)));
 
-        // Latest draw, once the Draws feature exists (table missing → [])
         const draws = await safe(sb.from("draws").select("id, draw_number, status, period_to, is_opening_balance").eq("project_id", id).order("draw_number", { ascending: false }).limit(5), "draws");
         const latestDraw = draws.find(d => !d.is_opening_balance) || null;
-        // Invoices since the last submitted/funded draw that aren't on a budget line yet
         const closed = draws.find(d => d.status !== "draft");
         const untagged = draws.length
             ? invoices.filter(i => !i.budget_line_id && (!closed || !closed.period_to || (i.invoice_date || (i.created_at || "").slice(0, 10)) > closed.period_to))
@@ -288,8 +245,6 @@
             items.push({ level: "orange", title: `${cash.unpaid30.length} invoice${cash.unpaid30.length === 1 ? "" : "s"} unpaid 30+ days`, meta: `${fmtMoney(cash.unpaid30Total)} · oldest from ${top.vendor_name}`, href: "/pages/project-accounting.html" });
         }
 
-        // COIs expired or expiring in the next 30 days — only for vendors still
-        // working (2026-11-30: once work is complete, expiry doesn't matter here).
         const soon = addDays(today, 30);
         assignments.filter(a => !a.hidden && !finishedIds.has(String(a.company_id))).forEach(a => {
             const c = byId.get(a.company_id);
@@ -303,7 +258,6 @@
             });
         });
 
-        // Awarded vendors with no contract on file
         const contractByCompany = new Map(contracts.map(c => [c.company_id, c]));
         const missing = packages
             .filter(p => p.awarded_invite_id)
@@ -314,7 +268,6 @@
             items.push({ level: "blue", title: `No contract on file for ${missing.length} awarded vendor${missing.length === 1 ? "" : "s"}`, meta: missing.slice(0, 2).map(i => i.company_name).join(", "), href: "/pages/project-accounts.html" });
         }
 
-        // Bids due within 7 days with vendors who haven't replied
         const week = addDays(today, 7);
         packages.filter(p => p.status === "open" && p.due_at && p.due_at.slice(0, 10) >= today && p.due_at.slice(0, 10) <= week).forEach(p => {
             const waiting = invites.filter(i => i.package_id === p.id && !i.responded_at).length;
@@ -332,7 +285,6 @@
         invoices.forEach(i => rows.push({ at: i.created_at, text: `Added invoice ${i.invoice_number ? "#" + i.invoice_number + " · " : ""}${i.vendor_name} · ${fmtMoney(i.total_due)}`, who: i.created_by_name || "" }));
         vpos.forEach(v => rows.push({ at: v.created_at, text: `Filed ${v.vpo_number || "a VPO"}${v.price != null ? " · " + fmtMoney(v.price) : ""}`, who: v.created_by_name || "" }));
         files.filter(f => f.category !== "marketing").forEach(f => rows.push({ at: f.created_at, text: `Uploaded ${f.file_name}`, who: f.uploaded_by_name || "" }));
-        // One row per batch of bid invites sent the same day
         const sentDays = new Map();
         invites.filter(i => i.sent_at).forEach(i => { const k = i.sent_at.slice(0, 10) + i.package_id; sentDays.set(k, { at: i.sent_at, n: (sentDays.get(k)?.n || 0) + 1 }); });
         sentDays.forEach(v => rows.push({ at: v.at, text: `Sent ${v.n} bid invite${v.n === 1 ? "" : "s"}`, who: "" }));
@@ -340,7 +292,6 @@
         return rows.filter(r => r.at).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
     }
 
-    // Project list cards: one query for every project's tasks.
     async function loadScheduleForProjects(projects) {
         const out = new Map();
         const ids = (projects || []).map(p => p.id);

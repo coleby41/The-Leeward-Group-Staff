@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,28 +17,16 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body>
 
-<!-- Header/sidebar shell shared by every project-dashboard page
-     (project-shell.js). Keep this block in sync across projects.html,
-     project-files.html, project-timeline.html, project-to-do.html,
-     project-accounting.html, project-site-plans.html, project-contract.html
-     if you change it here. -->
-
 <header class="header">
 
     <div class="header-left">
 
-        <!-- Phone-only nav button (hidden above 820px via .menu-btn--mobile-only).
-             These project pages use the collapse tab instead of a hamburger on
-             desktop, but on a phone the sidebar is a hidden drawer, so without
-             this there's no way to reach the other project tabs. script.js
-             picks it up by id like every other page's #menuBtn. -->
         <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">☰</button>
 
         <div class="project-switcher" id="projectSwitcher">
@@ -96,7 +83,6 @@
 
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
 
@@ -104,10 +90,6 @@
         <input type="text" id="sidebarSearchInput" class="sidebar-search-input" placeholder="Search this project…" autocomplete="off">
         <kbd class="sidebar-search-shortcut-hint" id="sidebarSearchShortcutHint">⌘F</kbd>
         <div class="sidebar-search-results hidden" id="sidebarSearchResults"></div>
-        <!-- Icon-only stand-in shown only once the sidebar collapses to its
-             68px rail (body.sidebar-collapsed in styles.css hides the input/
-             hint/results above but keeps this) — clicking it expands the
-             sidebar and focuses the real search input, same as ⌘F/Ctrl+F. -->
         <button type="button" class="sidebar-search-collapsed-btn" id="sidebarSearchCollapsedBtn" aria-label="Search this project" title="Search this project">
             <span class="sidebar-search-collapsed-icon" aria-hidden="true"></span>
         </button>
@@ -130,8 +112,6 @@
             <span class="nav-text">Form Logs</span>
         </a>
 
-        <!-- Bid Invites (beta): hidden until project-shell.js confirms the
-             vendors.send_bid_invites or projects.manage_bid_invites permission. -->
         <a href="#" class="nav-item active" data-nav-page="/pages/project-bids.html" id="bidsNavItem" style="display:none;">
             <span class="companies-nav-icon"></span>
             <span class="nav-text">Bids</span>
@@ -172,7 +152,6 @@
     <div class="workbook-loading" id="bdLoading"><p>Loading bids…</p></div>
     <div class="workbook-empty" id="bdNoAccess" style="display:none;"><p>You don't have access to Bids. Ask IT to turn on <strong>Manage Bid Invites</strong> or <strong>Send Bid Invites</strong> for your workgroup.</p></div>
 
-    <!-- ===== List: every bid package on the project ===== -->
     <div id="bdListView">
         <div class="hm-head">
             <div>
@@ -194,7 +173,6 @@
         <p class="bl-footnote"><strong>Export for QuickBooks</strong> downloads an IIF file (vendors and this job, for QuickBooks Desktop › File › Utilities › Import › IIF Files) and an Excel file (budgets and contract amounts) until the QuickBooks Desktop connection is set up.</p>
     </div>
 
-    <!-- ===== Before the Invite Sheet: setup steps with Theo (2026-11-27) ===== -->
     <div id="bdSetupView" class="hidden">
         <div class="hm-head">
             <div>
@@ -210,7 +188,6 @@
         <div class="bd-setup-step" id="bdSetupSteps"></div>
     </div>
 
-    <!-- ===== Invite Sheet = the Bids page (2026-11-27) ===== -->
     <div id="bdSheetView" class="hidden">
         <div class="hm-head">
             <div>
@@ -255,7 +232,6 @@
         <div class="card bid-package-card" id="bdPaperwork" style="display:none"></div>
     </div>
 
-    <!-- ===== One package: compare + pick winners ===== -->
     <div id="bdPackageView" class="hidden">
         <a href="#" class="bd-back" id="bdBackBtn">‹ Back to Bids</a>
         <div class="hm-head">
@@ -285,7 +261,6 @@
 </main>
 
 
-<!-- New bid package: 1 What, 2 Who -->
 <div class="popup-overlay hidden" id="bdNewOverlay">
     <div class="popup bd-new-popup" role="dialog" aria-modal="true" aria-labelledby="bdNewTitle">
         <div class="bl-popup-head">
@@ -364,7 +339,6 @@
 </div>
 
 
-<!-- Award picks -->
 <div class="popup-overlay hidden" id="bdAwardOverlay">
     <div class="popup bd-award-popup" role="dialog" aria-modal="true" aria-labelledby="bdAwardTitle">
         <div class="bl-popup-head">
@@ -393,7 +367,6 @@
 </div>
 
 
-<!-- Add a bid (came in by email or phone) -->
 <div class="popup-overlay hidden" id="bdBidOverlay">
     <div class="popup workbook-popup" role="dialog" aria-modal="true" aria-labelledby="bdBidTitle">
         <h2 id="bdBidTitle">Add a bid</h2>
@@ -412,7 +385,6 @@
 </div>
 
 
-<!-- Set up buildings -->
 <div class="popup-overlay hidden" id="bdSetupOverlay">
     <div class="popup bl-setup-popup" role="dialog" aria-modal="true" aria-labelledby="bdSetupTitle">
         <div class="bl-popup-head">
@@ -446,10 +418,6 @@
     </div>
 </div>
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -490,7 +458,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -518,15 +485,10 @@
 <script src="/js/help-buddies.js"></script>
 <script src="/js/project-bids.js"></script>
 <script>
-// Popup ✕ buttons (data-close="<overlay id>")
 document.addEventListener("click", function (e) { var b = e.target.closest("[data-close]"); if (!b) return; document.getElementById(b.dataset.close).classList.add("hidden"); if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active"); });
 </script>
 
 <script>
-
-/* ===========================
-   SIGN OUT
-=========================== */
 
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {
@@ -539,12 +501,6 @@ if (signOutButton) {
         }
     });
 }
-
-/* ===========================
-   HEADER NAME / NAV ACCESS
-   (same pattern as every other page — project-shell.js owns the project
-   name/breadcrumb, this owns the signed-in staff member's own name)
-=========================== */
 
 const userNameElement = document.getElementById("headerUserName");
 

@@ -1,23 +1,6 @@
-/* ===========================
-   APP SPLASH (phones only)
-
-   Leeward logo load-in animation, shown once each time the app is opened
-   on a phone (once per browser/app session, via sessionStorage), not on
-   every page change. Loaded in <head> right after styles.css so the
-   splash covers the page before anything paints.
-
-   Sequence (styles.css, "Phone: app splash"):
-     sail rises in -> waves sweep in left to right -> name fades in -> tagline fades in ->
-     whole splash fades away.
-   Desktop/tablet (> 768px) never sees it.
-=========================== */
 (function () {
     "use strict";
 
-    // Christmas season (Nov 20 - Jan 1). Flags <html> on EVERY screen size
-    // so the Christmas logo (img[data-seasonal-logo], styles.css) shows on
-    // desktop too — the favicon stays the everyday logo. Set here, in
-    // <head>, so the everyday logo never flashes first.
     const today = new Date();
     const tm = today.getMonth(), td = today.getDate();
     const isChristmasSeason = (tm === 10 && td >= 20) || tm === 11 || (tm === 0 && td === 1);
@@ -43,9 +26,6 @@
             '<div class="app-splash-tagline">Your staff portal for everything you need</div>' +
         '</div>';
 
-    // Christmas extras (Nov 20 - Jan 1): Santa hat drops onto the sail tip
-    // after the waves sweep in, and frosty snowflakes drift down behind the logo.
-    // Outside those dates the splash is unchanged.
     if (isChristmasSeason) {
         splash.classList.add("is-christmas");
         splash.querySelector(".app-splash-logo").insertAdjacentHTML("beforeend",
@@ -62,11 +42,11 @@
         snow.className = "app-splash-snow";
         let html = "";
         for (let i = 0; i < 16; i++) {
-            const size = 8 + Math.round(Math.random() * 10);           // px
-            const left = Math.round(Math.random() * 100);              // vw %
-            const delay = (Math.random() * 1.6).toFixed(2);            // s
-            const dur = (2.2 + Math.random() * 1.6).toFixed(2);        // s
-            const drift = Math.round(Math.random() * 40 - 20);         // px sideways
+            const size = 8 + Math.round(Math.random() * 10);
+            const left = Math.round(Math.random() * 100);
+            const delay = (Math.random() * 1.6).toFixed(2);
+            const dur = (2.2 + Math.random() * 1.6).toFixed(2);
+            const drift = Math.round(Math.random() * 40 - 20);
             html += '<span style="left:' + left + '%;width:' + size + 'px;height:' + size +
                 'px;animation-delay:' + delay + 's;animation-duration:' + dur + 's;--drift:' + drift + 'px">' +
                 flake + '</span>';
@@ -75,10 +55,9 @@
         splash.insertBefore(snow, splash.firstChild);
     }
 
-    // <body> doesn't exist yet (we're in <head>), so hang it off <html>.
     document.documentElement.appendChild(splash);
 
-    const SHOW_MS = 2600;   // let the animation play out
+    const SHOW_MS = 2600;
     const started = Date.now();
 
     function hide() {
@@ -91,5 +70,5 @@
 
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", hide, { once: true });
     else hide();
-    setTimeout(() => splash.remove(), 4000); // safety net
+    setTimeout(() => splash.remove(), 4000);
 })();

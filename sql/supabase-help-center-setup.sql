@@ -1,22 +1,3 @@
--- Vendor Help Center builder (Coleby, 2026-12-14). Staff portal › IT Tools ›
--- Help Center (pages/help-center-builder.html) writes the articles the
--- Vendor Portal's Help Center shows (help.html and article.html there).
---
---   help_topics    one row per topic (Getting started, Bidding, ...), in order
---   help_articles  one row per article: English + Spanish title and body,
---                  status draft | soon | published, order inside its topic
---   help-center    public storage bucket for screenshots in articles
---
---   Staff with help.manage (new permission, IT + Super Admin to start) read
---   and change everything. Vendors never read the tables: the Vendor Portal
---   asks vendor-auth { action: "help" } / { action: "help_article" }, which
---   return only "soon" and "published" articles.
---
--- Safe to re-run. Run in Supabase -> SQL Editor, then redeploy vendor-auth:
---   supabase functions deploy vendor-auth --no-verify-jwt
-
--- 1. Permission ------------------------------------------------------------------
-
 insert into public.permissions (key, category, page_label, label, description, governed_by, sort_order) values
   ('help.manage', 'Vendors & Companies', 'Vendor Help Center', 'Manage Vendor Help Center',
    'See the Help Center builder under IT Tools, and write, publish and remove Vendor Portal Help Center articles and topics', 'workgroup', 95)
@@ -29,8 +10,6 @@ select id, 'help.manage' from public.workgroups where name in ('IT', 'Super Admi
 on conflict (workgroup_id, permission_key) do nothing;
 
 
--- 2. Topics ----------------------------------------------------------------------
-
 create table if not exists public.help_topics (
   id uuid primary key default gen_random_uuid(),
   slug text not null unique,
@@ -38,14 +17,12 @@ create table if not exists public.help_topics (
   name_es text,
   summary text not null default '',
   summary_es text,
-  icon text not null default 'start',          -- start | bid | paper | pay | proj | help
+  icon text not null default 'start',
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
-
--- 3. Articles --------------------------------------------------------------------
 
 create table if not exists public.help_articles (
   id uuid primary key default gen_random_uuid(),
@@ -53,10 +30,10 @@ create table if not exists public.help_articles (
   slug text not null unique,
   title text not null,
   title_es text,
-  summary text not null default '',             -- one line, shown in search
+  summary text not null default '',
   body_html text not null default '',
   body_es_html text not null default '',
-  auto_translate boolean not null default true, -- Spanish re-made from English on save
+  auto_translate boolean not null default true,
   status text not null default 'draft' check (status in ('draft', 'soon', 'published')),
   sort_order int not null default 0,
   author_id uuid,
@@ -88,8 +65,6 @@ create policy help_articles_staff on public.help_articles
   with check (public.has_permission('help.manage'));
 
 
--- 4. Screenshot bucket (public: vendors see the pictures without signing in) ------
-
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 select 'help-center', 'help-center', true, 5242880, array['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 where not exists (select 1 from storage.buckets where id = 'help-center');
@@ -107,9 +82,6 @@ create policy help_center_delete on storage.objects
   for delete to authenticated
   using (bucket_id = 'help-center' and public.has_permission('help.manage'));
 
-
--- 5. Starting topics and "Coming soon" articles (today's Help Center) ------------
--- Only added once; edits made in the builder are never overwritten.
 
 insert into public.help_topics (slug, name, name_es, summary, summary_es, icon, sort_order) values
   ('getting-started', 'Getting started', 'Primeros pasos', 'Sign in without a password, add your team and switch the portal to Spanish.', 'Inicie sesión sin contraseña, agregue a su equipo y use el portal en español.', 'start', 1),
@@ -144,12 +116,6 @@ join public.help_topics t on t.slug = a.topic_slug
 on conflict (slug) do nothing;
 
 
--- 6. The Vendor FAQ as an article (2026-12-14) -----------------------------------
--- The 17 questions from the Vendor Portal's old faq.html, as dropdowns, in
--- English and Spanish. First article under Getting started; edit it in the
--- builder like any other article. faq.html now opens this article (with the
--- same #q1–#q17 links). Only added once.
-
 insert into public.help_articles (topic_id, slug, title, title_es, summary, body_html, body_es_html, auto_translate, status, sort_order, published_at, updated_by_name)
 select t.id, 'vendor-faq', 'Vendor FAQ', 'Preguntas frecuentes',
   '17 common questions about signing in, bidding, paperwork and your account.',
@@ -159,7 +125,6 @@ select t.id, 'vendor-faq', 'Vendor FAQ', 'Preguntas frecuentes',
 from public.help_topics t where t.slug = 'getting-started'
 on conflict (slug) do nothing;
 
--- Sanity check
 select t.sort_order, t.name, count(a.id) as articles,
        count(a.id) filter (where a.status = 'published') as published
 from public.help_topics t left join public.help_articles a on a.topic_id = t.id

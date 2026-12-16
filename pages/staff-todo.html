@@ -5,7 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <!-- Installable "Add to Home Screen" app (manifest.webmanifest + assets/icons/). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=xmas2026b">
     <meta name="mobile-web-app-capable" content="yes">
@@ -18,16 +17,11 @@
     <link rel="stylesheet" href="/css/styles.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
-    <!-- Vercel Web Analytics -->
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
 
 <body>
-
-<!-- Header and sidebar below are copied as-is from dashboard.html so this
-     page matches the rest of the portal. If you change the header/sidebar
-     markup in dashboard.html, mirror the change here too. -->
 
 <header class="header">
     <div class="header-left">
@@ -75,7 +69,6 @@
     </div>
 </header>
 
-<!-- Desktop loads with the sidebar collapsed (js/sidebar-collapse.js) - set here so it never paints open first -->
 <script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
 <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">Company Wide</div>
@@ -200,9 +193,6 @@
                 </div>
             </div>
 
-            <!-- Grouped by project — see loadProjectTodo() in staff-todo.js:
-                 project name as a heading (.project-todo-group__name), that
-                 project's open items listed under it, repeated per project. -->
             <div id="projectTodoList"></div>
         </div>
 
@@ -210,10 +200,6 @@
 
 </main>
 
-<!-- Change Password modal — opened from the "Change Password" action in
-     the notification center dropdown (see /js/change-password.js). Same
-     corporate popup styling (.modal-icon-header/.popup) used by the
-     app's other non-destructive modals. -->
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">
         <div class="workbook-preview-header">
@@ -254,7 +240,6 @@
 </div>
 
 
-<!-- Phone tab bar first, so it's there on the very first paint (not after the CDN loads). -->
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -275,18 +260,12 @@
 <script src="/js/nav-access.js"></script>
 <script src="/js/nav-approvals-badge.js"></script>
 
-<!-- Company Updates card (Company-wide To-Do) — dashboard.js defines
-     window.DashboardShared that update.js depends on; same load order as
-     project-home.html. -->
 <script src="/js/dashboard/dashboard.js"></script>
 <script src="/js/dashboard/update.js"></script>
 
 <script src="/js/staff-todo.js"></script>
 
 <script>
-/* ===========================
-   SIGN OUT
-=========================== */
 
 const signOutButton = document.getElementById("signOutButton");
 if (signOutButton) {
@@ -299,10 +278,6 @@ if (signOutButton) {
         }
     });
 }
-
-/* ===========================
-   HEADER NAME / NAV ACCESS
-=========================== */
 
 const userNameElement = document.getElementById("headerUserName");
 const brandInitials = document.getElementById("brandInitials");

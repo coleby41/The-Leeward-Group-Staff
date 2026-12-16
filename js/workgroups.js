@@ -1,30 +1,6 @@
-/* ===========================
-   WORKGROUPS (ROLES & PERMISSIONS) ADMIN PAGE
-   Requires: window.supabaseClient (supabase-auth.js), window.Permissions (permissions.js)
-
-   Lets IT / Super Admin see every workgroup, add new ones, and edit every
-   individual permission each workgroup has -- not just whole sidebar tabs
-   anymore (2026-09-18 rewrite). Reads/writes the same permissions /
-   workgroup_permissions tables as the per-page right-click editor
-   (js/permission-editor.js); this screen is just the full, browse-everything
-   view of the same data, plus workgroup add/delete and "Preview" (see
-   below).
-
-   Access to THIS page is a hardcoded IT/Super-Admin-only check, not itself
-   governed by the permissions table it manages -- otherwise editing your
-   own way out of this page would be possible.
-
-   PREVIEW: clicking "Preview" on a workgroup puts the browser into preview
-   mode (js/permissions.js) and sends you to the dashboard as that
-   workgroup would see it -- real tabs shown/hidden, real page content
-   gated, exactly like actually being a member of it. A banner (rendered by
-   nav-access.js on every page) makes it obvious you're previewing and
-   offers a one-click way back.
-=========================== */
-
-let workgroupRecords = [];      // [{ id, name }]
+let workgroupRecords = [];
 let selectedWorkgroupId = null;
-let permissionsCatalogByCategory = null; // Map<category, [{key,label,description,governed_by,page_label}]>
+let permissionsCatalogByCategory = null;
 
 function wgEscapeHtml(str) {
     const d = document.createElement("div");
@@ -54,10 +30,8 @@ function showWorkgroupsMessage(text, type) {
     el.className = `workbook-page-message ${type || ""}`;
     el.style.display = "block";
     if (type === "success") setTimeout(() => { el.style.display = "none"; }, 4000);
-    if (type === "success") window.showToast?.(text); // shared bottom-right popup (js/toast.js)
+    if (type === "success") window.showToast?.(text);
 }
-
-/* ---------- access gate ---------- */
 
 function enforceWorkgroupsAccess() {
     const profile = getWorkgroupsStaffProfile();
@@ -70,8 +44,6 @@ function enforceWorkgroupsAccess() {
 
     return allowed;
 }
-
-/* ---------- loading ---------- */
 
 function groupPermissionsByCategory() {
     const map = new Map();
@@ -112,8 +84,6 @@ async function loadWorkgroupsData() {
     if (!selectedWorkgroupId && workgroupRecords.length) selectedWorkgroupId = workgroupRecords[0].id;
     renderPermissionPanel();
 }
-
-/* ---------- workgroups list (add/remove/select) ---------- */
 
 function renderWorkgroupsList() {
     const list = document.getElementById("workgroupsList");
@@ -177,9 +147,6 @@ async function handleAddWorkgroup(event) {
 let pendingDeleteWorkgroupId = null;
 let pendingDeleteWorkgroupName = "";
 
-// Typing the workgroup's own name to confirm (same pattern used for project
-// deletion) -- cheap insurance against a one-click delete landing on the
-// wrong workgroup, which is otherwise unrecoverable.
 function deleteWorkgroupConfirmNameMatches() {
     const typed = document.getElementById("deleteWorkgroupConfirmNameInput").value;
     return pendingDeleteWorkgroupName.length > 0 && typed.trim() === pendingDeleteWorkgroupName;
@@ -237,8 +204,6 @@ async function confirmDeleteWorkgroup() {
     renderPermissionPanel();
     showWorkgroupsMessage("Workgroup deleted.", "success");
 }
-
-/* ---------- selected workgroup's permission panel ---------- */
 
 function renderPermissionPanel() {
     const wrap = document.getElementById("permissionPanelWrap");
@@ -321,14 +286,12 @@ async function toggleWorkgroupPermission(checkboxEl) {
         window.Permissions.applyPermissionChangeToCache(workgroupName, permissionKey, shouldGrant);
     } catch (error) {
         console.error("Failed to update permission:", error);
-        checkboxEl.checked = !shouldGrant; // revert the checkbox on failure
+        checkboxEl.checked = !shouldGrant;
         showWorkgroupsMessage("Couldn't save that change. Please try again.", "error");
     } finally {
         checkboxEl.disabled = false;
     }
 }
-
-/* ---------- wire up ---------- */
 
 window.addEventListener("DOMContentLoaded", function () {
     if (!enforceWorkgroupsAccess()) return;

@@ -1,13 +1,10 @@
-// Pre-tick "Remember this device" with this device's last choice. Phones and
-// the installed home-screen app are always ticked — they never time out.
 (function () {
   const remember = document.getElementById('rememberMe');
   if (!remember) return;
   let saved = null;
-  try { saved = localStorage.getItem('rememberDevice'); } catch (e) { /* ignore */ }
+  try { saved = localStorage.getItem('rememberDevice'); } catch (e) {  }
   const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
   const phone = standalone || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 820);
-  // Phones always stay signed in (see timeout.js), so the box is ticked there.
   remember.checked = phone || saved === '1';
 })();
 
@@ -32,13 +29,6 @@ function setMessage(element, text, type) {
   element.className = `auth-message ${type}`;
 }
 
-// Shown instead of updating loginMessage/resetMessage's text while a
-// sign-in or password-reset request is in flight (Coleby asked for a
-// popup instead of the text swapping through "Signing in..."/"Access
-// granted..."/etc, 2026-08-28). Stays generic ("Please wait...") rather
-// than tracking each stage, so nothing here needs to change as a request
-// progresses -- it just comes down once the request settles one way or
-// another.
 function showLoadingPopup() {
   if (!loadingOverlay) return;
   if (loadingSpinner) loadingSpinner.classList.remove('hidden');
@@ -55,11 +45,6 @@ function hideLoadingPopup() {
   if (loadingOverlay) loadingOverlay.classList.add('hidden');
 }
 
-// Swaps the same popup into an error state instead of leaving the error as
-// plain text under the form -- spinner replaced by a warning icon, the
-// message in red, and an Okay button to dismiss (Coleby asked for this
-// 2026-08-28: "add the Incorrect username or password. to the popup with a
-// okay"). Used for every sign-in/reset failure, not just that one message.
 function showErrorPopup(text) {
   if (!loadingOverlay) return;
   if (loadingSpinner) loadingSpinner.classList.add('hidden');
@@ -94,9 +79,6 @@ async function goToResetIfNeeded(profile) {
   return false;
 }
 
-// Account settings (2026-12-04): where to land after signing in, and the
-// "new sign-in" alert. Both quietly do nothing if account_settings isn't set
-// up yet (sql/supabase-account-settings.sql) or can't be read.
 const START_PAGES = { dashboard: '/pages/dashboard.html', projects: '/pages/projects.html', calendar: '/pages/calendar.html', 'my-tasks': '/pages/my-tasks.html' };
 
 function thisDeviceName() {
@@ -125,7 +107,7 @@ async function afterSignIn(profile) {
         link_label: 'Account settings',
       });
     }
-  } catch (e) { /* not set up yet: go Home, no alert */ }
+  } catch (e) {  }
   return page;
 }
 
@@ -146,25 +128,18 @@ if (form) {
 
     const matchedUser = await window.signInWithSupabase(username, password, message);
     if (!matchedUser) {
-      // signInWithSupabase already wrote the real error (wrong
-      // username/password, deactivated account, etc.) into `message` --
-      // pull it into the popup instead of leaving it as text under the
-      // form, then clear the inline copy so it isn't sitting there too
-      // once the popup is dismissed.
       const errorText = message ? message.textContent : '';
       setMessage(message, '', '');
       showErrorPopup(errorText || 'Unable to sign in. Try again.');
       return;
     }
 
-    // "Remember this device": stay signed in on this device (js/timeout.js
-    // skips the 5-minute idle sign-out). Unticked = the idle timeout applies.
     try {
       const remember = document.getElementById('rememberMe');
       if (remember && remember.checked) localStorage.setItem('rememberDevice', '1');
       else localStorage.setItem('rememberDevice', '0');
-      localStorage.setItem('lastActivityAt', String(Date.now())); // fresh sign-in counts as activity
-    } catch (e) { /* storage blocked — falls back to the idle timeout */ }
+      localStorage.setItem('lastActivityAt', String(Date.now()));
+    } catch (e) {  }
 
     if (await goToResetIfNeeded(matchedUser)) {
       hideLoadingPopup();
@@ -216,9 +191,6 @@ if (resetForm) {
   });
 }
 
-// Arrived here via auth-guard.js's redirect for an existing session that's
-// still flagged must_reset_password (e.g. IT reset someone's password, or
-// they closed the tab before finishing their first-login reset last time).
 if (new URLSearchParams(window.location.search).get('mustReset') === '1') {
   showResetStep();
 }

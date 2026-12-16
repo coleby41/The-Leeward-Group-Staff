@@ -1,20 +1,3 @@
-/* ===========================
-   CHANGE PASSWORD (Supabase) — shared across every page with the
-   notification center's bell dropdown. Opened via the "Change Password"
-   action added there (see notifications.js for the sibling dropdown
-   logic this loads alongside, and styles.css's
-   .notification-change-password-* rules for the button itself).
-
-   Requires the person's CURRENT password before accepting a new one.
-   Supabase's client-side auth.updateUser({ password }) trusts whatever
-   session is already active and does not itself check a "current
-   password" — so this re-verifies it explicitly first, the exact same
-   way sign-in already works (get_login_email RPC resolves the synthetic
-   auth email for this username, then a real signInWithPassword call
-   checks it), before ever calling updateUser. A wrong current password
-   fails at that re-auth step and never touches the account.
-=========================== */
-
 function getChangePasswordProfile() {
     if (window.currentSupabaseProfile) return window.currentSupabaseProfile;
     try { return JSON.parse(localStorage.getItem("staffProfile") || "null"); }
@@ -26,7 +9,7 @@ function setChangePasswordMessage(text, type) {
     if (!el) return;
     el.textContent = text || "";
     el.className = `auth-message ${type || ""}`.trim();
-    if (type === "success") window.showToast?.(text); // shared bottom-right popup (js/toast.js)
+    if (type === "success") window.showToast?.(text);
 }
 
 function setChangePasswordSubmitState(disabled, label) {
@@ -46,7 +29,6 @@ function openChangePasswordModal() {
     resetChangePasswordForm();
     document.getElementById("changePasswordModalOverlay")?.classList.remove("hidden");
     document.body.classList.add("popup-active");
-    // Close the notification dropdown itself so it doesn't sit open behind the modal.
     document.getElementById("notificationDropdown")?.classList.remove("active");
     document.getElementById("changePasswordCurrentInput")?.focus();
 }
@@ -95,9 +77,6 @@ async function handleChangePasswordSubmit(event) {
     setChangePasswordSubmitState(true, "Checking current password...");
     setChangePasswordMessage("Checking current password...", "");
 
-    // Re-verify the current password the same way sign-in does, rather than
-    // trusting whatever's typed — resolve this username's synthetic auth
-    // email, then a real signInWithPassword check against it.
     const { data: authEmail, error: lookupError } = await window.supabaseClient.rpc(
         "get_login_email",
         { p_username: username }

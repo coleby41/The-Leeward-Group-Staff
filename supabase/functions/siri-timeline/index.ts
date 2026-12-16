@@ -1,28 +1,3 @@
-// supabase/functions/siri-timeline/index.ts
-// "Hey Siri, Modify Timeline" -> Shortcut asks "What project would you like to modify?"
-// and "What would you like to modify about it?", then POSTs { project, change } here
-// with the employee's personal code in the x-siri-token header.
-// Works on the same tables as pages/project-timeline.html:
-//   schedule_phases, schedule_tasks, schedule_dependencies
-// Returns plain text that the Shortcut speaks back ("Got it! I have ... on <project>.").
-//
-// Deploy:  supabase functions deploy siri-timeline --no-verify-jwt
-//
-// Things employees can say as the "change":
-//   push framing back 5 days      | delay site clean 2 weeks
-//   pull framing forward 3 days   | move framing up 1 week
-//   move framing to november 18   | start site clean on 12/1
-//   push construction back 1 week (a phase name moves every task in it)
-//   framing 50 percent            | set framing to 75%
-//   mark framing done             | finish framing
-//   mark framing started
-//   add drywall after framing for 2 weeks
-//   add inspection on november 20
-//   add trash haul under site clean for 3 days
-//   add punch list in close out
-//   add milestone final walk on 1/15
-//   undo                          (reverts that employee's last voice change)
-
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const PHASES = "schedule_phases";
@@ -30,9 +5,8 @@ const TASKS = "schedule_tasks";
 const DEPS = "schedule_dependencies";
 const TOKENS = "siri_tokens";
 const LOG = "timeline_voice_log";
-const DEFAULT_DAYS = 7; // length of a new task when no "for N days" is said
+const DEFAULT_DAYS = 7;
 
-// Service role key lives only on the server; it bypasses RLS.
 const sb = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -47,7 +21,6 @@ type Who = { id: string; name: string; authUserId: string | null; superAdmin: bo
 
 Deno.serve(async (req) => {
   try {
-    // ---- who is this? (personal code from the Add to Siri setup) ----
     const who = await identify(req.headers.get("x-siri-token"));
     if (!who) return say("Your Siri code isn't valid. Set it up again from the Timeline page.", 401);
 
@@ -60,8 +33,6 @@ Deno.serve(async (req) => {
     if (!project) return say("I didn't catch the project name. Try again.");
     if (!change) return say("I didn't catch what to change. Try again.");
 
-    // ---- project ----
-    // Same rule as is_project_member(): Super Admin, or listed in project_members.
     let q = sb.from("projects").select("id, name, plan_locked_at, status").ilike("name", `%${project}%`).limit(5);
     if (!who.superAdmin) {
       const { data: mine } = await sb.from("project_members").select("project_id").eq("user_id", who.authUserId ?? "");
@@ -91,12 +62,10 @@ Deno.serve(async (req) => {
 
     if (cmd.kind === "add") return say(await addTask(cmd, proj.name, phases, tasks, ctx));
 
-    // ---- target: a task, or a whole phase ----
     const task = findByName(tasks, cmd.task);
     const phase = task ? null : findByName(phases, cmd.task);
     if (!task && !phase) return say(`There's no task like ${cmd.task} on ${proj.name}.`);
 
-    // ---- date changes ----
     if (cmd.kind === "shift" || cmd.kind === "moveTo") {
       let roots: Row[];
       let days: number;
@@ -111,7 +80,6 @@ Deno.serve(async (req) => {
       }
       if (days === 0) return say("It's already there.");
 
-      // Move the targets plus their subtasks and everything that comes after them.
       const ids = downstream(tasks, deps, roots.map((r) => r.id));
       const moving = tasks.filter((t) => ids.has(t.id));
       for (const t of moving) {
@@ -126,7 +94,6 @@ Deno.serve(async (req) => {
       return say(`Got it! I have ${label} moved ${plural(Math.abs(days), "day")} ${days > 0 ? "later" : "earlier"} on ${proj.name}.${when}${extra}`);
     }
 
-    // ---- status / progress (tasks only) ----
     if (!task) return say(`${phase.name} is a phase. Say a task name for status or progress.`);
     if (cmd.kind === "done") {
       await updateTask(task, { status: "complete", progress_percent: 100 }, ctx);
@@ -151,8 +118,6 @@ Deno.serve(async (req) => {
   }
 });
 
-// ================= auth =================
-
 async function sha256(s: string) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -165,13 +130,11 @@ async function identify(token: string | null): Promise<Who | null> {
     .eq("token_hash", hash).eq("revoked", false).maybeSingle();
   if (!data) return null;
 
-  // Inactive staff can't use Siri even if their code is still around.
   const { data: su } = await sb.from("staff_users")
     .select("full_name, active, auth_user_id, workgroup").eq("id", data.staff_user_id).maybeSingle();
   if (!su || su.active === false) return null;
   const groups: string[] = Array.isArray(su.workgroup) ? su.workgroup : [];
 
-  // First use of a new code retires that person's older codes.
   await sb.from(TOKENS).update({ last_used_at: new Date().toISOString() }).eq("id", data.id);
   await sb.from(TOKENS).update({ revoked: true })
     .eq("staff_user_id", data.staff_user_id).eq("revoked", false).neq("id", data.id);
@@ -182,8 +145,6 @@ async function identify(token: string | null): Promise<Who | null> {
     superAdmin: groups.includes("Super Admin"),
   };
 }
-
-// ================= writes (all logged for undo) =================
 
 type Ctx = { who: Who; projectId: string; command: string; batch: string; planLocked: boolean };
 
@@ -216,14 +177,12 @@ async function addTask(cmd: AddCmd, projName: string, phases: Row[], tasks: Row[
   const underPhase = cmd.under && !parent ? findByName(phases, cmd.under) : null;
   if (cmd.under && !parent && !underPhase) return `There's no task or phase like ${cmd.under} on ${projName}.`;
 
-  // Start: spoken date > day after the "after" task > parent's start > today
   const start = cmd.date
     ?? (after ? addDays(after.end_date, 1)! : null)
     ?? parent?.start_date
     ?? today();
   const end = cmd.milestone ? start : addDays(start, (cmd.days ?? DEFAULT_DAYS) - 1)!;
 
-  // Phase: named phase > parent's/after's phase > phase whose tasks cover the start date > last phase
   const phaseId = underPhase?.id ?? parent?.phase_id ?? after?.phase_id
     ?? phases.find((p) => tasks.some((t) => t.phase_id === p.id && (t.start_date ?? t.end_date) <= start && t.end_date >= start))?.id
     ?? phases[phases.length - 1].id;
@@ -239,8 +198,6 @@ async function addTask(cmd: AddCmd, projName: string, phases: Row[], tasks: Row[
     name: titleCase(cmd.title),
     start_date: start,
     end_date: end,
-    // Plan locked → a task added by voice is new scope: its plan dates
-    // start equal to its own (see sql/supabase-project-overview-plan.sql).
     plan_start_date: ctx.planLocked ? start : null,
     plan_end_date: ctx.planLocked ? end : null,
     sort_order: sortOrder,
@@ -262,7 +219,6 @@ async function addTask(cmd: AddCmd, projName: string, phases: Row[], tasks: Row[
     if (dErr) console.error("dependency insert failed", dErr);
   }
 
-  // before.__created tells undo to delete the row (its dependency goes with it)
   await log(ctx, created.id, { __created: true }, created);
 
   const phaseName = phases.find((p) => p.id === phaseId)?.name;
@@ -272,7 +228,6 @@ async function addTask(cmd: AddCmd, projName: string, phases: Row[], tasks: Row[
     : `Got it! I have ${created.name} added${where} on ${projName}, ${fmt(start)} to ${fmt(end)}.`;
 }
 
-// Revert this person's most recent voice change (every row in that batch).
 async function undo(who: Who) {
   const { data: last } = await sb.from(LOG).select("batch_id")
     .eq("staff_user_id", who.id).eq("undone", false)
@@ -296,8 +251,6 @@ async function undo(who: Who) {
   return say(`Got it! I undid "${rows?.[0]?.command}".`);
 }
 
-// ================= parsing =================
-
 type AddCmd = { kind: "add"; title: string; milestone?: boolean; after?: string; under?: string; date?: string; days?: number };
 type Cmd =
   | { kind: "shift"; task: string; days: number }
@@ -318,12 +271,11 @@ const AMT = String.raw`(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|te
 function parse(t: string): Cmd | null {
   let m: RegExpMatchArray | null;
 
-  // "add drywall after framing starting nov 20 for 2 weeks" / "add milestone final walk on 1/15"
   if ((m = t.match(/^(?:add|create|new)\s+(.+)$/))) {
     let rest = m[1];
     const cmd: AddCmd = { kind: "add", title: "" };
     if ((m = rest.match(/^(?:a\s+)?milestone\s+(?:called\s+)?(.+)$/))) { cmd.milestone = true; rest = m[1]; }
-    for (let k = 0; k < 3; k++) { // peel optional clauses off the end, any order
+    for (let k = 0; k < 3; k++) {
       let c: RegExpMatchArray | null;
       if (cmd.days === undefined && (c = rest.match(new RegExp(String.raw`\s+(?:for|lasting)\s+${AMT}$`)))) {
         cmd.days = num(c[1]) * unitDays(c[2]);
@@ -339,21 +291,17 @@ function parse(t: string): Cmd | null {
     return cmd.title ? cmd : null;
   }
 
-  // "framing 50 percent" / "set framing to 75%"
   if ((m = t.match(/^(?:set\s+|mark\s+)?(.+?)\s+(?:to\s+|at\s+|is\s+)?(\d{1,3})\s*(?:%|percent)(?:\s+(?:done|complete))?$/)))
     return { kind: "progress", task: m[1], progress: +m[2] };
 
-  // "move framing to november 18" / "start site clean on 12/1"
   if ((m = t.match(/^(?:move|start|reschedule|set)\s+(.+?)\s+(?:to|for|on)\s+(.+)$/))) {
     const d = parseDate(m[2]);
     if (d) return { kind: "moveTo", task: m[1], date: d };
   }
 
-  // earlier
   if ((m = t.match(new RegExp(String.raw`^(?:pull|move|bring|bump|slide)\s+(.+?)\s+(?:up|forward|in|ahead|earlier)\s+(?:by\s+)?${AMT}$`))))
     return { kind: "shift", task: m[1], days: -num(m[2]) * unitDays(m[3]) };
 
-  // later
   if ((m = t.match(new RegExp(String.raw`^(?:push|delay|move|bump|slide)\s+(.+?)\s+(?:back\s+|out\s+)?(?:by\s+)?${AMT}(?:\s+(?:back|out|later))?$`))))
     return { kind: "shift", task: m[1], days: num(m[2]) * unitDays(m[3]) };
 
@@ -366,8 +314,6 @@ function parse(t: string): Cmd | null {
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-// "november 18", "nov 18th 2027", "11/18", "11/18/27", "2026-11-18".
-// No year -> this year, or next year if that date already passed.
 function parseDate(raw: string): string | null {
   const s = raw.replace(/(\d+)(st|nd|rd|th)\b/g, "$1").replace(/,/g, "").trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
@@ -390,8 +336,6 @@ function parseDate(raw: string): string | null {
   return iso(y, mo, d);
 }
 
-// ================= helpers =================
-
 const today = () => new Date().toISOString().slice(0, 10);
 const iso = (y: number, m: number, d: number) =>
   `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -409,14 +353,12 @@ const diffDays = (a: string, b: string) => Math.round((Date.parse(b) - Date.pars
 const fmt = (d: string | null) =>
   d ? new Date(d + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "no date";
 
-// Exact name match first, then partial.
 function findByName(rows: Row[], q: string) {
   const nq = norm(q.replace(/^the\s+/, "").replace(/\s+(phase|task)$/, ""));
   return rows.find((r) => norm(r.name) === nq) ??
     rows.find((r) => norm(r.name).includes(nq) || nq.includes(norm(r.name)));
 }
 
-// Roots + their subtasks (parent_task_id) + successors (schedule_dependencies), recursively.
 function downstream(tasks: Row[], deps: Row[], rootIds: string[]) {
   const found = new Set<string>(rootIds);
   const stack = [...rootIds];

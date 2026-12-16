@@ -1,19 +1,3 @@
-// Vendor Portal -- purchase orders, schedules of values (SOV) and pay
-// requests (2026-12-05, plan: claude/purchase-orders-sov-plan.md).
-// Imported by index.ts. Every handler only sees the signed-in vendor's
-// own company's POs.
-//
-//   pos                          every PO the vendor can see (not draft / void), all projects
-//   po { id }                    one PO: lines (original, changes, current, billed),
-//                                change history, pay requests
-//   sov_accept { id }            accept the SOV (contract POs waiting on the vendor)
-//   sov_comment { id, comment?, lines: [{ id, comment }] }
-//                                send comments to Leeward instead of accepting
-//   pay_request_upload_url { po_id, file_name }   upload slot for the invoice PDF
-//   submit_pay_request { po_id, invoice_number?, path, file_name,
-//                        lines: [{ id, entered_as: 'pct' | 'amount', value }] }
-//   pay_request_file_url { id }  short-lived link to their own invoice PDF
-
 import { formatMoney, json } from "../_shared/bid-common.ts";
 import { type Row, type VendorContext, STAFF_PORTAL_URL, clean, notifyStaff, safeFileName } from "../_shared/vendor-common.ts";
 
@@ -35,16 +19,12 @@ async function rows(q: PromiseLike<{ data: unknown; error: unknown }>): Promise<
   return (res.data as Row[]) || [];
 }
 
-// The PO, if it belongs to this vendor's company and the vendor may see it.
 async function loadPo(ctx: VendorContext, id: unknown): Promise<Row | null> {
   if (!ctx.company || !isId(id)) return null;
   const { data } = await ctx.admin.from("purchase_orders").select("*").eq("id", String(id)).eq("company_id", ctx.company.id).maybeSingle();
   return data && VISIBLE.includes(data.status) ? data : null;
 }
 
-// Building labels for a line's group: "3, 7, 8" with qty 3 -> Bldg 3, Bldg 7,
-// Bldg 8. No numbers -> Bldg #1..n, or one unit ("") for a single building /
-// site-wide group / manual PO item. Same rule as the staff page.
 export function buildingLabels(numbers: unknown, qty: number): string[] {
   const nums = String(numbers || "").split(/[,;.\s]+/).map((x) => x.trim()).filter(Boolean);
   if (nums.length && nums.length === qty) return nums.map((n) => "Bldg " + n);
@@ -54,9 +34,6 @@ export function buildingLabels(numbers: unknown, qty: number): string[] {
 
 const retPctOf = (l: Row, po: Row) => (l.retainage_pct != null ? Number(l.retainage_pct) : Number(po.retainage_pct) || 0);
 
-// Lines with original, change total, current and billed-to-date -- overall
-// and per building -- plus, for Retention draws, what each building can
-// release now (its retainage held, once every other draw in the group is 100%).
 async function poLines(ctx: VendorContext, po: Row) {
   const [lines, changes, prs] = await Promise.all([
     rows(ctx.admin.from("po_lines").select("*").eq("po_id", po.id).order("sort_order")),
@@ -66,8 +43,8 @@ async function poLines(ctx: VendorContext, po: Row) {
   const prIds = prs.map((r) => r.id);
   const prl = prIds.length ? await rows(ctx.admin.from("pay_request_lines").select("pay_request_id, po_line_id, building_label, entered_as, amount, retainage_amount").in("pay_request_id", prIds)) : [];
   const counted = new Set(prs.filter((r) => BILLED.includes(r.status)).map((r) => r.id));
-  const billedB = new Map<string, number>();     // line|bldg -> billed
-  const heldB = new Map<string, number>();       // group|bldg -> retainage held (less released)
+  const billedB = new Map<string, number>();
+  const heldB = new Map<string, number>();
   const lineById = new Map(lines.map((l) => [l.id, l]));
   const gk = (l: Row) => l.group_key || l.id;
   prl.forEach((r) => {
@@ -99,7 +76,6 @@ async function poLines(ctx: VendorContext, po: Row) {
       release: {} as Row,
     };
   });
-  // Retention: per building, available once the group's other draws are all 100%.
   out.filter((l) => l.is_retention).forEach((r) => {
     const steps = out.filter((l) => l.group_key === r.group_key && !l.is_retention);
     r.buildings.forEach((b) => {
@@ -121,10 +97,6 @@ function prOut(r: Row) {
   };
 }
 
-// Money summary for one PO, for the vendor Home page (2026-12-08).
-// paid / paid_this_year: net of paid pay requests. waiting: net of requests
-// Leeward hasn't paid yet. retainage_held: held on billed work, less released.
-// last_paid: the newest paid request. sent_back: the newest request, if Leeward returned it.
 function paySummary(lines: Row[], prs: Row[]) {
   const year = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
   const yearOf = (iso: string) => new Date(iso).toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
@@ -160,7 +132,6 @@ export async function pos(ctx: VendorContext): Promise<Response> {
       id: p.id, po_number: p.po_number, kind: p.kind, title: p.title, status: p.status, project_id: p.project_id, project_name: names.get(p.project_id) || "",
       current, billed, open_requests: prs.filter((r) => ["submitted", "pm_approved"].includes(r.status)).length,
       needs_you: p.status === "sov_sent" || prs.some((r) => r.status === "rejected" && r.request_number === Math.max(...prs.map((x) => x.request_number))),
-      // Vendor Home (2026-12-08): what's been paid, what's waiting, retainage held.
       ...paySummary(lines, prs),
     });
   }
@@ -210,7 +181,6 @@ export async function sovAccept(ctx: VendorContext, body: Row): Promise<Response
     status: "active", sov_accepted_at: now, sov_accepted_by_name: `${who(ctx)} (${company(ctx)})`,
   }).eq("id", p.id).eq("status", "sov_sent");
   if (error) throw error;
-  // Comments are answered by accepting.
   await ctx.admin.from("po_lines").update({ vendor_comment: null, vendor_commented_at: null }).eq("po_id", p.id);
   await notifyStaff(ctx.admin, await staffFor(ctx, p), {
     title: "SOV accepted",
@@ -277,11 +247,6 @@ export async function submitPayRequest(ctx: VendorContext, body: Row): Promise<R
   const { lines, prs } = await poLines(ctx, p);
   if (prs.some((r) => ["submitted", "pm_approved"].includes(r.status))) return fail("one_open", 409);
 
-  // Lines: [{ id, buildings: ['Bldg 7', ...] (blank = every building),
-  //           entered_as: 'pct' | 'amount' | 'retention', value }]
-  // % / $ are for ONE building and apply to each building picked.
-  // 'retention' releases each picked building's retainage held on that
-  // group (only once its other draws are 100%).
   const given: Row[] = Array.isArray(body.lines) ? body.lines : [];
   const out: Row[] = [];
   for (const g of given) {
@@ -318,17 +283,13 @@ export async function submitPayRequest(ctx: VendorContext, body: Row): Promise<R
 
   let gross = r2(out.reduce((s, l) => s + l.amount, 0));
   if (p.kind === "manual" && Number(p.tax_pct)) gross = r2(gross * (1 + Number(p.tax_pct) / 100));
-  // Retainage is per draw step (0% on material, 10% on labor...), worked out per row above.
   const retainage = r2(out.reduce((s, l) => s + l.retainage_amount, 0));
 
-  // Back charges: if a line's current value is now below what was already
-  // billed on it, the difference comes off this payment (plan, Dec 5).
   let deduction = 0;
   const notes: string[] = [];
   for (const l of lines.filter((x) => !x.is_retention)) {
     const overBilled = r2(l.billed - l.current);
     if (overBilled > 0 && l.history.some((h: Row) => h.kind === "bc")) {
-      // Only deduct what hasn't been taken off an earlier payment already.
       deduction += overBilled; notes.push(l.description);
     }
   }

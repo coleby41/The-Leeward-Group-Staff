@@ -1,47 +1,15 @@
-/* ===========================================================
-   ARCHIVED PROJECTS ARE READ ONLY (2026-11-17)
-
-   Coleby: "if a project is on archive then you can't edit anything, and
-   just read it ... a popup that states that the project is on archive and
-   the project manager will have to open it ... a banner that says ... you
-   can't edit the project."
-
-   Loaded on every project page before project-shell.js. The shell calls
-   window.ProjectArchived.apply(project) once the project has loaded. For an
-   archived project this:
-     - shows a banner at the top of the page
-     - stops edit buttons (Add / Edit / Delete / Upload / Save …), checkboxes
-       and drag-and-drop before they do anything, and shows the popup
-     - refuses any save to the database from this page (insert / update /
-       upsert / delete, file uploads, write functions) and shows the popup,
-       so nothing gets through even if a button isn't caught above
-     - gives the project manager (or a Super Admin) a "Reopen project"
-       button, which sets the status back to Active
-
-   The database refuses the same writes too — see
-   sql/supabase-project-archive-readonly.sql.
-
-   Anything inside [data-archived-ok] is left alone (the offload banner and
-   guide on the Overview use this, since saving to a hard drive is allowed).
-=========================================================== */
-
 (function () {
     "use strict";
 
     const MSG = "This project is archived and is read only. The project manager needs to reopen it before anything can be changed.";
 
-    // Buttons whose label starts with one of these are edits.
     const EDIT_WORDS = /^(\+|(add|new|edit|delete|remove|upload|save|create|lock|import|invite|send|resend|mark|assign|move|rename|archive|award|log|submit|approve|reject|duplicate|replace|tag|update|change|sign|request|attach|refill|record|complete|fund|unfund|drop|split|camera|remind|reopen|start draw|take off|retry filing|contract is needed|not needed)\b)/i;
-    // …except these, which never change project data.
     const NOT_EDITS = /^(sign out|log ?out|change password|update password|mark as read)\b/i;
 
-    // Left alone: chrome, the offload flow, and this file's own UI.
     const SAFE_ZONES = ".sidebar, .header, header, [data-archived-ok], #povArchiveBanner, #povDriveOverlay, #povArchiveOverlay, .par-banner, #parOverlay";
 
-    // Writes that never belong to the project's data.
     const PASS_TABLES = /(log|activity|audit|notification|_reads?$)/i;
 
-    // Database functions that change data.
     const WRITE_RPCS = new Set([
         "lock_project_plan", "finalize_incident_report_approval", "delete_incident_report_with_cleanup",
         "next_bc_number", "next_vpo_numbering"
@@ -50,8 +18,6 @@
     let project = null;
     let canReopen = false;
     let lastPopup = 0;
-
-    /* ---------- popup + banner ---------- */
 
     function esc(s) {
         const d = document.createElement("div");
@@ -110,7 +76,6 @@
         if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active");
     }
 
-    // Several blocked things can fire at once (a click, then its save) — one popup.
     function blockedPopup() {
         const now = Date.now();
         if (now - lastPopup < 600) return;
@@ -156,8 +121,6 @@
         if (b) b.addEventListener("click", () => openPopup("reopen"));
     }
 
-    /* ---------- stop edits in the page ---------- */
-
     function labelOf(el) {
         return (el.textContent || el.getAttribute("aria-label") || el.getAttribute("title") || el.value || "")
             .replace(/\s+/g, " ").trim();
@@ -201,21 +164,17 @@
         document.addEventListener("dragstart", guardDrag, true);
         document.addEventListener("dragover", guardDrag, true);
         document.addEventListener("drop", guardDrag, true);
-        // Inline-editable text (e.g. task names) stays put.
         new MutationObserver(() => {
             document.querySelectorAll("main [contenteditable=true]").forEach(n => n.setAttribute("contenteditable", "false"));
         }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["contenteditable"] });
         document.body.classList.add("project-archived");
     }
 
-    /* ---------- stop saves to the database ---------- */
-
     let origFrom = null;
 
     function blockedResult() {
         blockedPopup();
         const res = { data: null, error: { message: MSG, code: "PROJECT_ARCHIVED" }, status: 403, count: null };
-        // Chainable like a real query (.eq().select().single()…), resolves to the error.
         const chain = new Proxy(function () {}, {
             get(_t, key) {
                 if (key === "then") return (ok, bad) => Promise.resolve(res).then(ok, bad);
@@ -245,8 +204,6 @@
         origFrom = sb.from.bind(sb);
         sb.from = function (table) {
             const q = origFrom(table);
-            // The projects row has its own rules (offload fields, reopen) — the
-            // database checks it, so let it through.
             if (table === "projects" || PASS_TABLES.test(table)) return q;
             return guardMethods(q, ["insert", "update", "upsert", "delete"]);
         };
@@ -265,14 +222,10 @@
         }
     }
 
-    /* ---------- entry ---------- */
-
     async function apply(p) {
         if (!p || (p.status || "") !== "archived") return;
         project = p;
         const sb = window.supabaseClient;
-        // Guards go on right away (before the page's own script runs), the
-        // banner once we know whether this person can reopen.
         guardClient(sb);
         guardPage();
         buildPopup();

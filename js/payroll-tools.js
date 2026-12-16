@@ -1,28 +1,12 @@
-/* ============================================================================
-   payroll-tools.js — "Set Timesheet Period" card + Accounting Employee
-   Dashboard (roster, Add Employee, timesheet detail, approved queue) on
-   payroll-tools.html.
-
-   Pay period date helpers (ppParseDate, ppFormatLong, loadPayPeriods,
-   getNextPayPeriod, getCurrentPayPeriod, allPayPeriods) now live in
-   pay-periods-shared.js, loaded before this file — see that file for docs.
-
-   Uses window.supabaseClient, exposed globally by supabase-auth.js.
-   initPayrollToolsCard() is called from payroll-tools.html's updateNavAccess()
-   once we know the signed-in staff member actually has Payroll Tools access.
-============================================================================ */
-
-let calendarViewDate = new Date(); // month currently shown in the View Calendar popup
+let calendarViewDate = new Date();
 
 function payrollCan(permissionKey) {
   return window.Permissions ? window.Permissions.hasPermission(permissionKey) : true;
 }
 
-// Also used by the Announcements block in payroll-tools.html's own inline
-// script, which loads after this file so payrollCan() is already global.
 async function applyPayrollPermissionsToUI() {
   if (window.Permissions) {
-    try { await window.Permissions.initPermissions(); } catch { /* hasPermission() fails open regardless */ }
+    try { await window.Permissions.initPermissions(); } catch {  }
   }
   const newPayPeriodBtn = document.getElementById('newPayPeriodBtn');
   if (newPayPeriodBtn) newPayPeriodBtn.classList.toggle('hidden', !payrollCan('payroll.manage_pay_periods'));
@@ -36,8 +20,6 @@ async function applyPayrollPermissionsToUI() {
 
 const PP_MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const PP_DAY_NAMES_SHORT = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-
-/* ------------------------- Next-payday summary ------------------------- */
 
 function renderNextPayday() {
   const el = document.getElementById('nextPaydayValue');
@@ -53,9 +35,6 @@ async function initPayrollToolsCard() {
   await initAccountingDashboard();
 }
 
-/* -------------------------- Popup outside-click-to-close -------------------------- */
-/* ppOpenOverlay/ppCloseOverlay themselves now live in pay-periods-shared.js. */
-
 document.addEventListener('DOMContentLoaded', function () {
   ['payPeriodCalendarOverlay', 'newPayPeriodOverlay', 'addEmployeeOverlay', 'employeeDetailOverlay'].forEach(id => {
     const overlay = document.getElementById(id);
@@ -65,8 +44,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
-
-/* ------------------------------- View Calendar popup ------------------------------- */
 
 function openPayPeriodCalendar() {
   const next = getNextPayPeriod();
@@ -151,12 +128,7 @@ async function deletePayPeriod(id) {
   renderPayPeriodList();
 }
 
-/* --------------------------- Make a New Pay Period popup --------------------------- */
-
 function openNewPayPeriodModal() {
-  // Defense in depth -- newPayPeriodBtn is already hidden without this
-  // permission, so this silently no-ops rather than showing an error
-  // against a modal that isn't open yet.
   if (!payrollCan('payroll.manage_pay_periods')) return;
   document.getElementById('newPayPeriodStart').value = '';
   document.getElementById('newPayPeriodEnd').value = '';
@@ -206,22 +178,13 @@ async function submitNewPayPeriod(event) {
   ppCloseOverlay('newPayPeriodOverlay');
 }
 
-/* ============================================================================
-   ACCOUNTING EMPLOYEE DASHBOARD
-   Roster (payroll_employees), Add Employee, per-employee timesheet detail
-   review, and the Approved Queue. All joins are done client-side against a
-   flat staff_users fetch (staffDirectoryById) rather than PostgREST embeds,
-   matching how the rest of this app avoids relying on FK-name-dependent
-   embed syntax.
-============================================================================ */
-
-let staffDirectory = [];              // every staff_users row
-let staffDirectoryById = new Map();   // id -> staff_users row
-let payrollEmployees = [];            // every payroll_employees row
-let currentPeriodTimesheets = [];     // timesheets for the open pay period (sparse — not every employee has one yet)
-let approvedQueueTimesheets = [];     // timesheets with status Sent to Accounting / Processed, any period
-let approvedQueueHoursByTimesheet = new Map(); // timesheet_id -> total hours
-let activeEmployeeDetailId = null;    // payroll_employees.id currently open in the detail modal
+let staffDirectory = [];
+let staffDirectoryById = new Map();
+let payrollEmployees = [];
+let currentPeriodTimesheets = [];
+let approvedQueueTimesheets = [];
+let approvedQueueHoursByTimesheet = new Map();
+let activeEmployeeDetailId = null;
 
 const STATUS_PILL_CLASS = {
   'Not Started': 'ts-not-started',
@@ -239,9 +202,6 @@ function statusPillHtml(status) {
 }
 
 async function loadStaffDirectory() {
-  // Reads go through staff_users_directory (a view that omits password_hash)
-  // now that the base table's RLS no longer grants anon a direct SELECT —
-  // see supabase-staff-users-rls-setup.sql.
   const { data, error } = await supabaseClient
     .from('staff_users_directory')
     .select('id, full_name, username, manager_id, role, workgroup');
@@ -264,8 +224,6 @@ async function initAccountingDashboard() {
   renderApprovedQueue();
 }
 
-/* ------------------------------- Roster loading ------------------------------- */
-
 async function loadPayrollEmployees() {
   const { data, error } = await supabaseClient.from('payroll_employees').select('*');
   if (error) { console.error('Failed to load payroll employees:', error); payrollEmployees = []; return; }
@@ -286,8 +244,6 @@ async function loadCurrentPeriodTimesheets() {
 function timesheetForEmployee(payrollEmployeeId) {
   return currentPeriodTimesheets.find(t => t.payroll_employee_id === payrollEmployeeId) || null;
 }
-
-/* ------------------------------- Employee cards ------------------------------- */
 
 function renderEmployeeCards() {
   const grid = document.getElementById('employeeCardGrid');
@@ -319,11 +275,7 @@ function renderEmployeeCards() {
   }).join('');
 }
 
-/* ------------------------------- Add Employee popup ------------------------------- */
-
 async function openAddEmployeeModal() {
-  // Defense in depth -- addEmployeeBtn is already hidden without this
-  // permission, so this silently no-ops.
   if (!payrollCan('payroll.add_remove_employee')) return;
   await loadStaffDirectory();
   const existingStaffIds = new Set(payrollEmployees.map(e => e.staff_id));
@@ -386,8 +338,6 @@ async function submitAddEmployee(event) {
   renderEmployeeCards();
 }
 
-/* ------------------------------- Employee detail popup ------------------------------- */
-
 async function openEmployeeDetailModal(payrollEmployeeId) {
   activeEmployeeDetailId = payrollEmployeeId;
   const emp = payrollEmployees.find(e => e.id === payrollEmployeeId);
@@ -437,7 +387,6 @@ async function saveEmployeeDetails(event) {
     hourly_rate: rateVal ? Number(rateVal) : null,
     employment_type: document.getElementById('editEmployeeType').value,
     overtime_exempt: document.getElementById('editEmployeeOvertimeExempt').checked,
-    // Accounting types the PTO balance; approved PTO requests take hours off it.
     pto_balance_hours: Number(document.getElementById('editEmployeePto')?.value) || 0
   }).eq('id', activeEmployeeDetailId);
 
@@ -448,7 +397,7 @@ async function saveEmployeeDetails(event) {
   }
 
   if (msg) { msg.textContent = 'Saved.'; msg.className = 'auth-message success'; }
-  window.showToast?.(); // shared bottom-right popup (js/toast.js)
+  window.showToast?.();
   await loadPayrollEmployees();
   renderEmployeeCards();
 }
@@ -548,7 +497,7 @@ async function renderEmployeeDetailTimesheet(emp) {
     }
   }
 
-  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0) + Number(r.pto_hours || 0), 0); // PTO counts toward the total (Time Clock, 2026-12-07)
+  const totalHours = rows.reduce((sum, r) => sum + Number(r.regular_hours || 0) + Number(r.overtime_hours || 0) + Number(r.pto_hours || 0), 0);
   if (totalEl) totalEl.textContent = `Status: ${ts.status} · Total hours: ${totalHours.toFixed(2)}`;
 
   if (actionsEl) {
@@ -562,10 +511,6 @@ async function renderEmployeeDetailTimesheet(emp) {
         buttons.push(`<button type="button" class="auth-button auth-button--secondary auth-button--sm" onclick="markTimesheetComplete('${ts.id}')">Mark Complete</button>`);
       }
     }
-    // Unapprove is available any time after manager approval — including
-    // after Accounting has processed or fully completed it — since Coleby
-    // confirmed Accounting should be able to send a timesheet back even
-    // that late in the workflow.
     if (canUnapprove && ['Sent to Accounting', 'Processed', 'Complete'].includes(ts.status)) {
       buttons.push(`<button type="button" class="auth-button auth-button--red auth-button--sm" onclick="unapproveTimesheet('${ts.id}')">Unapprove</button>`);
     }
@@ -630,9 +575,6 @@ async function markTimesheetComplete(timesheetId) {
 
   await supabaseClient.from('timesheet_events').insert({ timesheet_id: timesheetId, event_type: 'completed', actor_id: actorId });
 
-  // The timesheet's own status update above already succeeded regardless of
-  // what happens here, so a PDF failure shouldn't look like the whole action
-  // failed — just surface it separately so it's not silently lost.
   try {
     const filePath = await generateFinalPdf(timesheetId);
     if (!filePath) {
@@ -647,12 +589,6 @@ async function markTimesheetComplete(timesheetId) {
   await refreshAccountingDashboardAfterAction();
 }
 
-// Accounting can send a timesheet back to the employee for corrections even
-// after manager approval — including after it's been Processed or fully
-// Complete. Requires a comment (same rule as a manager's rejection) so the
-// employee knows what to fix. If a final PDF already exists (timesheet was
-// Complete), it gets invalidated first since it reflected numbers that are
-// about to change.
 async function unapproveTimesheet(timesheetId) {
   if (!payrollCan('payroll.unapprove_timesheet')) return;
   const commentEl = document.getElementById('employeeDetailComment');
@@ -662,7 +598,7 @@ async function unapproveTimesheet(timesheetId) {
 
   const actorId = window.currentSupabaseProfile?.id || null;
 
-  await invalidateFinalPdf(timesheetId); // no-op if no final PDF exists yet — see payroll-pdf-stub.js
+  await invalidateFinalPdf(timesheetId);
 
   const { error } = await supabaseClient.from('timesheets').update({
     status: 'Needs Corrections',
@@ -693,8 +629,6 @@ async function refreshAccountingDashboardAfterAction() {
   }
 }
 
-/* ------------------------------- Approved queue ------------------------------- */
-
 function switchDashboardTab(tab) {
   const tabs = { employees: ['dashTabEmployees', 'dashPanelEmployees'], queue: ['dashTabQueue', 'dashPanelQueue'], yearend: ['dashTabYearEnd', 'dashPanelYearEnd'] };
   Object.entries(tabs).forEach(([key, [tabId, panelId]]) => {
@@ -720,7 +654,7 @@ async function loadApprovedQueue() {
     const ids = approvedQueueTimesheets.map(t => t.id);
     const { data: entries, error: entriesError } = await supabaseClient
       .from('timesheet_entries')
-      .select('*') // includes pto_hours once the Time Clock SQL has run
+      .select('*')
       .in('timesheet_id', ids);
     if (entriesError) {
       console.error('Failed to load queue entry totals:', entriesError);
@@ -777,12 +711,6 @@ function renderApprovedQueue() {
 }
 
 
-/* ===========================
-   YEAR-END FORMS (2026-12-07)
-   One W-2 (employees) or 1099-NEC (contractors) per person per tax year,
-   stored as a staff_documents row in their folder with from_accounting =
-   true. Their Time Clock shows a banner until viewed_at is set.
-=========================== */
 let yearEndDocs = [];
 
 function yearEndFormFor(emp) {
@@ -792,7 +720,6 @@ function yearEndFormFor(emp) {
 async function loadYearEndForms() {
   const sel = document.getElementById('yearEndYear');
   if (sel && !sel.options.length) {
-    // In January the forms are for last year.
     const y = new Date().getFullYear() - (new Date().getMonth() < 6 ? 1 : 0);
     sel.innerHTML = [y + 1, y, y - 1, y - 2].map(v => `<option value="${v}" ${v === y ? 'selected' : ''}>${v}</option>`).join('');
     sel.addEventListener('change', loadYearEndForms);
@@ -852,7 +779,6 @@ async function sendYearEndForm(payrollEmployeeId, input) {
   const { error: upErr } = await supabaseClient.storage.from('staff-documents').upload(path, file, { contentType: 'application/pdf' });
   if (upErr) { console.error(upErr); window.showToast?.('Upload failed. Please try again.'); return; }
 
-  // Replacing: take down the old copy for that year.
   const old = yearEndDocs.filter(d => d.user_id === emp.staff_id);
   const { error } = await supabaseClient.from('staff_documents').insert({
     user_id: emp.staff_id, file_name: name, file_path: path, category: form.category,
