@@ -96,10 +96,26 @@ async function me(ctx: VendorContext) {
     preview: ctx.readOnly ? { by: ctx.previewBy } : null,
     // Every company this person is on (2026-12-17): drives My Dashboard and the
     // company header. Pending = an application still waiting on Leeward.
-    memberships: (await membershipsFor(ctx.admin, normalizeEmail(u.email))).map(({ user: m, company: c }) => ({
-      id: m.id, company_id: c?.id ?? null, name: c ? (c.FriendlyName || c.Name) : null, role: m.role, status: m.status,
-      current: m.id === u.id,
-    })),
+    memberships: await (async () => {
+      const list = await membershipsFor(ctx.admin, normalizeEmail(u.email));
+      // Pending ones (2026-12-17): name and date from their application, so
+      // "waiting for approval" can show what they applied for and when.
+      const appIds = list.filter(({ user: m, company: c }) => !c && m.application_id).map(({ user: m }) => m.application_id);
+      const apps = new Map<string, Row>();
+      if (appIds.length) {
+        const { data } = await ctx.admin.from("vendor_applications").select("id, legal_name, friendly_name, created_at").in("id", appIds);
+        (data || []).forEach((a: Row) => apps.set(a.id, a));
+      }
+      return list.map(({ user: m, company: c }) => {
+        const app: Row = m.application_id ? apps.get(m.application_id) : null;
+        return {
+          id: m.id, company_id: c?.id ?? null,
+          name: c ? (c.FriendlyName || c.Name) : app ? (app.friendly_name || app.legal_name) : null,
+          role: m.role, status: m.status, current: m.id === u.id,
+          applied_at: !c ? (app?.created_at || m.created_at) : null,
+        };
+      });
+    })(),
   });
 }
 
