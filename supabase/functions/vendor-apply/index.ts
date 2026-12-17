@@ -109,7 +109,9 @@ async function submit(body: Row) {
     added_by: "application",
   };
   let userId: string;
-  if (existing) {
+  // Reuse an old closed-out row only if it isn't tied to a company: a
+  // disabled login on another company stays on that company's team list.
+  if (existing && !existing.company_id) {
     const { error } = await admin.from("vendor_users").update(userRow).eq("id", existing.id);
     if (error) throw error;
     userId = existing.id;

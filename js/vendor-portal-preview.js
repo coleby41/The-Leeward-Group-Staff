@@ -69,7 +69,7 @@
         frame.className = "vpp-frame";
         frame.title = `Vendor Portal as ${current.company_name}`;
         frame.referrerPolicy = "no-referrer";
-        frame.src = `${current.portal_url}/invites.html#preview=${encodeURIComponent(current.token)}`;
+        frame.src = `${current.portal_url}/dashboard.html#preview=${encodeURIComponent(current.token)}`;
         wrap.appendChild(frame);
         const until = new Date(current.expires_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
         $("vppAs").textContent = `Viewing as ${current.company_name}`;

@@ -668,3 +668,31 @@ export function renderStaffEmail(opts: {
   ].join("\n");
   return { subject: opts.subject, html, text };
 }
+
+// "You have been added to <company>" for someone who ALREADY has a Vendor
+// Portal login on another company (2026-12-17, design canvas "Vendor Portal —
+// multiple companies" › Member email). Same template as the team invite; no
+// first-time FAQ note, plus the read-only reminder for members.
+export function renderAddedToCompanyEmail(lng: Lang, name: string, holderName: string, companyName: string, link: string, hours: number, isHolder: boolean): Rendered {
+  const es = lng === "es";
+  const h = escapeHtml(holderName), c = escapeHtml(companyName);
+  const paras = [
+    es ? `<b>${h}</b> lo agregó a la cuenta de <b>${c}</b> en el Portal de Proveedores de Leeward.`
+       : `<b>${h}</b> added you to the <b>${c}</b> account on the Leeward Vendor Portal.`,
+    es ? `Ya tiene una cuenta en el Portal de Proveedores, así que no hay nada nuevo que configurar. Use el mismo correo para iniciar sesión. <b>${c}</b> ahora aparece en Mis empresas en su panel, junto a sus otras empresas.`
+       : `You already have a Vendor Portal login, so there is nothing new to set up. Use the same email to sign in. <b>${c}</b> now shows under My companies on your dashboard, next to your other companies.`,
+  ];
+  const readOnly = es
+    ? `<b>Tiene acceso de solo lectura a ${c}.</b> Solo el titular de la cuenta, ${h}, puede actuar en nombre de la empresa.`
+    : `<b>You have read-only access to ${c}.</b> Only the account holder, ${h}, can act on behalf of the company.`;
+  const box = `<p style="margin:0 0 16px;background:#fdecec;border-radius:4px;padding:12px 14px;${F};font-size:13px;line-height:1.55;color:#8a1f1f;">${readOnly.replace(/<b>/g, "<strong>").replace(/<\/b>/g, "</strong>")}</p>`;
+  const note = strings(lng).approvedNote(hours);
+  const button = es ? `Abrir ${companyName}` : `Open ${companyName}`;
+  const inner = greeting(name, lng) + paras.map((t) => p(t)).join("") + (isHolder ? "" : box) + cta(link, escapeHtml(button), escapeHtml(note));
+  const title = es ? `Fue agregado a ${companyName}` : `You have been added to ${companyName}`;
+  return {
+    subject: es ? `Fue agregado a ${companyName} en el Portal de Proveedores de Leeward` : `You have been added to ${companyName} on the Leeward Vendor Portal`,
+    html: shell(lng, { kicker: strings(lng).portalKicker, title, sub: es ? `Agregado por ${holderName}` : `Added by ${holderName}` }, inner, `${strings(lng).footerPortal} ${strings(lng).replyNote}`),
+    text: textOf(name, lng, [...paras, ...(isHolder ? [] : [readOnly])], link, note),
+  };
+}

@@ -1,12 +1,12 @@
 import { CORS_HEADERS, escapeHtml, formatMoney, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
-import { renderStaffEmail, renderTeamInviteEmail } from "../_shared/bid-email.ts";
+import { renderAddedToCompanyEmail, renderStaffEmail, renderTeamInviteEmail } from "../_shared/bid-email.ts";
 import { paperworkState } from "../_shared/paperwork.ts";
 import { type ContractLayout, stampVendor } from "../_shared/contract-pdf.ts";
-import { PO_ACTIONS, PO_WRITE_ACTIONS } from "./po.ts";
+import { PO_ACTIONS, PO_WRITE_ACTIONS, pos as posList } from "./po.ts";
 import {
   STAFF_PORTAL_URL, TEAM_INVITE_LINK_HOURS, type Row, type VendorContext, clean, createLoginLink,
-  findVendorUserByEmail, lang, maskTaxId, normalizeEmail, notifyStaff, requireVendor, safeFileName,
+  findMembership, lang, maskTaxId, membershipsFor, normalizeEmail, notifyStaff, requireVendor, safeFileName,
   staffWithPermission,
 } from "../_shared/vendor-common.ts";
 
@@ -94,6 +94,12 @@ async function me(ctx: VendorContext) {
     company: ctx.company ? { id: ctx.company.id, name: ctx.company.Name, friendly_name: ctx.company.FriendlyName || null } : null,
     application,
     preview: ctx.readOnly ? { by: ctx.previewBy } : null,
+    // Every company this person is on (2026-12-17): drives My Dashboard and the
+    // company header. Pending = an application still waiting on Leeward.
+    memberships: (await membershipsFor(ctx.admin, normalizeEmail(u.email))).map(({ user: m, company: c }) => ({
+      id: m.id, company_id: c?.id ?? null, name: c ? (c.FriendlyName || c.Name) : null, role: m.role, status: m.status,
+      current: m.id === u.id,
+    })),
   });
 }
 
@@ -1041,10 +1047,13 @@ async function teamAdd(ctx: VendorContext, body: Row) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("bad_email", 400, { fields: ["email"] });
 
   const companyId = ctx.company!.id;
-  const existing = await findVendorUserByEmail(ctx.admin, email);
-  if (existing && (existing.company_id !== companyId || existing.status === "active" || existing.status === "pending")) {
-    return fail(existing.company_id === companyId ? "already_on_team" : "email_in_use", 409, { fields: ["email"] });
+  // 2026-12-17: one login can be on several companies. Only this company's
+  // row matters here; a login elsewhere just gets this company added.
+  const existing = await findMembership(ctx.admin, email, companyId);
+  if (existing && (existing.status === "active" || existing.status === "pending")) {
+    return fail("already_on_team", 409, { fields: ["email"] });
   }
+  const elsewhere = (await membershipsFor(ctx.admin, email)).some(({ user: m }) => m.status === "active" && m.company_id !== companyId);
 
   const { data: contacts } = await ctx.admin.from("Contacts").select("id, Email, Email2").eq("company_id", companyId);
   let contactId = (contacts || []).find((c: Row) => normalizeEmail(c.Email) === email || normalizeEmail(c.Email2) === email)?.id ?? null;
@@ -1059,6 +1068,7 @@ async function teamAdd(ctx: VendorContext, body: Row) {
   const row = {
     email, name, title: clean(body.title, 120), phone: clean(body.phone, 40), company_id: companyId,
     contact_id: contactId, role: "member", status: "active", language: ctx.user.language || "en", added_by: "vendor",
+    added_by_name: ctx.user.name || ctx.user.email, welcomed_at: null,
   };
   let userId: string;
   if (existing) {
@@ -1072,7 +1082,9 @@ async function teamAdd(ctx: VendorContext, body: Row) {
   }
 
   const link = await createLoginLink(ctx.admin, userId, { minutes: TEAM_INVITE_LINK_HOURS * 60 });
-  const mail = renderTeamInviteEmail(lang(row.language), name, ctx.user.name || ctx.user.email, companyName(ctx), link, TEAM_INVITE_LINK_HOURS);
+  const mail = elsewhere
+    ? renderAddedToCompanyEmail(lang(row.language), name, ctx.user.name || ctx.user.email, companyName(ctx), link, TEAM_INVITE_LINK_HOURS, false)
+    : renderTeamInviteEmail(lang(row.language), name, ctx.user.name || ctx.user.email, companyName(ctx), link, TEAM_INVITE_LINK_HOURS);
   const sent = await sendEmail({ to: email, subject: mail.subject, html: mail.html, text: mail.text });
   return json({ ok: true, emailed: sent.ok });
 }
@@ -1333,6 +1345,154 @@ async function saveProposal(ctx: VendorContext, body: Row) {
   return json({ ok: true });
 }
 
+/* ---------- One login, many companies (2026-12-17) ----------
+   Design canvas "Vendor Portal — multiple companies". Each vendor_users row
+   is one person's membership in one company; a session points at one of
+   them at a time (the "current company"). My Dashboard reads all of them.
+   Members stay view only on their member companies, same as before. */
+
+const BUSINESS_TYPES = ["llc", "corporation", "s_corporation", "partnership", "sole_proprietor"];
+const DEFAULT_WIDGETS = ["companies", "actions", "invites", "pay", "projects"];
+const ALL_WIDGETS = new Set([...DEFAULT_WIDGETS]);
+
+async function readJson(res: Response): Promise<Row> {
+  try { return await res.json(); } catch { return { ok: false }; }
+}
+
+// Everything My Dashboard shows, for every company this person is on.
+async function dashboard(ctx: VendorContext) {
+  const email = normalizeEmail(ctx.user.email);
+  const list = await membershipsFor(ctx.admin, email);
+  const companies = await Promise.all(list.map(async ({ user: m, company: c }) => {
+    if (m.status !== "active" || !c) {
+      let applied: Row = null;
+      if (m.application_id) {
+        const { data } = await ctx.admin.from("vendor_applications").select("legal_name, friendly_name, status, created_at").eq("id", m.application_id).maybeSingle();
+        applied = data || null;
+      }
+      return {
+        membership_id: m.id, company_id: null, status: "pending", role: m.role,
+        name: applied ? (applied.friendly_name || applied.legal_name) : null, applied_at: applied?.created_at || m.created_at,
+      };
+    }
+    const sub: VendorContext = { ...ctx, user: m, company: c };
+    const [inv, proj, po] = await Promise.all([invites(sub), projectsList(sub), posList(sub)].map((p) => p.then(readJson).catch(() => ({ ok: false }))));
+    return {
+      membership_id: m.id, company_id: c.id, status: "active", role: m.role,
+      name: c.FriendlyName || c.Name, legal_name: c.Name,
+      current: m.id === ctx.user.id,
+      added_by_name: m.added_by_name || null,
+      new: m.role === "member" && !m.welcomed_at && Boolean(m.added_by_name),
+      invites: inv.ok ? inv.invites : null,
+      projects: proj.ok ? proj.projects : null,
+      pos: po.ok ? po.pos : null,
+    };
+  }));
+  const { data: saved } = await ctx.admin.from("vendor_dashboard_layouts").select("widgets").eq("email", email).maybeSingle();
+  const widgets = Array.isArray(saved?.widgets) ? saved!.widgets.filter((w: unknown) => ALL_WIDGETS.has(String(w))) : DEFAULT_WIDGETS;
+  return json({ ok: true, companies, widgets, default_widgets: DEFAULT_WIDGETS });
+}
+
+// Point this session at another of the person's companies.
+async function switchCompany(ctx: VendorContext, body: Row) {
+  const companyId = Number(body.company_id);
+  if (!Number.isFinite(companyId)) return fail("not_found", 404);
+  if (ctx.company?.id === companyId) return json({ ok: true });
+  const target = await findMembership(ctx.admin, normalizeEmail(ctx.user.email), companyId);
+  if (!target || target.status !== "active") return fail("not_found", 404);
+  const { error } = await ctx.admin.from("vendor_sessions").update({ vendor_user_id: target.id }).eq("id", ctx.sessionId);
+  if (error) throw error;
+  return json({ ok: true });
+}
+
+// Save the order of My Dashboard's widgets (per person, every device).
+async function saveLayout(ctx: VendorContext, body: Row) {
+  const widgets = (Array.isArray(body.widgets) ? body.widgets : []).map(String).filter((w: string) => ALL_WIDGETS.has(w));
+  const unique = [...new Set(widgets)];
+  const { error } = await ctx.admin.from("vendor_dashboard_layouts").upsert({
+    email: normalizeEmail(ctx.user.email), widgets: unique, updated_at: new Date().toISOString(),
+  });
+  if (error) throw error;
+  return json({ ok: true, widgets: unique });
+}
+
+// They've seen "<name> added you to <company>".
+async function welcomeSeen(ctx: VendorContext, body: Row) {
+  const companyId = Number(body.company_id);
+  const m = Number.isFinite(companyId) ? await findMembership(ctx.admin, normalizeEmail(ctx.user.email), companyId) : null;
+  if (m && !m.welcomed_at) await ctx.admin.from("vendor_users").update({ welcomed_at: new Date().toISOString() }).eq("id", m.id);
+  return json({ ok: true });
+}
+
+// "Add another company": a new application with this person as its account
+// holder. Leeward approves it like any new vendor (Vendor Applications).
+async function addCompany(ctx: VendorContext, body: Row) {
+  const u = ctx.user;
+  const f = {
+    legal_name: clean(body.legal_name, 200),
+    friendly_name: clean(body.friendly_name, 200),
+    street: clean(body.street, 200), suite: clean(body.suite, 60), city: clean(body.city, 100),
+    state: clean(body.state, 2)?.toUpperCase() || null, zip: clean(body.zip, 10),
+    business_type: BUSINESS_TYPES.includes(String(body.business_type)) ? String(body.business_type) : null,
+    company_phone: clean(body.company_phone, 40),
+    company_email: normalizeEmail(body.company_email) || null,
+    website: clean(body.website, 200),
+    mail_to_business: true,
+    ssn_fid: clean(body.ssn_fid, 20),
+    w9_path: clean(body.w9_path, 400),
+    attest_authorized: body.attest_authorized === true,
+    attest_accurate: body.attest_accurate === true,
+  };
+  const missing = Object.entries({
+    legal_name: f.legal_name, friendly_name: f.friendly_name, business_type: f.business_type,
+    company_phone: f.company_phone, company_email: f.company_email, street: f.street, city: f.city, state: f.state, zip: f.zip,
+    ssn_fid: f.ssn_fid, w9_path: f.w9_path, attest_authorized: f.attest_authorized, attest_accurate: f.attest_accurate,
+  }).filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length) return fail("missing_fields", 400, { fields: missing });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.company_email!)) return fail("bad_email", 400, { fields: ["company_email"] });
+  if (!/^[0-9]{9}$/.test(f.ssn_fid!.replace(/[^0-9]/g, ""))) return fail("bad_tax_id", 400, { fields: ["ssn_fid"] });
+  if (!f.w9_path!.startsWith("applications/") || f.w9_path!.includes("..")) return fail("missing_fields", 400, { fields: ["w9_path"] });
+  const folder = f.w9_path!.split("/").slice(0, -1).join("/");
+  const fileName = f.w9_path!.split("/").pop();
+  const { data: listed } = await ctx.admin.storage.from("company-w9s").list(folder, { search: fileName });
+  if (!(listed || []).some((o: Row) => o.name === fileName)) return fail("w9_missing", 400, { fields: ["w9_path"] });
+
+  // One waiting application at a time per person.
+  const email = normalizeEmail(u.email);
+  const waiting = (await membershipsFor(ctx.admin, email)).some(({ user: m }) => m.status === "pending" && !m.company_id);
+  if (waiting) return fail("already_pending", 409);
+
+  const name = String(u.name || "").trim();
+  const [first, ...rest] = name.split(/\s+/);
+  const { data: application, error: appError } = await ctx.admin.from("vendor_applications").insert({
+    ...f,
+    contact_first_name: first || null, contact_last_name: rest.join(" ") || null, contact_name: name || null,
+    contact_title: u.title || null, contact_email: email, contact_phone: u.phone || null,
+    language: lang(u.language),
+    terms_version: clean(body.terms_version, 40) || "accepted-with-existing-login",
+    terms_accepted_at: new Date().toISOString(), terms_accepted_ip: clean(body._ip, 80),
+  }).select().single();
+  if (appError) throw appError;
+
+  const { error: userError } = await ctx.admin.from("vendor_users").insert({
+    email, name: u.name || null, title: u.title || null, phone: u.phone || null,
+    company_id: null, application_id: application.id, role: "holder", status: "pending",
+    language: lang(u.language), added_by: "add_company", welcomed_at: new Date().toISOString(),
+  });
+  if (userError) throw userError;
+
+  const approvers = await staffWithPermission(ctx.admin, "vendors.approve_applications");
+  await notifyStaff(ctx.admin, approvers.map((s: Row) => s.id), {
+    title: "New vendor application",
+    message: `${f.legal_name} applied for Vendor Portal access (${u.name || email}, ${email}). ${u.name || "This person"} already has a login on another vendor.`,
+    type: "vendor_application",
+    link_url: `${STAFF_PORTAL_URL}/pages/vendors.html?applications=1`,
+    link_label: "Review it",
+  });
+  return json({ ok: true });
+}
+
+
 const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Response>> = {
   me, set_language: setLanguage, update_me: updateMe, invites, invite, file_url: fileUrl, respond,
   bid_upload_url: bidUploadUrl, submit_bid: submitBid, profile, update_company: updateCompany,
@@ -1345,13 +1505,14 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
   request_update: requestUpdate,
   schedule_seen: scheduleSeen,
   proposal_upload_url: proposalUploadUrl, save_proposal: saveProposal,
+  dashboard, switch_company: switchCompany, save_layout: saveLayout, welcome_seen: welcomeSeen, add_company: addCompany,
 };
 
 const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
   "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
   "sign_contract", "team_add", "team_remove", "request_update", "schedule_seen",
-  "proposal_upload_url", "save_proposal",
+  "proposal_upload_url", "save_proposal", "save_layout", "welcome_seen", "add_company",
   ...PO_WRITE_ACTIONS, "no_po_upload_url", "submit_no_po_invoice",
 ]);
 

@@ -47,11 +47,40 @@ export function safeRedirect(value: unknown): string | null {
   return s;
 }
 
+// One person (email) can be on several companies (2026-12-17): each
+// vendor_users row is one membership. For signing in, pick the membership
+// they most likely want: an active one with a company, the one they used
+// last; then a pending application; then anything else.
 export async function findVendorUserByEmail(admin: SupabaseClient, email: string): Promise<Row | null> {
   if (!email) return null;
-  const { data, error } = await admin.from("vendor_users").select("*").eq("email", email).limit(1);
+  const { data, error } = await admin.from("vendor_users").select("*").eq("email", email);
+  if (error) throw error;
+  const rank = (u: Row) => (u.status === "active" && u.company_id ? 0 : u.status === "active" ? 1 : u.status === "pending" ? 2 : 3);
+  const rows = (data || []).slice().sort((a: Row, b: Row) =>
+    rank(a) - rank(b) || String(b.last_sign_in_at || "").localeCompare(String(a.last_sign_in_at || "")));
+  return rows[0] || null;
+}
+
+// This person's row on one company (or null).
+export async function findMembership(admin: SupabaseClient, email: string, companyId: number | string): Promise<Row | null> {
+  if (!email || companyId == null) return null;
+  const { data, error } = await admin.from("vendor_users").select("*").eq("email", email).eq("company_id", companyId).limit(1);
   if (error) throw error;
   return data?.[0] || null;
+}
+
+// Every company this person is on (active) plus companies they've applied
+// for and are waiting on (pending), with each company's record.
+export async function membershipsFor(admin: SupabaseClient, email: string): Promise<Row[]> {
+  if (!email) return [];
+  const { data, error } = await admin.from("vendor_users").select("*, Companies(*)")
+    .eq("email", email).in("status", ["active", "pending"]).order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data || []).map((u: Row) => {
+    const c = Array.isArray(u.Companies) ? u.Companies[0] : u.Companies;
+    const { Companies: _c, ...user } = u;
+    return { user, company: u.company_id ? c || null : null };
+  });
 }
 
 export async function createLoginLink(

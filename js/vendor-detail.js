@@ -11,6 +11,7 @@
     let company = null;
     let contacts = [];
     let logins = [];
+    let linked = [];   // other vendors that share a login with this one (2026-12-17)
     let tags = [];
     let categories = [];
     let projects = [];
@@ -110,6 +111,24 @@
         company = co;
         contacts = contactsRes.data || [];
         logins = (loginsRes.error ? [] : loginsRes.data || []).filter(l => l.status === "active" || l.status === "pending");
+        // Linked companies (2026-12-17): the same people's logins on other vendors.
+        linked = [];
+        const emails = [...new Set(logins.filter(l => l.status === "active").map(l => normEmail(l.email)).filter(Boolean))];
+        if (emails.length) {
+            const { data: other, error: otherErr } = await db.from("vendor_users")
+                .select("email, name, role, company_id, Companies(id, Name, FriendlyName)")
+                .in("email", emails).eq("status", "active").neq("company_id", Number(id));
+            if (otherErr) console.error("Couldn't load linked companies:", otherErr);
+            const byId = new Map();
+            (other || []).forEach(u => {
+                const c = Array.isArray(u.Companies) ? u.Companies[0] : u.Companies;
+                if (!c) return;
+                const here = logins.find(l => normEmail(l.email) === normEmail(u.email));
+                if (!byId.has(c.id)) byId.set(c.id, { id: c.id, name: c.FriendlyName || c.Name, people: [] });
+                byId.get(c.id).people.push({ name: (here && here.name) || u.name || u.email, role: u.role });
+            });
+            linked = [...byId.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        }
         categories = catsRes.data || [];
         tags = (companyTagsRes.data || []).map(r => (Array.isArray(r.vendor_tags) ? r.vendor_tags[0] : r.vendor_tags)).filter(Boolean);
         const seen = new Set();
@@ -205,6 +224,11 @@
                 : `<span>Bills against purchase orders only</span>`}${company.CanBillWithoutPOSetBy ? `<span class="vd-sub">Set by ${esc(company.CanBillWithoutPOSetBy)}${company.CanBillWithoutPOSetAt ? " · " + esc(dateOnly(String(company.CanBillWithoutPOSetAt).slice(0, 10))) : ""}</span>` : ""}${can("vendors.no_po")
                 ? ` <button type="button" class="vd-link" data-act="toggle-no-po">${company.CanBillWithoutPO ? "Turn off" : "Allow billing without a PO"}</button>` : ""}`],
         ];
+        if (linked.length) {
+            rows.push(["Linked companies", linked.map(c => `<a href="/pages/vendor.html?id=${encodeURIComponent(c.id)}">${esc(c.name)}</a>`
+                + `<span class="vd-sub">${c.people.map(p => `${esc(p.name)} is ${p.role === "holder" ? "the account holder" : "a member"} there`).join(" · ")}</span>`).join("")
+                + `<span class="vd-sub">View only. Vendors link their companies from the Vendor Portal.</span>`]);
+        }
         categories.forEach(cat => {
             const inCat = tags.filter(t => String(t.category_id) === String(cat.id));
             rows.push([cat.name, inCat.length

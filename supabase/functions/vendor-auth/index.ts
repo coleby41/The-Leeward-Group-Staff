@@ -2,7 +2,7 @@ import { CORS_HEADERS, json, sendEmail, serviceClient } from "../_shared/bid-com
 import { renderSignInEmail } from "../_shared/bid-email.ts";
 import {
   INVITE_LINK_GRACE_DAYS, LOGIN_LINK_MINUTES, type Row, createLoginLink, createSession,
-  findVendorUserByEmail, lang, normalizeEmail, safeRedirect, sha256,
+  findMembership, findVendorUserByEmail, lang, normalizeEmail, safeRedirect, sha256,
 } from "../_shared/vendor-common.ts";
 
 const MAX_LINKS_PER_15_MIN = 5;
@@ -130,7 +130,8 @@ async function inviteLogin(body: Row, req: Request) {
   if (Date.now() > usableUntil) return json({ ok: false, error: "link_expired" }, 400);
 
   const email = normalizeEmail(invite.contact_email);
-  let user = await findVendorUserByEmail(admin, email);
+  // Their login on THIS company (they may also be on other companies).
+  let user = await findMembership(admin, email, invite.company_id);
   if (user && user.status !== "active") return json({ ok: false, error: "account_closed" }, 403);
   if (!user) {
     const { count: holders } = await admin.from("vendor_users").select("id", { count: "exact", head: true })

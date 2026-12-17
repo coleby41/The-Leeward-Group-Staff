@@ -94,8 +94,30 @@
             return false;
         }
         applications = data || [];
+        await loadExistingLogins();
         return true;
     }
+
+    // One login, many companies (2026-12-17): the applicant may already be
+    // an account holder or member on other vendors. email -> [{ company, role }].
+    let existingLogins = new Map();
+    async function loadExistingLogins() {
+        existingLogins = new Map();
+        const emails = [...new Set(applications.map(a => String(a.contact_email || "").toLowerCase()).filter(Boolean))];
+        if (!emails.length) return;
+        const { data, error } = await client().from("vendor_users")
+            .select("email, role, status, company_id, Companies(id, Name, FriendlyName)")
+            .in("email", emails).eq("status", "active").not("company_id", "is", null);
+        if (error) { console.error("Couldn't load existing vendor logins:", error); return; }
+        (data || []).forEach(u => {
+            const c = Array.isArray(u.Companies) ? u.Companies[0] : u.Companies;
+            if (!c) return;
+            const key = String(u.email).toLowerCase();
+            if (!existingLogins.has(key)) existingLogins.set(key, []);
+            existingLogins.get(key).push({ id: c.id, name: c.FriendlyName || c.Name, role: u.role });
+        });
+    }
+    const loginsFor = app => existingLogins.get(String(app.contact_email || "").toLowerCase()) || [];
 
     async function loadCompanies() {
         const { data, error } = await client().from("Companies").select("id, Name, FriendlyName").order("Name", { ascending: true });
@@ -117,7 +139,7 @@
 
         $("vendorAppsTableBody").innerHTML = applications.map(a => `
             <tr data-app="${esc(a.id)}" class="vendor-app-row ${a.id === selectedId ? "is-selected" : ""}" tabindex="0">
-                <td><strong>${esc(a.legal_name)}</strong><span class="bid-cell-sub">${esc([a.city, a.state].filter(Boolean).join(", "))}</span></td>
+                <td><strong>${esc(a.legal_name)}</strong>${loginsFor(a).length ? ` <span class="chip chip--info">Added by an existing vendor</span>` : ""}<span class="bid-cell-sub">${esc([a.city, a.state].filter(Boolean).join(", "))}</span></td>
                 <td>${esc(a.contact_name)}<span class="bid-cell-sub">${esc(a.contact_email)}</span></td>
                 <td>${a.w9_path ? `<span class="chip chip--success">On file</span>` : `<span class="chip chip--danger">Missing</span>`}</td>
                 <td>${esc(shortDate(a.created_at))}</td>
@@ -134,7 +156,14 @@
         $("vendorAppDetail").classList.toggle("hidden", !app);
         if (!app) return;
         $("vendorAppDetailName").textContent = app.legal_name;
+        const others = loginsFor(app);
+        const link = o => `<a href="/pages/vendor.html?id=${encodeURIComponent(o.id)}">${esc(o.name)}</a>`;
+        const holderOf = others.filter(o => o.role === "holder"), memberOf = others.filter(o => o.role !== "holder");
         const rows = [
+            ...(others.length ? [["Existing login", `${esc(app.contact_name || app.contact_email)} already has a Vendor Portal login.`
+                + (holderOf.length ? `<br>Account holder for: ${holderOf.map(link).join(" · ")}` : "")
+                + (memberOf.length ? `<br>Member of: ${memberOf.map(link).join(" · ")}` : "")
+                + `<br><span class="bid-cell-sub">Same approval checks as any new vendor. Approving doesn't change their other companies.</span>`]] : []),
             ["Friendly name", esc(app.friendly_name || "—")],
             ...(app.business_type ? [["Business type", esc(BUSINESS_TYPES[app.business_type] || app.business_type)]] : []),
             ...(app.company_phone || app.company_email ? [["Company", esc([app.company_phone, app.company_email].filter(Boolean).join(" · "))]] : []),

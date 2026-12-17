@@ -225,8 +225,9 @@ async function recipientFor(admin: Row, companyId: number) {
   const c = (contacts || []).find((x: Row) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(x.Email || "").trim()));
   if (!c) return null;
   const email = normalizeEmail(c.Email);
-  const { data: existing } = await admin.from("vendor_users").select("*").eq("email", email).maybeSingle();
-  if (existing) return existing.company_id === companyId && existing.status !== "rejected" ? existing : null;
+  // This email may already be on other companies (2026-12-17); only its row on this company counts.
+  const { data: existing } = await admin.from("vendor_users").select("*").eq("email", email).eq("company_id", companyId).maybeSingle();
+  if (existing) return existing.status !== "rejected" && existing.status !== "disabled" ? existing : null;
   const { data: created, error } = await admin.from("vendor_users").insert({
     email, name: c.Name || null, title: c.Title || null, phone: c.MobilePhone || c.WorkPhone || null,
     company_id: companyId, contact_id: c.id, role: "holder", status: "active", added_by: "staff",
