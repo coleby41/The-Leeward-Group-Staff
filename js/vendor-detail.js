@@ -148,7 +148,7 @@
         $("vdName").textContent = company.Name || "Unnamed vendor";
 
         document.getElementById("vdPortalPill")?.remove();
-        const members = logins.filter(l => l.status === "active");
+        const members = logins.filter(l => l.status === "active" && l.last_sign_in_at);
         if (members.length) {
             const pill = document.createElement("span");
             pill.id = "vdPortalPill";

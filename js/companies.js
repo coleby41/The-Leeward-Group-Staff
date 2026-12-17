@@ -372,6 +372,7 @@ async function loadPortalMembers() {
             .from("vendor_users")
             .select("company_id, name, email")
             .eq("status", "active")
+            .not("last_sign_in_at", "is", null)
             .not("company_id", "is", null);
         if (error) return;
         (data || []).forEach(u => {
