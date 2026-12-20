@@ -44,30 +44,41 @@
             lines: lines.data || [],
             draws: draws.data || [],
             drawLines,
-            invoices: invoiceRows.concat(await payRequestRows(projectId))
+            invoices: invoiceRows.concat(await payRequestRows(projectId, lines.data || []))
         });
     }
 
-    async function payRequestRows(projectId) {
+    async function payRequestRows(projectId, budgetLines) {
         try {
             const prs = await client().from("pay_requests").select("id, po_id, request_number, status, invoice_number, invoice_file_id, acct_decided_at, submitted_at, draw_id")
                 .eq("project_id", projectId).in("status", ["approved", "paid"]);
             if (prs.error || !prs.data || !prs.data.length) return [];
             const prIds = prs.data.map(r => r.id), poIds = [...new Set(prs.data.map(r => r.po_id))];
             const [prl, pos] = await Promise.all([
-                client().from("pay_request_lines").select("pay_request_id, po_line_id, entered_as, amount").in("pay_request_id", prIds),
+                client().from("pay_request_lines").select("pay_request_id, po_line_id, building_label, entered_as, amount").in("pay_request_id", prIds),
                 client().from("purchase_orders").select("id, po_number, vendor_name").in("id", poIds)
             ]);
             if (prl.error || pos.error) return [];
             const lineIds = [...new Set((prl.data || []).map(l => l.po_line_id))];
-            const pl = lineIds.length ? await client().from("po_lines").select("id, budget_line_id").in("id", lineIds) : { data: [] };
-            const budgetOf = new Map((pl.data || []).map(l => [l.id, l.budget_line_id]));
+            const pl = lineIds.length ? await client().from("po_lines").select("id, budget_line_id, area_id, cost_code").in("id", lineIds) : { data: [] };
+            const poLineById = new Map((pl.data || []).map(l => [l.id, l]));
+            const bidIdx = bidIndex(budgetLines);
+            // Bid-built budgets are per building: route each building's billing to its own line.
+            const budgetOf = (poLineId, building) => {
+                const l = poLineById.get(poLineId);
+                if (!l) return null;
+                if (l.area_id && l.cost_code) {
+                    const hit = bidIdx.get(`${l.area_id}|${building || ""}|${l.cost_code}`);
+                    if (hit) return hit;
+                }
+                return l.budget_line_id || null;
+            };
             const poById = new Map((pos.data || []).map(p => [p.id, p]));
             const out = new Map();
             (prl.data || []).forEach(l => {
                 if (l.entered_as === "retention") return;
                 const pr = prs.data.find(r => r.id === l.pay_request_id);
-                const bl = budgetOf.get(l.po_line_id) || null;
+                const bl = budgetOf(l.po_line_id, l.building_label);
                 const key = pr.id + "|" + (bl || "");
                 if (!out.has(key)) {
                     const po = poById.get(pr.po_id) || {};
@@ -85,6 +96,22 @@
             console.warn("[draws] pay requests not loaded:", e);
             return [];
         }
+    }
+
+    function bidIndex(lines) {
+        const m = new Map();
+        (lines || []).forEach(l => { if (l.bid_area_id && l.bid_cost_code) m.set(`${l.bid_area_id}|${l.bid_building || ""}|${l.bid_cost_code}`, l.id); });
+        return m;
+    }
+
+    // Budget lines a PO line feeds, with each one's share (bid-built budgets split a group across its buildings).
+    function poLineTargets(state, poLine) {
+        const own = poLine.budget_line_id ? [{ id: poLine.budget_line_id, share: 1 }] : [];
+        if (!state || !poLine.area_id || !poLine.cost_code || !window.BudgetFromBids) return own;
+        const idx = state.bidIndex || bidIndex(state.lines);
+        const labels = window.BudgetFromBids.buildingLabels(poLine.building_numbers, Number(poLine.building_qty) || 1);
+        const ids = labels.map(b => idx.get(`${poLine.area_id}|${b}|${poLine.cost_code}`)).filter(Boolean);
+        return ids.length ? ids.map(id => ({ id, share: 1 / labels.length })) : own;
     }
 
     function buildState(raw) {
@@ -122,7 +149,7 @@
             if (!seen.has(l.groupId)) { const g = { id: l.groupId, name: l.groupName, costType: l.costType, lines: [] }; seen.set(l.groupId, g); groups.push(g); }
             seen.get(l.groupId).lines.push(l);
         });
-        return { ...raw, sectionsById, lines, groups, draws, linesByDraw };
+        return { ...raw, sectionsById, lines, groups, draws, linesByDraw, bidIndex: bidIndex(lines) };
     }
 
     function drawIndex(state, drawId) { return state.draws.findIndex(d => d.id === drawId); }
@@ -405,6 +432,6 @@
         access, load, buildState, sheet, overall, lineRow, summarize, split,
         invoiceWindow, prefill, createDraw, refillFromInvoices, saveLine, setStatus,
         stampInvoices, deleteDraft, tagInvoice, suggestLine, saveBudgetLine, deleteBudgetLine,
-        money, shortMoney, r2, staffName, staffId
+        money, shortMoney, r2, staffName, staffId, poLineTargets
     };
 })();

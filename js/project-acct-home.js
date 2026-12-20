@@ -70,8 +70,8 @@
             draws.lines.forEach(l => { if (!byGroup.has(l.groupId)) byGroup.set(l.groupId, { name: l.groupName, budget: 0, committed: 0, billed: 0, lineIds: new Set() }); const g = byGroup.get(l.groupId); g.budget += l.total_budget; g.lineIds.add(l.id); });
             const groupOf = id => { for (const g of byGroup.values()) if (g.lineIds.has(id)) return g; return null; };
             if (hasPo) S.lines.forEach(l => {
-                const p = S.pos.find(x => x.id === l.po_id); if (!p || p.status === "void" || l.is_retention || !l.budget_line_id) return;
-                const g = groupOf(l.budget_line_id); if (g) { g.committed += l.current; g.billed += l.billed; }
+                const p = S.pos.find(x => x.id === l.po_id); if (!p || p.status === "void" || l.is_retention) return;
+                window.Draws.poLineTargets(draws, l).forEach(t => { const g = groupOf(t.id); if (g) { g.committed += l.current * t.share; g.billed += l.billed * t.share; } });
             });
             invApproved.forEach(i => { const g = i.budget_line_id ? groupOf(i.budget_line_id) : null; if (g) { g.committed += Number(i.total_due); g.billed += Number(i.total_due); } });
             groups = [...byGroup.values()];
@@ -103,7 +103,7 @@
             const withPo = new Set(S.pos.filter(p => p.status !== "void").map(p => p.bid_invite_id).filter(Boolean));
             awards.filter(a => !withPo.has(a.id)).forEach(a => watch.push({ tone: "amber", tag: "Needs PO", title: `${a.company_name} has no PO yet`, sub: `${a.package_name} · awarded ${money(a.awarded_amount ?? a.bid_amount)}` }));
         }
-        const untaggedPo = hasPo ? S.lines.filter(l => !l.budget_line_id && !l.is_retention && !l.is_misc && S.pos.some(p => p.id === l.po_id && p.status !== "void")).length : 0;
+        const untaggedPo = hasPo ? S.lines.filter(l => !(draws ? window.Draws.poLineTargets(draws, l).length : l.budget_line_id) && !l.is_retention && !l.is_misc && S.pos.some(p => p.id === l.po_id && p.status !== "void")).length : 0;
         if (untaggedPo && draws && draws.lines.length) watch.push({ tone: "amber", tag: "Draws", title: `${untaggedPo} PO line${untaggedPo === 1 ? " has" : "s have"} no budget line`, sub: "Their billing won't feed the draws until a budget line is set" });
 
         const tiles = [

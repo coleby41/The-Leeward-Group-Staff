@@ -51,7 +51,7 @@
             root.innerHTML = `
                 <div class="dr-callout">
                     <div><p class="dr-callout-title">Set up the budget first</p>
-                    <p class="dr-callout-sub">Draws are built from the project's budget lines. Import them from the AIA draw workbook on the Budget tab.</p></div>
+                    <p class="dr-callout-sub">The budget builds itself from the cost codes on the project's Bids tab. Add budgets per building there and the draw lines show up here.</p></div>
                     ${can.manage_budget ? `<button type="button" class="auth-button" data-dr="go-budget">Go to Budget</button>` : ""}
                 </div>`;
             return;
@@ -309,7 +309,7 @@
             root.innerHTML = `
                 <div class="dr-callout">
                     <div><p class="dr-callout-title">No budget yet</p>
-                    <p class="dr-callout-sub">Import it from the project's AIA draw workbook (the Continuation Sheet). Draws already done in the workbook come in as the starting balance.</p></div>
+                    <p class="dr-callout-sub">It builds itself from the Bids tab: one line per cost code per building, using the budget per building. Fill in the bid sheet budgets and come back. Have an old AIA workbook for a job already underway? Import it instead.</p></div>
                     ${can.manage_budget ? `<div class="dr-callout-form"><button type="button" class="pov-link-muted dr-linkbtn" data-dr-b="add">Add a line by hand</button><button type="button" class="auth-button auth-button--secondary" data-tpl-budget="start">Start from a template</button><button type="button" class="auth-button" data-dr-b="import">Import workbook</button></div>` : ""}
                 </div>`;
             return;
@@ -326,7 +326,7 @@
                     <div class="pov-tile"><p class="pov-tile-label">Loan</p><p class="pov-tile-value">${short(total - equity)}</p></div>
                 </div>
             </div>
-            ${can.manage_budget ? `<div class="dr-actions dr-actions--left"><button type="button" class="auth-button pov-btn" data-dr-b="add">+ Add line</button><button type="button" class="dr-linkbtn" data-tpl-budget="save">Save as template</button></div>` : ""}
+            ${can.manage_budget ? `<div class="dr-actions dr-actions--left"><button type="button" class="auth-button pov-btn" data-dr-b="add" title="For lines that aren't bid out: land, soft costs, fees, loan interest">+ Add other line</button><button type="button" class="dr-linkbtn" data-tpl-budget="save">Save as template</button></div>` : ""}
             <section class="dr-table">
                 <div class="dr-row dr-row--head dr-row--budget"><span>Line</span><span>Budget</span><span>Equity</span><span>Loan</span><span>Drawn</span><span>Retainage</span></div>
                 ${state.groups.map(g => {
@@ -337,7 +337,7 @@
                         <span>${esc(g.name)} <small class="dr-muted">· ${g.lines.length}</small></span><span>${short(gt)}</span><span></span><span></span><span>${short(gd)}</span><span class="pov-chev">${open ? "⌃" : "⌄"}</span></button>
                         ${open ? `<div class="dr-lines">${g.lines.map(l => `
                             <div class="dr-row dr-row--line dr-row--budget">
-                                <span><span class="dr-line-name">${esc((l.subName ? l.subName + " · " : "") + l.description)}</span>${l.source === "vpo" ? `<small>Added by a VPO</small>` : ""}</span>
+                                <span><span class="dr-line-name">${esc((l.subName ? l.subName + " · " : "") + l.description)}</span>${l.source === "vpo" ? `<small>Added by a VPO</small>` : l.source === "bid" ? `<small>From the bid sheet · ${esc(l.bid_cost_code)}</small>` : ""}</span>
                                 <span>${money(l.total_budget)}</span><span>${money(l.equity_budget)}</span><span>${money(l.loan_budget)}</span>
                                 <span>${money((rowsById.get(l.id) || {}).completed || 0)}</span>
                                 <span>${l.retainage_pct ? l.retainage_pct + "%" : "—"}${can.manage_budget ? ` <button type="button" class="dr-edit" data-dr-b="edit" data-id="${l.id}">Edit</button>` : ""}</span>
@@ -644,7 +644,20 @@
         if (!can.view) return;
         document.querySelectorAll('[data-acct-tab="draws"], [data-acct-tab="budget"]').forEach(b => { b.hidden = false; });
         if (window.AccountingTabs) window.AccountingTabs.refreshFromHash();
+        await syncFromBids();
         await reload();
+    }
+
+    // The budget builds itself from the bid sheet (cost code × building).
+    async function syncFromBids() {
+        if (!can.manage_budget || !window.BudgetFromBids) return;
+        try {
+            const r = await window.BudgetFromBids.sync(project.id);
+            const n = r.added + r.updated + r.removed;
+            if (n) toast(`Budget updated from the bid sheet (${[r.added && r.added + " added", r.updated && r.updated + " changed", r.removed && r.removed + " removed"].filter(Boolean).join(", ")}).`);
+        } catch (e) {
+            console.warn("[draws] budget from bids:", e);
+        }
     }
 
     window.addEventListener("project-shell:ready", e => { const p = e.detail && e.detail.project; if (p) init(p); });

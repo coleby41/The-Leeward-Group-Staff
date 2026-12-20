@@ -57,7 +57,7 @@
         const [pos, prs, bl, bs] = await Promise.all([
             client().from("purchase_orders").select("*").eq("project_id", pid).order("po_number"),
             client().from("pay_requests").select("*, project_files:invoice_file_id(id, file_name, storage_path, bucket)").eq("project_id", pid).order("submitted_at", { ascending: false }),
-            client().from("budget_lines").select("id, description, section_id, sort_order").eq("project_id", pid).order("sort_order"),
+            client().from("budget_lines").select("id, description, section_id, sort_order, bid_area_id, bid_cost_code").eq("project_id", pid).order("sort_order"),
             client().from("budget_sections").select("id, name, parent_id, sort_order").eq("project_id", pid).order("sort_order")
         ]);
         for (const r of [pos, prs]) if (r.error) throw r.error;
@@ -241,11 +241,13 @@
     }
     const perBldg = l => l.per_building_amount != null ? Number(l.per_building_amount) : Number(l.original_amount) / (Number(l.building_qty) || 1);
     const retPct = (l, p) => l.retainage_pct != null ? Number(l.retainage_pct) : Number(p.retainage_pct) || 0;
+    const bidLinked = l => !l.budget_line_id && l.area_id && l.cost_code && S.budgetLines.some(b => b.bid_area_id === l.area_id && b.bid_cost_code === l.cost_code);
+    const hasBudget = l => !!l.budget_line_id || bidLinked(l);
     const groupTitle = g => [g.name, g.type].filter(Boolean).join(" — ") + (g.numbers ? ` (${g.numbers})` : "");
 
     function linesTable(p) {
         if (p.kind === "manual") return itemsTable(p);
-        const blName = id => (S.budgetLines.find(b => b.id === id) || {}).label || "No budget line";
+        const blName = (id, l) => (S.budgetLines.find(b => b.id === id) || {}).label || (l && bidLinked(l) ? `Budget: ${l.cost_code}, each building's own line` : "No budget line");
         const groups = groupsOf(p.lines);
         let grand = 0;
         const body = groups.map(g => {
@@ -257,7 +259,7 @@
                 const b = l.current ? l.billed / l.current : 0;
                 return `<tr>
                     <td class="dr-muted">${l.is_retention ? "Ret." : "Draw " + (l.step_no || "")}</td>
-                    <td><strong>${esc(l.description)}</strong><br><small class="${l.budget_line_id ? "dr-muted" : "pov-warn"}">${esc(blName(l.budget_line_id))}</small></td>
+                    <td><strong>${esc(l.description)}</strong><br><small class="${hasBudget(l) ? "dr-muted" : "pov-warn"}">${esc(blName(l.budget_line_id, l))}</small></td>
                     <td class="acct-num">${l.is_retention ? "—" : money(perBldg(l))}</td>
                     <td class="acct-num dr-muted">${l.is_retention ? "" : retPct(l, p) + "%"}</td>
                     <td class="acct-num">${l.is_retention ? `<small class="dr-muted">held</small>` : hasHist ? `<button type="button" class="po-chip" data-po="hist" data-id="${l.id}" aria-expanded="${open}">${money(l.current)} ${open ? "▴" : "▾"}</button>` : money(l.current)}</td>
@@ -284,11 +286,11 @@
     }
 
     function itemsTable(p) {
-        const blName = id => (S.budgetLines.find(b => b.id === id) || {}).label || "No budget line";
+        const blName = (id, l) => (S.budgetLines.find(b => b.id === id) || {}).label || (l && bidLinked(l) ? `Budget: ${l.cost_code}, each building's own line` : "No budget line");
         const rows = p.lines.map(l => {
             const open = openHist.has(l.id), b = l.current ? l.billed / l.current : 0;
             return `<tr>
-                <td><strong>${esc(l.description)}</strong><br><small class="${l.budget_line_id ? "dr-muted" : "pov-warn"}">${esc(blName(l.budget_line_id))}${l.qty != null ? ` · ${Number(l.qty)} ${esc(l.unit || "")} × ${money(l.unit_cost)}` : ""}</small></td>
+                <td><strong>${esc(l.description)}</strong><br><small class="${hasBudget(l) ? "dr-muted" : "pov-warn"}">${esc(blName(l.budget_line_id, l))}${l.qty != null ? ` · ${Number(l.qty)} ${esc(l.unit || "")} × ${money(l.unit_cost)}` : ""}</small></td>
                 <td class="acct-num dr-muted">${money(l.original_amount)}</td>
                 <td class="acct-num">${l.history.length ? `<button type="button" class="po-chip" data-po="hist" data-id="${l.id}" aria-expanded="${open}">${signed(l.changeTotal)} ${open ? "▴" : "▾"}</button>` : `<span class="dr-faint">—</span>`}</td>
                 <td class="acct-num"><strong>${money(l.current)}</strong></td><td class="acct-num">${money(l.billed)}</td>
@@ -710,7 +712,7 @@
     }
 
     function sendPo(p) {
-        if (p.lines.some(l => !l.budget_line_id) && S.budgetLines.length) {
+        if (p.lines.some(l => !hasBudget(l) && !l.is_retention) && S.budgetLines.length) {
             if (!confirm("Some lines don't have a budget line yet, so their billing won't feed the draws. Send anyway?")) return;
         }
         if (p.kind === "contract") {
