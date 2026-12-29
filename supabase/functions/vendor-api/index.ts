@@ -2,10 +2,11 @@ import { CORS_HEADERS, escapeHtml, formatMoney, json, sendEmail, serviceClient }
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 import { renderAddedToCompanyEmail, renderStaffEmail, renderTeamInviteEmail } from "../_shared/bid-email.ts";
 import { paperworkState } from "../_shared/paperwork.ts";
+import { COI_DATE_COLUMNS, describeDates, pickDates, readDates } from "../_shared/coi-lines.ts";
 import { type ContractLayout, stampVendor } from "../_shared/contract-pdf.ts";
 import { PO_ACTIONS, PO_WRITE_ACTIONS, pos as posList } from "./po.ts";
 import {
-  STAFF_PORTAL_URL, TEAM_INVITE_LINK_HOURS, type Row, type VendorContext, clean, createLoginLink,
+  MEMBER_ACCESS, STAFF_PORTAL_URL, TEAM_INVITE_LINK_HOURS, type Row, type VendorContext, accessOf, clean, createLoginLink,
   findMembership, lang, maskTaxId, membershipsFor, normalizeEmail, notifyStaff, requireVendor, safeFileName,
   staffWithPermission,
 } from "../_shared/vendor-common.ts";
@@ -24,6 +25,18 @@ function companyName(ctx: VendorContext): string {
 
 function isHolder(ctx: VendorContext): boolean {
   return ctx.user.role === "holder";
+}
+
+// Roles (2026-12-29): the account holder passes everything.
+function can(ctx: VendorContext, ...areas: string[]): boolean {
+  const a = accessOf(ctx.user);
+  return a === "holder" || areas.includes(a);
+}
+
+const SETUP_REMIND_DAYS = 14;
+function setupDue(u: Row): boolean {
+  if (u.role !== "holder" || u.status !== "active" || !u.company_id || u.setup_done_at) return false;
+  return !u.setup_snoozed_at || Date.now() - new Date(u.setup_snoozed_at).getTime() > SETUP_REMIND_DAYS * 86400000;
 }
 
 function needsCompany(ctx: VendorContext): Response | null {
@@ -81,6 +94,11 @@ function canStillBid(pkg: Row): boolean {
 
 async function me(ctx: VendorContext) {
   const u = ctx.user;
+  let holderName: string | null = null;
+  if (ctx.company && !isHolder(ctx)) {
+    const { data } = await ctx.admin.from("vendor_users").select("name, email").eq("company_id", ctx.company.id).eq("role", "holder").eq("status", "active").limit(1);
+    holderName = data?.[0]?.name || data?.[0]?.email || null;
+  }
   let application = null;
   if (u.application_id) {
     const { data } = await ctx.admin.from("vendor_applications")
@@ -90,7 +108,9 @@ async function me(ctx: VendorContext) {
   }
   return json({
     ok: true,
-    user: { id: u.id, name: u.name, email: u.email, title: u.title, phone: u.phone, role: u.role, status: u.status, language: u.language },
+    user: { id: u.id, name: u.name, email: u.email, title: u.title, phone: u.phone, role: u.role, status: u.status, language: u.language, access: accessOf(u), notes_seen_at: u.notes_seen_at || null, contact_for_all: Boolean(u.contact_for_all) },
+    holder_name: holderName,
+    setup_due: setupDue(u),
     company: ctx.company ? { id: ctx.company.id, name: ctx.company.Name, friendly_name: ctx.company.FriendlyName || null } : null,
     application,
     preview: ctx.readOnly ? { by: ctx.previewBy } : null,
@@ -111,7 +131,7 @@ async function me(ctx: VendorContext) {
         return {
           id: m.id, company_id: c?.id ?? null,
           name: c ? (c.FriendlyName || c.Name) : app ? (app.friendly_name || app.legal_name) : null,
-          role: m.role, status: m.status, current: m.id === u.id,
+          role: m.role, access: accessOf(m), status: m.status, current: m.id === u.id,
           applied_at: !c ? (app?.created_at || m.created_at) : null,
         };
       });
@@ -391,7 +411,7 @@ async function profile(ctx: VendorContext) {
   const gate = needsCompany(ctx); if (gate) return gate;
   const c = ctx.company!;
   const { data: team } = await ctx.admin.from("vendor_users")
-    .select("id, name, email, title, phone, role, status, last_sign_in_at, created_at")
+    .select("id, name, email, title, phone, role, access, status, last_sign_in_at, created_at")
     .eq("company_id", c.id).in("status", ["active"]).order("created_at");
   const { data: tagRows } = await ctx.admin.from("company_tags").select("tag_id").eq("company_id", c.id);
   const tagIds = (tagRows || []).map((r: Row) => r.tag_id);
@@ -406,6 +426,12 @@ async function profile(ctx: VendorContext) {
   const tagList = (tags || []).map((t: Row) => ({ name: t.name, category: (catById.get(t.category_id) as Row)?.name || "", sort: (catById.get(t.category_id) as Row)?.sort_order ?? 0 }))
     .sort((a: Row, b: Row) => a.sort - b.sort || String(a.name).localeCompare(String(b.name)))
     .map(({ name, category }: Row) => ({ name, category }));
+  // Only the account holder and Company info see the company's own details;
+  // other teammates get their name, their account holder and themselves.
+  const full = can(ctx, "company");
+  const people = (team || []).filter((t: Row) => isHolder(ctx) || t.role === "holder" || t.id === ctx.user.id)
+    .map((t: Row) => ({ ...t, access: accessOf(t), access_chosen: t.role === "holder" || Boolean(t.access), is_me: t.id === ctx.user.id }));
+  if (!full) return json({ ok: true, company: { legal_name: c.Name, friendly_name: c.FriendlyName || null }, team: people, is_holder: false, limited: true });
   return json({
     ok: true,
     company: {
@@ -415,14 +441,14 @@ async function profile(ctx: VendorContext) {
       coi: { on_file: Boolean(c.COIFilePath), expires_on: c.COIExpiresOn || null, exempt: Boolean(c.COIExempt) },
       tags: tagList,
     },
-    team: (team || []).map((t: Row) => ({ ...t, is_me: t.id === ctx.user.id })),
+    team: people,
     is_holder: isHolder(ctx),
+    contact_for_all: Boolean(ctx.user.contact_for_all),
   });
 }
 
 async function updateCompany(ctx: VendorContext, body: Row) {
   const gate = needsCompany(ctx); if (gate) return gate;
-  if (!isHolder(ctx)) return fail("holder_only", 403);
   const patch = {
     FriendlyName: clean(body.friendly_name, 200),
     Street: clean(body.street, 200),
@@ -615,8 +641,27 @@ async function awardedProjects(ctx: VendorContext, onlyProjectId?: string) {
   }).sort((a: Row, b: Row) => Number(b.coi.needed) - Number(a.coi.needed) || String(a.name).localeCompare(String(b.name)));
 }
 
-function lockedView(p: Row): Row {
-  return p.locked ? { ...p, scopes: [] } : p;
+// What each role gets of a project (2026-12-29). Statuses stay, so the page
+// can say where things stand; amounts, files and notes only go to the role
+// that handles them.
+function lockedView(ctx: VendorContext, project: Row): Row {
+  const p = project.locked ? { ...project, scopes: [] } : { ...project };
+  if (isHolder(ctx)) return p;
+  const returned = p.review?.returned || {};
+  p.review = { ...p.review, note: can(ctx, "bidding", "company") ? p.review?.note ?? null : null, returned: {
+    contract: can(ctx, "bidding") ? returned.contract ?? null : null,
+    w9: can(ctx, "company") ? returned.w9 ?? null : null,
+    coi: can(ctx, "company") ? returned.coi ?? null : null,
+  } };
+  if (!can(ctx, "bidding")) {
+    p.contract = { status: p.contract.status, file: null, signed_file: null, signed_at: null, signed_in_portal: false, signer_name: null, generated: false, pages: [], countersigned_file: null, countersigned_at: null, countersigner_name: null };
+    p.scopes = can(ctx, "field") ? [] : p.scopes.map((s: Row) => ({ ...s, amount: null, proposal: null }));
+  }
+  if (!can(ctx, "company")) {
+    p.coi = { requested_at: null, received_at: null, needed: false, file: null, certificates: [] };
+    p.work_completed_on = null;
+  }
+  return p;
 }
 
 async function notifyIfReady(ctx: VendorContext, onlyProjectId?: string) {
@@ -658,10 +703,41 @@ async function projectStaff(ctx: VendorContext, project: Row): Promise<string[]>
   return [...new Set([...(pkgs || []).map((r: Row) => r.created_by), ...(asgRows || []).map((r: Row) => r.added_by)].filter(Boolean))] as string[];
 }
 
+// COI certificates and work-complete dates for every project at once
+// (2026-12-29), for the COI dashboard and Home's company card. Certificates
+// staff filed for the whole company (no project) come back separately.
+async function addCoverage(ctx: VendorContext, projects: Row[]): Promise<Row[]> {
+  if (!projects.length) return [];
+  const [certRes, workRes] = await Promise.all([
+    ctx.admin.from("vendor_cois")
+      .select(`project_id, file_id, ${COI_DATE_COLUMNS}, status, reject_reason, uploaded_at, project_files!file_id(file_name)`)
+      .eq("company_id", ctx.company!.id).order("uploaded_at", { ascending: false }),
+    ctx.admin.from("vendor_project_work").select("project_id, work_completed_on").eq("company_id", ctx.company!.id),
+  ]);
+  // Not fatal: the projects still load, just without coverage details.
+  if (certRes.error) console.error("coverage certificates:", certRes.error.message);
+  if (workRes.error) console.error("coverage work dates:", workRes.error.message);
+  const all = (certRes.data || []).map((r: Row) => ({
+    project_id: r.project_id, file_id: r.file_id, name: one(r.project_files)?.file_name || null,
+    ...pickDates(r),
+    status: r.status, reject_reason: r.status === "rejected" ? r.reject_reason : null, uploaded_at: r.uploaded_at,
+  }));
+  const done = new Map((workRes.data || []).map((w: Row) => [w.project_id, w.work_completed_on]));
+  for (const p of projects) {
+    p.coi.certificates = all.filter((c: Row) => c.project_id === p.id).map(({ project_id: _p, ...c }: Row) => c);
+    p.work_completed_on = done.get(p.id) || null;
+  }
+  return all.filter((c: Row) => !c.project_id)
+    .map((c: Row) => ({ ...pickDates(c), status: c.status, uploaded_at: c.uploaded_at }));
+}
+
 async function projectsList(ctx: VendorContext) {
   const gate = needsCompany(ctx); if (gate) return gate;
-  const projects = (await awardedProjects(ctx)).map(lockedView);
+  const list = await awardedProjects(ctx);
+  const companyCertificates = can(ctx, "company") ? await addCoverage(ctx, list) : [];
+  const projects = list.map((p: Row) => lockedView(ctx, p));
   return json({
+    company_certificates: companyCertificates,
     ok: true, projects, coi_exempt: Boolean(ctx.company!.COIExempt),
     company_coi: { expires_on: ctx.company!.COIExpiresOn || null, exempt: Boolean(ctx.company!.COIExempt) },
   });
@@ -672,9 +748,9 @@ function validProjectId(id: unknown): string | null {
   return /^[0-9a-f-]{36}$/i.test(s) ? s : null;
 }
 
-async function saveCertificate(ctx: VendorContext, projectId: string, fileId: string, glFrom: string, glTo: string, at: string) {
+async function saveCertificate(ctx: VendorContext, projectId: string, fileId: string, dates: Row, at: string) {
   const patch = {
-    gl_effective_on: glFrom, gl_expires_on: glTo,
+    ...dates,
     uploaded_by_name: `${ctx.user.name || ctx.user.email} (${companyName(ctx)})`,
   };
   const { data, error } = await ctx.admin.from("vendor_cois").update(patch).eq("file_id", fileId).select("id");
@@ -691,13 +767,13 @@ async function saveCertificate(ctx: VendorContext, projectId: string, fileId: st
 
 async function certificates(ctx: VendorContext, projectId: string) {
   const { data, error } = await ctx.admin.from("vendor_cois")
-    .select("id, file_id, gl_effective_on, gl_expires_on, status, reject_reason, uploaded_at, project_files!file_id(file_name)")
+    .select(`id, file_id, ${COI_DATE_COLUMNS}, status, reject_reason, uploaded_at, project_files!file_id(file_name)`)
     .eq("company_id", ctx.company!.id).eq("project_id", projectId)
     .order("uploaded_at", { ascending: false });
   if (error) { console.error("certificates:", error.message); return []; }
   return (data || []).map((r: Row) => ({
     file_id: r.file_id, name: one(r.project_files)?.file_name || null,
-    gl_effective_on: r.gl_effective_on, gl_expires_on: r.gl_expires_on,
+    ...pickDates(r),
     status: r.status, reject_reason: r.status === "rejected" ? r.reject_reason : null, uploaded_at: r.uploaded_at,
   }));
 }
@@ -707,14 +783,17 @@ async function projectOne(ctx: VendorContext, body: Row) {
   const id = validProjectId(body.id);
   const [project] = id ? await awardedProjects(ctx, id) : [];
   if (!project) return fail("not_found", 404);
-  project.coi.certificates = await certificates(ctx, project.id);
+  (project.coi as Row).certificates = can(ctx, "company") ? await certificates(ctx, project.id) : [];
   if (!project.locked) {
-    const [notes, schedule] = await Promise.all([projectNotes(ctx, project.id), projectSchedule(ctx, project.id)]);
+    const [notes, schedule] = await Promise.all([
+      can(ctx, "bidding") ? projectNotes(ctx, project.id) : { items: [], contacts: [], updated_at: null },
+      isHolder(ctx) ? projectSchedule(ctx, project.id) : { rows: [], changes: [] },
+    ]);
     (project as Row).notes = notes;
     (project as Row).schedule = schedule;
   }
   return json({
-    ok: true, project: lockedView(project),
+    ok: true, project: lockedView(ctx, project),
     company_coi: { expires_on: ctx.company!.COIExpiresOn || null, exempt: Boolean(ctx.company!.COIExempt) },
   });
 }
@@ -810,13 +889,9 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
   const prefix = `${project.id}/${BIDS_CATEGORY}/${VENDOR_FILES_SUBFOLDER}/`;
   if (!path.startsWith(prefix) || !path.includes(`-coi-${ctx.company!.id}-`) || path.includes("..")) return fail("missing_file", 400, { fields: ["file"] });
   if (!(await fileExists(ctx, DOCS_BUCKET, path))) return fail("missing_file", 400, { fields: ["file"] });
-  const glFrom = String(body.gl_effective_on || "");
-  const glTo = String(body.gl_expires_on || "");
-  const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
-  if (!isDay(glFrom) || !isDay(glTo)) {
-    return fail("missing_fields", 400, { fields: [!isDay(glFrom) ? "gl_effective_on" : "", !isDay(glTo) ? "gl_expires_on" : ""].filter(Boolean) });
-  }
-  if (glTo <= glFrom) return fail("bad_dates", 400, { fields: ["gl_expires_on"] });
+  const { dates, missing, bad } = readDates(body);   // all four coverages
+  if (missing.length) return fail("missing_dates", 400, { fields: missing });
+  if (bad.length) return fail("bad_dates", 400, { fields: bad });
   const renewal = project.review?.status === "approved";
 
   const original = safeFileName(body.file_name || path.split("/").pop());
@@ -839,7 +914,7 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
     const { error } = await ctx.admin.from("vendor_project_assignments").update({ coi_file_id: fileRow.id, coi_received_at: now }).in("id", assignmentIds);
     if (error) throw error;
   }
-  await saveCertificate(ctx, project.id, fileRow.id, glFrom, glTo, now);
+  await saveCertificate(ctx, project.id, fileRow.id, dates, now);
 
   const { data: invRows } = await ctx.admin.from("bid_invites").select("package_id").in("id", inviteIds);
   const { data: pkgs } = await ctx.admin.from("bid_packages").select("created_by").in("id", [...new Set((invRows || []).map((r: Row) => r.package_id))]);
@@ -851,7 +926,7 @@ async function saveProjectCoi(ctx: VendorContext, body: Row) {
     await notifyStaff(ctx.admin, creators, {
       title: renewal ? "COI renewal to verify" : "COI received",
       message: renewal
-        ? `${companyName(ctx)} uploaded a renewed COI for ${project.name} (General Liability ${glFrom} to ${glTo}). Check the dates against the certificate.`
+        ? `${companyName(ctx)} uploaded a renewed COI for ${project.name} (${describeDates(dates)}). Check the dates against the certificate.`
         : `${companyName(ctx)} uploaded their COI for ${project.name}.`,
       type: "vendor_document",
       link_url: inviteIds.length ? `${STAFF_PORTAL_URL}/pages/project-bids.html?id=${project.id}` : `${STAFF_PORTAL_URL}/pages/vendor.html?id=${ctx.company!.id}`,
@@ -868,10 +943,11 @@ async function projectFileUrl(ctx: VendorContext, body: Row) {
   const [project] = id ? await awardedProjects(ctx, id) : [];
   if (!project) return fail("not_found", 404);
   const fileId = String(body.file_id || "");
-  const allowed = project.coi.file?.id === fileId || project.coi_template?.id === fileId
-    || project.contract.file?.id === fileId || project.contract.signed_file?.id === fileId
-    || project.contract.countersigned_file?.id === fileId
-    || (!project.locked && project.scopes.some((sc: Row) => sc.proposal?.id === fileId));
+  const allowed = (can(ctx, "company") && (project.coi.file?.id === fileId || project.coi_template?.id === fileId))
+    || (can(ctx, "bidding") && (project.contract.file?.id === fileId || project.contract.signed_file?.id === fileId
+      || project.contract.countersigned_file?.id === fileId
+      || (!project.locked && project.scopes.some((sc: Row) => sc.proposal?.id === fileId))));
+  if (!allowed && !can(ctx, "company")) return fail("not_found", 404);
   if (!allowed && !(await certificates(ctx, project.id)).some((c: Row) => c.file_id === fileId)) return fail("not_found", 404);
   const { data: file } = await ctx.admin.from("project_files").select("bucket, storage_path, file_name").eq("id", fileId).maybeSingle();
   if (!file) return fail("not_found", 404);
@@ -1025,23 +1101,6 @@ async function signContract(ctx: VendorContext, body: Row) {
   return json({ ok: true });
 }
 
-async function setCoiDate(ctx: VendorContext, body: Row) {
-  const gate = needsCompany(ctx); if (gate) return gate;
-  const expires = String(body.expires_on || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(expires)) return fail("missing_fields", 400, { fields: ["expires_on"] });
-  const { error } = await ctx.admin.from("Companies").update({ COIExpiresOn: expires }).eq("id", ctx.company!.id);
-  if (error) throw error;
-  const editors = await staffWithPermission(ctx.admin, "vendors.add_edit_vendor");
-  await notifyStaff(ctx.admin, editors.map((s: Row) => s.id), {
-    title: "Vendor updated their COI date",
-    message: `${companyName(ctx)} set their COI expiration date to ${expires} on the Vendor Portal (no PDF).`,
-    type: "vendor_document",
-    link_url: `${STAFF_PORTAL_URL}/pages/vendor.html?id=${ctx.company!.id}`,
-    link_label: "View vendor",
-  });
-  return json({ ok: true });
-}
-
 async function docUrl(ctx: VendorContext, body: Row) {
   const gate = needsCompany(ctx); if (gate) return gate;
   const kind = String(body.kind);
@@ -1061,6 +1120,8 @@ async function teamAdd(ctx: VendorContext, body: Row) {
   const name = clean(body.name, 120);
   if (!name || !email) return fail("missing_fields", 400, { fields: [!name ? "name" : null, !email ? "email" : null].filter(Boolean) });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("bad_email", 400, { fields: ["email"] });
+  const access = String(body.access || "");
+  if (!MEMBER_ACCESS.includes(access)) return fail("missing_fields", 400, { fields: ["access"] });
 
   const companyId = ctx.company!.id;
   // 2026-12-17: one login can be on several companies. Only this company's
@@ -1083,7 +1144,7 @@ async function teamAdd(ctx: VendorContext, body: Row) {
 
   const row = {
     email, name, title: clean(body.title, 120), phone: clean(body.phone, 40), company_id: companyId,
-    contact_id: contactId, role: "member", status: "active", language: ctx.user.language || "en", added_by: "vendor",
+    contact_id: contactId, role: "member", access, status: "active", language: ctx.user.language || "en", added_by: "vendor",
     added_by_name: ctx.user.name || ctx.user.email, welcomed_at: null,
   };
   let userId: string;
@@ -1103,6 +1164,84 @@ async function teamAdd(ctx: VendorContext, body: Row) {
     : renderTeamInviteEmail(lang(row.language), name, ctx.user.name || ctx.user.email, companyName(ctx), link, TEAM_INVITE_LINK_HOURS);
   const sent = await sendEmail({ to: email, subject: mail.subject, html: mail.html, text: mail.text });
   return json({ ok: true, emailed: sent.ok });
+}
+
+// A teammate the account holder may change: on this company, active, and not
+// an account holder (that role only comes from an approved application).
+async function teammate(ctx: VendorContext, id: unknown): Promise<Row | null> {
+  const s = String(id || "");
+  if (!s || s === ctx.user.id) return null;
+  const { data } = await ctx.admin.from("vendor_users").select("id, company_id, contact_id, role, status, name, email, language").eq("id", s).maybeSingle();
+  return data && data.company_id === ctx.company!.id && data.status === "active" && data.role !== "holder" ? data : null;
+}
+
+// Team logins page (2026-12-29): fix a teammate's name, title or phone.
+async function teamUpdate(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  if (!isHolder(ctx)) return fail("holder_only", 403);
+  const target = await teammate(ctx, body.id);
+  if (!target) return fail("not_found", 404);
+  const name = clean(body.name, 120);
+  if (!name) return fail("missing_fields", 400, { fields: ["name"] });
+  const access = String(body.access || "");
+  if (!MEMBER_ACCESS.includes(access)) return fail("missing_fields", 400, { fields: ["access"] });
+  const patch = { name, title: clean(body.title, 120), phone: clean(body.phone, 40) };
+  const { error } = await ctx.admin.from("vendor_users").update({ ...patch, access }).eq("id", target.id);
+  if (error) throw error;
+  if (target.contact_id != null) {
+    await ctx.admin.from("Contacts").update({ Name: patch.name, Title: patch.title, MobilePhone: patch.phone }).eq("id", target.contact_id).eq("company_id", ctx.company!.id);
+  }
+  return json({ ok: true });
+}
+
+// Team logins page (2026-12-29): email a teammate a new sign-in link, at most
+// one every 10 minutes (these links all last TEAM_INVITE_LINK_HOURS).
+async function teamResend(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  if (!isHolder(ctx)) return fail("holder_only", 403);
+  const target = await teammate(ctx, body.id);
+  if (!target) return fail("not_found", 404);
+  const recent = new Date(Date.now() + (TEAM_INVITE_LINK_HOURS * 60 - 10) * 60 * 1000).toISOString();
+  const { data: sentLately, error } = await ctx.admin.from("vendor_login_tokens").select("vendor_user_id").eq("vendor_user_id", target.id).gt("expires_at", recent).limit(1);
+  if (error) throw error;
+  if (sentLately?.length) return fail("too_soon", 429);
+  const link = await createLoginLink(ctx.admin, target.id, { minutes: TEAM_INVITE_LINK_HOURS * 60 });
+  const mail = renderTeamInviteEmail(lang(target.language), target.name || target.email, ctx.user.name || ctx.user.email, companyName(ctx), link, TEAM_INVITE_LINK_HOURS);
+  const sent = await sendEmail({ to: target.email, subject: mail.subject, html: mail.html, text: mail.text });
+  return sent.ok ? json({ ok: true }) : fail("email_failed", 502);
+}
+
+// First-visit setup, and the same choices later on Team logins (2026-12-29).
+// { skip: true } asks again in 14 days. Otherwise { contact_for_all, roles:
+// [{ id, access }] }: roles only ever land on this company's teammates.
+async function setupSave(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  if (!isHolder(ctx)) return fail("holder_only", 403);
+  const now = new Date().toISOString();
+  if (body.skip === true) {
+    const { error } = await ctx.admin.from("vendor_users").update({ setup_snoozed_at: now }).eq("id", ctx.user.id);
+    if (error) throw error;
+    return json({ ok: true });
+  }
+  const roles: Row[] = (Array.isArray(body.roles) ? body.roles : []).slice(0, 200);
+  if (roles.some((r) => !MEMBER_ACCESS.includes(String(r?.access)))) return fail("missing_fields", 400, { fields: ["access"] });
+  for (const r of roles) {
+    const target = await teammate(ctx, r.id);
+    if (!target) return fail("not_found", 404);
+    const { error } = await ctx.admin.from("vendor_users").update({ access: String(r.access) }).eq("id", target.id);
+    if (error) throw error;
+  }
+  const { error } = await ctx.admin.from("vendor_users").update({ contact_for_all: body.contact_for_all === true, setup_done_at: now }).eq("id", ctx.user.id);
+  if (error) throw error;
+  return json({ ok: true });
+}
+
+// They opened Notifications: everything up to now is read.
+async function notesSeen(ctx: VendorContext) {
+  const now = new Date().toISOString();
+  const { error } = await ctx.admin.from("vendor_users").update({ notes_seen_at: now }).eq("id", ctx.user.id);
+  if (error) throw error;
+  return json({ ok: true, notes_seen_at: now });
 }
 
 async function teamRemove(ctx: VendorContext, body: Row) {
@@ -1392,9 +1531,13 @@ async function dashboard(ctx: VendorContext) {
       };
     }
     const sub: VendorContext = { ...ctx, user: m, company: c };
-    const [inv, proj, po] = await Promise.all([invites(sub), projectsList(sub), posList(sub)].map((p) => p.then(readJson).catch(() => ({ ok: false }))));
+    // Their role on THAT company decides what comes back.
+    const none = Promise.resolve(json({ ok: false }));
+    const [inv, proj, po] = await Promise.all([
+      can(sub, "bidding") ? invites(sub) : none, projectsList(sub), can(sub, "accounting") ? posList(sub) : none,
+    ].map((p) => p.then(readJson).catch(() => ({ ok: false }))));
     return {
-      membership_id: m.id, company_id: c.id, status: "active", role: m.role,
+      membership_id: m.id, company_id: c.id, status: "active", role: m.role, access: accessOf(m),
       name: c.FriendlyName || c.Name, legal_name: c.Name,
       current: m.id === ctx.user.id,
       added_by_name: m.added_by_name || null,
@@ -1512,9 +1655,9 @@ async function addCompany(ctx: VendorContext, body: Row) {
 const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Response>> = {
   me, set_language: setLanguage, update_me: updateMe, invites, invite, file_url: fileUrl, respond,
   bid_upload_url: bidUploadUrl, submit_bid: submitBid, profile, update_company: updateCompany,
-  doc_upload_url: docUploadUrl, save_doc: saveDoc, set_coi_date: setCoiDate,
+  doc_upload_url: docUploadUrl, save_doc: saveDoc,
   projects: projectsList, project: projectOne, project_coi_upload_url: projectCoiUploadUrl,
-  save_project_coi: saveProjectCoi, project_file_url: projectFileUrl, sign_contract: signContract, doc_url: docUrl, team_add: teamAdd, team_remove: teamRemove,
+  save_project_coi: saveProjectCoi, project_file_url: projectFileUrl, sign_contract: signContract, doc_url: docUrl, team_add: teamAdd, team_remove: teamRemove, team_update: teamUpdate, team_resend: teamResend, setup_save: setupSave, notes_seen: notesSeen,
   ...PO_ACTIONS,
   no_po_invoices: noPoInvoices, no_po_upload_url: noPoUploadUrl, submit_no_po_invoice: submitNoPoInvoice,
   shared_files: sharedFiles, shared_file_url: sharedFileUrl,
@@ -1526,11 +1669,35 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
 
 const WRITE_ACTIONS = new Set([
   "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
-  "doc_upload_url", "save_doc", "set_coi_date", "project_coi_upload_url", "save_project_coi",
-  "sign_contract", "team_add", "team_remove", "request_update", "schedule_seen",
+  "doc_upload_url", "save_doc", "project_coi_upload_url", "save_project_coi",
+  "sign_contract", "team_add", "team_remove", "team_update", "team_resend", "setup_save", "notes_seen", "request_update", "schedule_seen",
   "proposal_upload_url", "save_proposal", "save_layout", "welcome_seen", "add_company",
   ...PO_WRITE_ACTIONS, "no_po_upload_url", "submit_no_po_invoice",
 ]);
+
+// Which role may call what (2026-12-29). The account holder may call
+// everything. Anything not listed here is refused for a teammate, so a new
+// action stays closed until someone decides who it's for.
+const EVERYONE = ["company", "bidding", "accounting", "field"];
+const ROLE_ACTIONS: Record<string, string[]> = {
+  // The person's own things
+  me: EVERYONE, set_language: EVERYONE, update_me: EVERYONE, dashboard: EVERYONE, switch_company: EVERYONE,
+  save_layout: EVERYONE, welcome_seen: EVERYONE, add_company: EVERYONE, notes_seen: EVERYONE,
+  // Answers trimmed to the role (lockedView, profile, projectFileUrl)
+  profile: EVERYONE, projects: EVERYONE, project: EVERYONE, project_file_url: ["company", "bidding"],
+  update_company: ["company"], doc_upload_url: ["company"], save_doc: ["company"], doc_url: ["company"],
+  project_coi_upload_url: ["company"], save_project_coi: ["company"],
+  invites: ["bidding"], invite: ["bidding"], file_url: ["bidding"], respond: ["bidding"], bid_upload_url: ["bidding"], submit_bid: ["bidding"],
+  sign_contract: ["bidding"], proposal_upload_url: ["bidding"], save_proposal: ["bidding"],
+  request_update: ["bidding", "company"],
+  ...Object.fromEntries(Object.keys(PO_ACTIONS).map((a) => [a, ["accounting"]])),
+  no_po_invoices: ["accounting"], no_po_upload_url: ["accounting"], submit_no_po_invoice: ["accounting"],
+  shared_files: ["field"], shared_file_url: ["field"],
+};
+function mayCall(ctx: VendorContext, action: string): boolean {
+  const access = accessOf(ctx.user);
+  return access === "holder" || (ROLE_ACTIONS[action] || []).includes(access);
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
@@ -1544,6 +1711,7 @@ Deno.serve(async (req: Request) => {
     const auth = await requireVendor(body.session);
     if (auth.error) return auth.error;
     if (auth.ctx.readOnly && WRITE_ACTIONS.has(action)) return json({ ok: false, error: "view_only" }, 403);
+    if (!mayCall(auth.ctx, action)) return json({ ok: false, error: "no_access" }, 403);
     body._ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || req.headers.get("cf-connecting-ip") || null;
     return await handler(auth.ctx, body);
   } catch (error) {

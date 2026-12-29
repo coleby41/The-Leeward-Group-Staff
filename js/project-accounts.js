@@ -491,7 +491,7 @@
         const covLine = !cov ? "" : cov.covered ? `<span class="pav-sub pav-cov pav-cov--ok">Covered every day on site${work.work_completed_on ? "" : " so far"}</span>`
             : `<span class="pav-sub pav-cov pav-cov--gap">Gap: ${esc(C.gapText(cov.gaps))}</span>`;
         const certRow = c => {
-            const dates = C.isDay(c.gl_effective_on) && C.isDay(c.gl_expires_on) ? `General Liability ${C.fmt(c.gl_effective_on)} – ${C.fmt(c.gl_expires_on)}` : "Policy dates needed";
+            const dates = C.describe(c) || "Policy dates needed";
             const who = c.status === "verified" ? `Verified${c.verified_by_name ? ` by ${c.verified_by_name}` : ""} ${fmtDay(c.verified_at)}`
                 : c.status === "rejected" ? `Sent back${c.reject_reason ? `: ${c.reject_reason}` : ""}`
                 : "Not verified yet";
@@ -534,8 +534,8 @@
         if (kind === "add") {
             changed = Boolean(await C.askDates({
                 title: "Add a certificate", withFile: true, submit: "Add certificate",
-                intro: `Upload a COI for ${v.company_name} on this project and enter its General Liability policy dates (Policy Eff and Policy Exp). It's saved as verified by you.`,
-                onSave: (from, to, file) => C.addCertificate({ companyId: v.company_id, companyName: v.company_name, projectId: currentProject.id, file, from, to }),
+                intro: `Upload a COI for ${v.company_name} on this project and enter the policy dates for each coverage (Policy Eff and Policy Exp). It's saved as verified by you.`,
+                onSave: (dates, file) => C.addCertificate({ companyId: v.company_id, companyName: v.company_name, projectId: currentProject.id, file, dates }),
             }));
         } else if (kind === "work") {
             changed = Boolean(await C.editWork({ companyId: v.company_id, projectId: currentProject.id, title: `${v.company_name} · ${currentProject.name || ""}`, work: workFor(v) }));
@@ -545,9 +545,9 @@
             if (kind === "verify") {
                 changed = Boolean(await C.askDates({
                     title: "Verify COI dates",
-                    intro: "Open the certificate and check its General Liability policy dates (Policy Eff and Policy Exp). Fix them here if they're wrong, then verify.",
-                    from: cert.gl_effective_on, to: cert.gl_expires_on, submit: "Dates match · Verify",
-                    onSave: (from, to) => C.verify(cert, from, to),
+                    intro: "Open the certificate and check the policy dates for each coverage (Policy Eff and Policy Exp). Fix them here if they're wrong, then verify.",
+                    dates: cert, submit: "Dates match · Verify",
+                    onSave: dates => C.verify(cert, dates),
                 }));
             } else if (kind === "reject") {
                 const reason = await C.sendBack({ name: `${v.company_name} · uploaded ${fmtDay(cert.uploaded_at)}` });

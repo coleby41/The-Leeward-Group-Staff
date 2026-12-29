@@ -113,6 +113,25 @@ export async function createSession(admin: SupabaseClient, vendorUserId: string,
   return token;
 }
 
+// Vendor Portal roles (2026-12-29). The account holder can do everything. A
+// teammate has exactly one role and only gets that part of the portal; no
+// role chosen yet = field (project files only).
+export type Access = "holder" | "company" | "bidding" | "accounting" | "field";
+export const MEMBER_ACCESS = ["company", "bidding", "accounting", "field"];
+export function accessOf(user: Row): Access {
+  if (user?.role === "holder") return "holder";
+  return MEMBER_ACCESS.includes(user?.access) ? user.access : "field";
+}
+
+// Who gets an email about one area: the people with that role, else the
+// account holder. "I am the contact for all" sends everything to the holder.
+export function contactsFor(users: Row[], access: Access): Row[] {
+  const holder = users.find((u) => u.role === "holder");
+  if (holder?.contact_for_all) return [holder];
+  const people = users.filter((u) => u.role !== "holder" && u.access === access);
+  return people.length ? people : holder ? [holder] : [];
+}
+
 export interface VendorContext {
   admin: SupabaseClient;
   user: Row;

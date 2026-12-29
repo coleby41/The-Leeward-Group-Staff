@@ -72,9 +72,10 @@
     function rowResult(certs, site, exempt) {
         if (exempt) return { key: "exempt", label: "Exempt", listed: [] };
         if (!site) return { key: "nodates", label: "No work dates", listed: certs.filter(c => c.status === "verified").sort((a, b) => String(a.gl_effective_on).localeCompare(String(b.gl_effective_on))) };
-        const overlapping = certs.filter(c => c.status === "verified" && C().isDay(c.gl_effective_on) && C().isDay(c.gl_expires_on)
-            && c.gl_effective_on <= site.to && c.gl_expires_on >= site.from)
-            .sort((a, b) => a.gl_effective_on.localeCompare(b.gl_effective_on));
+        // Listed when any of its four coverages overlaps their time on site.
+        const overlaps = c => C().LINES.some(l => { const a = c[`${l.key}_effective_on`], b = c[`${l.key}_expires_on`]; return C().isDay(a) && C().isDay(b) && a <= site.to && b >= site.from; });
+        const overlapping = certs.filter(c => c.status === "verified" && overlaps(c))
+            .sort((a, b) => String(a.gl_effective_on).localeCompare(String(b.gl_effective_on)));
         const cov = C().coverage(certs, site.from, site.to);
         if (cov.covered) return { key: "covered", label: "Covered", listed: overlapping, gaps: [] };
         const unverified = certs.some(c => c.status === "pending");
@@ -276,14 +277,14 @@
         }
         const many = r.result.listed.length > 1;
         return r.result.listed.flatMap((c, i) => [
-            { text: `${many ? `${i + 1}. ` : ""}${fmt(c.gl_effective_on)} – ${fmt(c.gl_expires_on)}`, fontSize: 9.5, margin: [0, i ? 3 : 0, 0, 0] },
+            { text: `${many ? `${i + 1}. ` : ""}${C().describe(c)}`, fontSize: 9.5, margin: [0, i ? 3 : 0, 0, 0] },
             cellSub(`Uploaded ${fmt(String(c.uploaded_at).slice(0, 10))}${c.verified_by_name ? ` · verified by ${c.verified_by_name}` : ""}`),
         ]);
     }
     function resultCell(r) {
         const red = r.result.key === "gap";
         const out = [{ text: r.result.label, bold: true, fontSize: 9.5, color: red ? "#b91c1c" : "#111827" }];
-        if (red && r.result.gaps && r.result.gaps.length) out.push(cellSub(r.result.gaps.map(g => range(g.from, g.to)).join(", ")));
+        if (red && r.result.gaps && r.result.gaps.length) out.push(cellSub(C().gapText(r.result.gaps)));
         else if (r.result.key === "covered" && r.work && !C().isDay(r.work.work_completed_on)) out.push(cellSub("to date"));
         else if (r.result.key === "nodates") out.push(cellSub("can't check yet"));
         return out;
@@ -326,7 +327,7 @@
                 { table: { widths: ["*", "*", "*"], body: [[
                     { stack: [cellSub("Project"), { text: `${project.name}${project.project_code ? ` (${project.project_code})` : ""}`, bold: true }] },
                     { stack: [cellSub("Address"), { text: addr || "—" }] },
-                    { stack: [cellSub("Coverage checked"), { text: "Commercial General Liability" }] },
+                    { stack: [cellSub("Coverage checked"), { text: "General Liability, Auto, Umbrella, Workers' Comp" }] },
                 ]] }, layout: { hLineColor: "#d1d5db", vLineColor: () => "#ffffff", vLineWidth: () => 0, paddingTop: () => 6, paddingBottom: () => 6, paddingLeft: () => 8 }, margin: [0, 0, 0, 12] },
                 { text: "1. Summary", bold: true, fontSize: 12, margin: [0, 0, 0, 3] },
                 { text: [
@@ -335,7 +336,7 @@
                     s.exempt ? `, ${s.exempt} ${s.exempt === 1 ? "was" : "were"} exempt` : "",
                     s.gaps ? `, ${s.gaps} had a gap or no verified certificate` : "",
                     s.nodates ? `, and ${s.nodates} ${s.nodates === 1 ? "has" : "have"} no work dates yet, so ${s.nodates === 1 ? "its" : "their"} coverage couldn't be checked` : "",
-                    ". Policy dates were entered by each vendor and verified by Leeward staff against the certificate.",
+                    ". A vendor counts as covered only on days when all four coverages were current. Certificates filed before four coverages were tracked are checked on General Liability only. Policy dates were entered by each vendor and verified by Leeward staff against the certificate.",
                     skipped ? ` ${plural(skipped, "vendor was", "vendors were")} invited to bid but never awarded and ${skipped === 1 ? "isn't" : "aren't"} listed.` : "",
                 ].join(""), margin: [0, 0, 0, 12] },
                 { text: "2. Vendors on this project", bold: true, fontSize: 12, margin: [0, 0, 0, 5] },
@@ -352,7 +353,7 @@
                 ...(gaps.length ? [
                     { text: "3. Gaps", bold: true, fontSize: 12, margin: [0, 14, 0, 3] },
                     ...gaps.map(r => ({ text: [{ text: r.name, bold: true }, r.result.gaps.length
-                        ? ` had no verified certificate for ${r.result.gaps.map(g => `${range(g.from, g.to)} (${plural(g.days, "day", "days")})`).join(", ")} while on site.`
+                        ? ` had no verified ${r.result.gaps.map(g => `${g.lines.length ? g.lines.join(", ") : "certificate"} for ${range(g.from, g.to)} (${plural(g.days, "day", "days")})`).join("; no verified ")} while on site.`
                         : " has no verified certificate."], margin: [0, 0, 0, 3] })),
                 ] : []),
 
@@ -380,7 +381,7 @@
             if (r.company.COIExempt) return certLines(r);
             if (!r.certs.length) return [{ text: "No certificates on file", fontSize: 9.5, italics: true }];
             return r.certs.flatMap((c, i) => [
-                { text: C().isDay(c.gl_effective_on) && C().isDay(c.gl_expires_on) ? `${fmt(c.gl_effective_on)} – ${fmt(c.gl_expires_on)}` : "Policy dates not entered", fontSize: 9.5, margin: [0, i ? 3 : 0, 0, 0] },
+                { text: C().describe(c) || "Policy dates not entered", fontSize: 9.5, margin: [0, i ? 3 : 0, 0, 0] },
                 cellSub(c.status === "verified" ? `Verified${c.verified_by_name ? ` by ${c.verified_by_name}` : ""}` : c.status === "rejected" ? "Sent back" : "Not verified yet"),
             ]);
         };
@@ -410,7 +411,7 @@
                 { table: { widths: ["*", "*", "*"], body: [[
                     { stack: [cellSub("Projects"), { text: `Active only (${activeCount})`, bold: true }] },
                     { stack: [cellSub("Vendors"), { text: `All vendors (${vendorCount})` }] },
-                    { stack: [cellSub("Coverage checked"), { text: "Commercial General Liability" }] },
+                    { stack: [cellSub("Coverage checked"), { text: "General Liability, Auto, Umbrella, Workers' Comp" }] },
                 ]] }, layout: { hLineColor: "#d1d5db", vLineWidth: () => 0, paddingTop: () => 6, paddingBottom: () => 6, paddingLeft: () => 8 }, margin: [0, 0, 0, 10] },
                 { text: [{ text: "Summary. ", bold: true },
                     `${plural(vendorCount, "vendor", "vendors")} on file. ${onJobVendors} ${onJobVendors === 1 ? "is" : "are"} on at least one active project, across ${plural(s.total, "project assignment", "project assignments")}: `,
@@ -424,7 +425,7 @@
                     table: { headerRows: 1, widths: [120, 130, 95, "*", 90], dontBreakRows: true, body },
                     layout: { hLineWidth: (i) => (i === 1 ? 1.2 : 0.75), hLineColor: (i) => (i === 1 ? "#1f2937" : "#d1d5db"), vLineWidth: () => 0, paddingTop: () => 5, paddingBottom: () => 5 },
                 },
-                { text: "Policy dates were entered by each vendor and verified by Leeward staff. Each attached certificate is its first page only.", fontSize: 9, color: "#4b5563", margin: [0, 8, 0, 0] },
+                { text: "Covered means all four coverages were current. Certificates filed before four coverages were tracked are checked on General Liability only. Policy dates were entered by each vendor and verified by Leeward staff. Each attached certificate is its first page only.", fontSize: 9, color: "#4b5563", margin: [0, 8, 0, 0] },
                 { text: "Attached certificates", bold: true, fontSize: 12, margin: [0, 12, 0, 3] },
                 certPdfs.length
                     ? { columns: [0, 1, 2, 3].map(col => ({ stack: list.filter((_, i) => i % 4 === col).map(t => ({ text: t, fontSize: 9 })) })) }

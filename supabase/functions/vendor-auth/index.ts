@@ -147,12 +147,17 @@ async function inviteLogin(body: Row, req: Request) {
       company_id: invite.company_id,
       contact_id: contact?.id ?? null,
       role: (holders || 0) > 0 ? "member" : "holder",
+      access: (holders || 0) > 0 ? "bidding" : null,
       status: "active",
       added_by: "invite",
     }).select().single();
     if (error) throw error;
     user = created;
   }
+
+  // Leeward invited this person to bid, so they can, unless their account
+  // holder already picked another role for them (2026-12-29).
+  if (user.role === "member" && !user.access) await admin.from("vendor_users").update({ access: "bidding" }).eq("id", user.id);
 
   const session = await createSession(admin, user.id, req.headers.get("user-agent"));
   const redirect = invite.status === "awarded" && pkg?.project_id ? `project.html?id=${pkg.project_id}` : `invite.html?id=${invite.id}`;

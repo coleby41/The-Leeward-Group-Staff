@@ -20553,3 +20553,13 @@ span.pf-vendor-access { cursor: default; }
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
   .app-splash-year { animation: none; opacity: 1; transform: rotate(-6deg); }
 }
+
+/* COI dates: one row per coverage, or one for all four (2026-12-29) */
+.coi-dates { display: flex; flex-direction: column; gap: 10px; }
+.coi-dates__same { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.coi-dates__same input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; }
+.coi-dates__row { margin: 0; padding: 10px 0 0; border: 0; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; min-width: 0; }
+.coi-dates__row legend { float: left; grid-column: 1 / -1; width: 100%; padding: 0; font-size: 14px; font-weight: 700; }
+.coi-dates__all, .coi-dates.is-same .coi-dates__one { display: none; }
+.coi-dates.is-same .coi-dates__all { display: inline; }
+.coi-dates.is-same .coi-dates__row:not([data-line="gl"]) { display: none; }

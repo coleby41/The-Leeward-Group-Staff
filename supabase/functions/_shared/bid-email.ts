@@ -497,18 +497,18 @@ export function renderPaperworkEmail(
   if (approved) {
     paras.push(es
       ? `The Leeward Group aprobó los documentos de <b>${c}</b> para <b>${p}</b>. El alcance, los documentos y los contactos del proyecto ya están disponibles en el Portal de Proveedores.`
-      : `The Leeward Group approved <b>${c}</b>'s paperwork for <b>${p}</b>. The project's scope, documents and contacts are now open in the Vendor Portal.`);
+      : `The Leeward Group approved <b>${c}</b>'s documentation for <b>${p}</b>. The project's scope, documents and contacts are now open in the Vendor Portal.`);
   } else {
     paras.push(es
       ? `The Leeward Group revisó los documentos de <b>${c}</b> para <b>${p}</b> y devolvió lo siguiente. Corríjalo y vuelva a subirlo en la carpeta del proyecto en el Portal de Proveedores:`
-      : `The Leeward Group reviewed <b>${c}</b>'s paperwork for <b>${p}</b> and returned the following. Please correct it and upload it again in the project's folder in the Vendor Portal:`);
+      : `The Leeward Group reviewed <b>${c}</b>'s documentation for <b>${p}</b> and returned the following. Please correct it and upload it again in the project's folder in the Vendor Portal:`);
     returned.forEach((r) => paras.push(`<b>${escapeHtml(r.label)}:</b> ${escapeHtml(r.note)}`));
   }
   if (note) paras.push(`<b>${es ? "Nota de The Leeward Group:" : "Note from The Leeward Group:"}</b> ${escapeHtml(note)}`);
   const subject = approved
-    ? (es ? `Documentos aprobados – ${projectName}` : `Paperwork approved – ${projectName}`)
-    : (es ? `Documentos devueltos – ${projectName}` : `Paperwork returned – ${projectName}`);
-  const banner = approved ? (es ? "Documentos Aprobados" : "Paperwork Approved") : (es ? "Documentos Devueltos" : "Paperwork Returned");
+    ? (es ? `Documentos aprobados – ${projectName}` : `Documentation approved – ${projectName}`)
+    : (es ? `Documentos devueltos – ${projectName}` : `Documentation returned – ${projectName}`);
+  const banner = approved ? (es ? "Documentos Aprobados" : "Documentation Approved") : (es ? "Documentos Devueltos" : "Documentation Returned");
   const button = es ? "Abrir el proyecto" : "Open the project";
   const linkNote = strings(lng).approvedNote(hours);
   return { subject, html: simpleEmail(lng, banner, name, paras, link, button, linkNote), text: textOf(name, lng, paras, link, linkNote) };

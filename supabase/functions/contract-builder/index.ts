@@ -475,12 +475,12 @@ async function requestProposal(admin: Row, all: Row, body: Row, staff: Row) {
 
   const pocId = body.poc_contact_id ?? fx.poc_contact_id;
   const poc = all.contacts.find((x: Row) => String(x.id) === String(pocId));
-  const { data: users, error: uErr } = await admin.from("vendor_users").select("id, email, name, language, role, status")
+  const { data: users, error: uErr } = await admin.from("vendor_users").select("id, email, name, language, role, status, access")
     .eq("company_id", all.company.id).eq("status", "active");
   if (uErr) throw uErr;
   const active = (users || []).filter((u: Row) => isValidEmail(u.email));
   const pocEmail = poc && isValidEmail(poc.Email) ? normalizeEmail(poc.Email) : "";
-  const user = (pocEmail && active.find((u: Row) => normalizeEmail(u.email) === pocEmail)) || active.find((u: Row) => u.role === "holder");
+  const user = (pocEmail && active.find((u: Row) => normalizeEmail(u.email) === pocEmail && (u.role === "holder" || u.access === "bidding"))) || active.find((u: Row) => u.role === "holder");
   if (!user) return fail("This vendor has no Vendor Portal login yet, so they can't upload it. Upload the proposal here instead.", 409);
 
   const reminder = Boolean(k?.proposal_requested_at && !k?.proposal_received_at);

@@ -1,6 +1,6 @@
 import { formatMoney, json, sendEmail, serviceClient, userClient } from "../_shared/bid-common.ts";
 import { renderPlainVendorEmail } from "../_shared/bid-email.ts";
-import { type Row, createLoginLink, lang } from "../_shared/vendor-common.ts";
+import { type Row, contactsFor, createLoginLink, lang } from "../_shared/vendor-common.ts";
 
 const LINK_HOURS = 72;
 
@@ -14,7 +14,7 @@ async function canOnProject(req: Request, projectId: string, what: string[]): Pr
 
 async function holderFor(admin: Row, companyId: number): Promise<Row | null> {
   const { data } = await admin.from("vendor_users").select("*").eq("company_id", companyId).eq("status", "active");
-  return (data || []).find((u: Row) => u.role === "holder") || (data || [])[0] || null;
+  return contactsFor(data || [], "accounting")[0] || (data || [])[0] || null;   // Accounting handles POs
 }
 
 async function mail(admin: Row, po: Row, user: Row, en: Row, es: Row, redirect: string) {
@@ -42,12 +42,12 @@ export async function poNotify(req: Request, body: Row): Promise<Response> {
       ? { subject: `Schedule of values to review – ${pn} – ${po.po_number}`, banner: "Schedule of values", button: "Review it",
           paras: [`The Leeward Group sent you the schedule of values for ${po.title || po.po_number} on ${pn}.`, "Please review each line in the Vendor Portal and accept it, or leave comments. Your contract is generated after you accept."] }
       : { subject: `Purchase order ${po.po_number} – ${pn}`, banner: "New purchase order", button: "View the PO",
-          paras: [`The Leeward Group sent you purchase order ${po.po_number}${po.title ? " (" + po.title + ")" : ""} for ${pn}.`, "Bill against it from Invoices in the Vendor Portal."] },
+          paras: [`The Leeward Group sent you purchase order ${po.po_number}${po.title ? " (" + po.title + ")" : ""} for ${pn}.`, "Bill against it from the project's Billing tab in the Vendor Portal."] },
     sov
       ? { subject: `Desglose de valores para revisar – ${pn} – ${po.po_number}`, banner: "Desglose de valores", button: "Revisarlo",
           paras: [`The Leeward Group le envió el desglose de valores de ${po.title || po.po_number} en ${pn}.`, "Revise cada línea en el Portal de proveedores y acéptelo, o deje comentarios. Su contrato se genera después de que lo acepte."] }
       : { subject: `Orden de compra ${po.po_number} – ${pn}`, banner: "Nueva orden de compra", button: "Ver la orden",
-          paras: [`The Leeward Group le envió la orden de compra ${po.po_number}${po.title ? " (" + po.title + ")" : ""} para ${pn}.`, "Facture contra ella desde Facturas en el Portal de proveedores."] },
+          paras: [`The Leeward Group le envió la orden de compra ${po.po_number}${po.title ? " (" + po.title + ")" : ""} para ${pn}.`, "Facture contra ella desde la pestaña Facturación del proyecto en el Portal de proveedores."] },
     `po.html?id=${po.id}`);
   return json({ ok: true, sent: ok });
 }

@@ -32,30 +32,95 @@
         return new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
     }
 
-    function verified(certs) {
-        return (certs || []).filter(c => c.status === "verified" && isDay(c.gl_effective_on) && isDay(c.gl_expires_on));
+    /* ---------- the four coverages (2026-12-29) ----------
+       Every COI has to show all four, each with a start and an expiration
+       date, and a day counts as covered only when all four are. COIs filed
+       before this only have General Liability dates: those stand in for the
+       other three until the next upload. Same rules in the Edge Functions
+       (_shared/coi-lines.ts) and the vendor portal (js/coi-status.js). */
+    const LINES = [
+        { key: "gl", label: "General Liability", long: "Commercial General Liability" },
+        { key: "auto", label: "Auto", long: "Auto" },
+        { key: "umb", label: "Umbrella", long: "Umbrella" },
+        { key: "wc", label: "Workers' Comp", long: "Workers' Comp" },
+    ];
+    const FIELDS = LINES.flatMap(l => [`${l.key}_effective_on`, `${l.key}_expires_on`]);
+    const from = (c, key) => c[`${key}_effective_on`];
+    const to = (c, key) => c[`${key}_expires_on`];
+    const isOlder = c => LINES.every(l => l.key === "gl" || (!from(c, l.key) && !to(c, l.key)));
+    const isComplete = c => LINES.every(l => isDay(from(c, l.key)) && isDay(to(c, l.key)));
+    // One coverage's dates on a certificate, or null.
+    function lineDates(c, key) {
+        const k = isOlder(c) ? "gl" : key;
+        return isDay(from(c, k)) && isDay(to(c, k)) ? { from: from(c, k), to: to(c, k) } : null;
+    }
+    const verified = certs => (certs || []).filter(c => c.status === "verified");
+
+    // The certificate's dates in words: one range when they all match.
+    function describe(c) {
+        if (isOlder(c)) return isDay(from(c, "gl")) && isDay(to(c, "gl")) ? `General Liability ${fmt(from(c, "gl"))} – ${fmt(to(c, "gl"))}` : "";
+        const parts = LINES.map(l => ({ l, d: lineDates(c, l.key) }));
+        const same = parts.every(p => p.d && p.d.from === parts[0].d?.from && p.d.to === parts[0].d?.to);
+        if (same) return `All four coverages ${fmt(parts[0].d.from)} – ${fmt(parts[0].d.to)}`;
+        return parts.map(p => `${p.l.label} ${p.d ? `${fmt(p.d.from)} – ${fmt(p.d.to)}` : "no dates"}`).join(" · ");
     }
 
-    function coverage(certs, from, to) {
+    function lineGaps(certs, key, start, end) {
         const gaps = [];
-        if (!isDay(from) || !isDay(to) || to < from) return { covered: true, gaps };
-        let cursor = from;
-        verified(certs).sort((a, b) => a.gl_effective_on.localeCompare(b.gl_effective_on)).forEach(c => {
-            if (cursor > to || c.gl_expires_on < cursor || c.gl_effective_on > to) return;
-            if (c.gl_effective_on > cursor) {
-                const end = addDays(c.gl_effective_on, -1);
-                gaps.push({ from: cursor, to: end, days: daysBetween(cursor, end) });
-            }
-            const next = addDays(c.gl_expires_on, 1);
+        let cursor = start;
+        verified(certs).map(c => lineDates(c, key)).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)).forEach(d => {
+            if (cursor > end || d.to < cursor || d.from > end) return;
+            if (d.from > cursor) gaps.push({ from: cursor, to: addDays(d.from, -1) });
+            const next = addDays(d.to, 1);
             if (next > cursor) cursor = next;
         });
-        if (cursor <= to) gaps.push({ from: cursor, to, days: daysBetween(cursor, to) });
+        if (cursor <= end) gaps.push({ from: cursor, to: end });
+        return gaps;
+    }
+
+    // Days on site with a coverage missing. The same gap on several coverages
+    // is listed once; `lines` names them unless it's all four.
+    function coverage(certs, start, end) {
+        if (!isDay(start) || !isDay(end) || end < start) return { covered: true, gaps: [] };
+        const byRange = new Map();
+        LINES.forEach(l => lineGaps(certs, l.key, start, end).forEach(g => {
+            const k = `${g.from}|${g.to}`;
+            if (!byRange.has(k)) byRange.set(k, { ...g, days: daysBetween(g.from, g.to), lines: [] });
+            byRange.get(k).lines.push(l.label);
+        }));
+        const gaps = [...byRange.values()].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+        gaps.forEach(g => { if (g.lines.length === LINES.length) g.lines = []; });
         return { covered: gaps.length === 0, gaps };
     }
 
+    // null unless all four are current that day. through = the day the first
+    // one runs out, first = its name(s) when they don't all end together.
     function covering(certs, day) {
-        return verified(certs).filter(c => c.gl_effective_on <= day && c.gl_expires_on >= day)
-            .sort((a, b) => b.gl_expires_on.localeCompare(a.gl_expires_on))[0] || null;
+        const ends = LINES.map(l => ({
+            label: l.label,
+            to: verified(certs).map(c => lineDates(c, l.key)).filter(d => d && d.from <= day && d.to >= day).map(d => d.to).sort().pop() || null,
+        }));
+        if (ends.some(e => !e.to)) return null;
+        const through = ends.map(e => e.to).sort()[0];
+        const first = ends.filter(e => e.to === through).map(e => e.label);
+        return { through, first: first.length === LINES.length ? "" : first.join(" and ") };
+    }
+
+    // Which coverages aren't current today, and when the last one ended.
+    function lapsed(certs, day) {
+        return LINES.map(l => {
+            const all = verified(certs).map(c => lineDates(c, l.key)).filter(Boolean);
+            if (all.some(d => d.from <= day && d.to >= day)) return null;
+            return { label: l.label, ended: all.map(d => d.to).filter(d => d < day).sort().pop() || null };
+        }).filter(Boolean);
+    }
+    function lapsedText(certs, day) {
+        const list = lapsed(certs, day);
+        if (!list.length) return "";
+        const ended = [...new Set(list.map(x => x.ended))];
+        const names = list.length === LINES.length ? "" : `${list.map(x => x.label).join(", ")} `;
+        if (ended.length === 1) return ended[0] ? `${names ? `${names}ended` : "Ended"} ${fmt(ended[0])}` : names ? `${names}not covered` : "";
+        return list.map(x => x.ended ? `${x.label} ended ${fmt(x.ended)}` : `${x.label} not covered`).join(" · ");
     }
 
     function onSite(work, rangeFrom, rangeTo) {
@@ -88,13 +153,13 @@
             return { key: "check", label: "Check dates", tone: "warn", note: isDay(latest.gl_expires_on) ? `Uploaded ${fmt(String(latest.uploaded_at).slice(0, 10))} · not verified yet` : "Policy dates needed" };
         }
         if (latest && latest.status === "rejected" && !now) return { key: "rejected", label: "Sent back", tone: "bad", note: latest.reject_reason || "" };
-        if (now) return { key: "covered", label: "Covered", tone: "ok", note: `General Liability through ${fmt(now.gl_expires_on)}` };
-        const lastEnd = verified(list).map(c => c.gl_expires_on).sort().pop();
-        return { key: "expired", label: "Expired", tone: "bad", note: lastEnd ? `Ended ${fmt(lastEnd)}` : "No verified certificate" };
+        if (now) return { key: "covered", label: "Covered", tone: "ok", note: now.first ? `${now.first} ends first, ${fmt(now.through)}` : `Covered through ${fmt(now.through)}` };
+        const why = lapsedText(list, today());
+        return { key: "expired", label: "Expired", tone: "bad", note: why || "No verified certificate" };
     }
 
     function gapText(gaps) {
-        return gaps.map(g => g.from === g.to ? fmt(g.from) : `${fmt(g.from)} – ${fmt(g.to)}`).join(", ");
+        return gaps.map(g => `${(g.lines || []).length ? `${g.lines.join(", ")}: ` : ""}${g.from === g.to ? fmt(g.from) : `${fmt(g.from)} – ${fmt(g.to)}`}`).join(", ");
     }
 
     function group(rows, key) {
@@ -103,7 +168,7 @@
         return m;
     }
 
-    const CERT_COLUMNS = "id, company_id, project_id, file_id, gl_effective_on, gl_expires_on, source, uploaded_at, uploaded_by_name, status, verified_at, verified_by_name, reject_reason";
+    const CERT_COLUMNS = "id, company_id, project_id, file_id, " + FIELDS.join(", ") + ", source, uploaded_at, uploaded_by_name, status, verified_at, verified_by_name, reject_reason";
 
     async function load(column, value, groupBy) {
         const [c, w] = await Promise.all([
@@ -119,9 +184,9 @@
     const loadProject = projectId => load("project_id", projectId, "company_id");
     const loadCompany = companyId => load("company_id", Number(companyId), "project_id");
 
-    async function verify(cert, from, to) {
+    async function verify(cert, dates) {
         const { error } = await db().from(CERTS).update({
-            gl_effective_on: from, gl_expires_on: to,
+            ...dates,
             status: "verified", verified_at: new Date().toISOString(), verified_by_name: staffName(), reject_reason: null,
         }).eq("id", cert.id);
         return { error };
@@ -134,13 +199,13 @@
         return { error };
     }
 
-    async function addCertificate({ companyId, companyName, projectId, file, from, to }) {
+    async function addCertificate({ companyId, companyName, projectId, file, dates }) {
         const safe = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
         const path = `${projectId}/contracts_procurement/coi/${Date.now()}-coi-${companyId}-${safe}`;
         const up = await db().storage.from("project-documents").upload(path, file, { upsert: false, contentType: "application/pdf" });
         if (up.error) return { error: up.error };
         const who = staffName();
-        const fileName = `${companyName || "Vendor"} - COI ${from} to ${to}.pdf`.replace(/[\\/]/g, "-").slice(0, 200);
+        const fileName = `${companyName || "Vendor"} - COI ${dates.gl_effective_on} to ${dates.gl_expires_on}.pdf`.replace(/[\\/]/g, "-").slice(0, 200);
         const { data: row, error: rowErr } = await db().from("project_files").insert({
             project_id: projectId, category: "contracts_procurement", subfolder: "coi", sub_subfolder: null,
             bucket: "project-documents", storage_path: path, file_name: fileName, source: "bid", uploaded_by_name: who,
@@ -149,7 +214,7 @@
         const now = new Date().toISOString();
         const { error } = await db().from(CERTS).insert({
             company_id: Number(companyId), project_id: projectId, file_id: row.id,
-            gl_effective_on: from, gl_expires_on: to, source: "staff", uploaded_at: now, uploaded_by_name: who,
+            ...dates, source: "staff", uploaded_at: now, uploaded_by_name: who,
             status: "verified", verified_at: now, verified_by_name: who,
         });
         return { error };
@@ -197,35 +262,64 @@
         });
     }
 
+    /* The date fields: one row per coverage, or one row for all of them when
+       "the same for all coverages" is checked. Used by every COI popup. */
+    function datesHtml(values) {
+        const v = values || {};
+        const same = isComplete(v) && LINES.every(l => from(v, l.key) === from(v, "gl") && to(v, l.key) === to(v, "gl"));
+        return `<div class="coi-dates${same ? " is-same" : ""}" data-coi-dates>
+            <label class="coi-dates__same"><input type="checkbox" data-coi-same ${same ? "checked" : ""}> <span>These dates are the same for all coverages</span></label>
+            ${LINES.map(l => `<fieldset class="coi-dates__row" data-line="${l.key}">
+                <legend><span class="coi-dates__one">${esc(l.long)}</span>${l.key === "gl" ? `<span class="coi-dates__all">All four coverages</span>` : ""}</legend>
+                <label class="auth-field">Start<input type="date" data-coi-field="${l.key}_effective_on" value="${esc(from(v, l.key) || "")}"></label>
+                <label class="auth-field">Expiration<input type="date" data-coi-field="${l.key}_expires_on" value="${esc(to(v, l.key) || "")}"></label>
+            </fieldset>`).join("")}
+        </div>`;
+    }
+    // { dates, error }: all eight dates, or what's wrong.
+    function readDates(root) {
+        const box = root.querySelector("[data-coi-dates]");
+        const same = box.querySelector("[data-coi-same]").checked;
+        const dates = {};
+        LINES.forEach(l => ["effective_on", "expires_on"].forEach(end => {
+            dates[`${l.key}_${end}`] = box.querySelector(`[data-coi-field="${same ? "gl" : l.key}_${end}"]`).value;
+        }));
+        return { dates, error: datesError(dates, same) };
+    }
+    function datesError(dates, same) {
+        const missing = LINES.filter(l => !isDay(from(dates, l.key)) || !isDay(to(dates, l.key)));
+        if (missing.length) return same ? "Enter the start and expiration dates." : `Enter both dates for ${missing.map(l => l.label).join(", ")}.`;
+        const bad = LINES.filter(l => to(dates, l.key) <= from(dates, l.key));
+        return bad.length ? `${same ? "The" : `${bad[0].label}'s`} expiration date has to be after the start date.` : null;
+    }
+    document.addEventListener("change", e => {
+        if (e.target.matches && e.target.matches("[data-coi-same]")) e.target.closest("[data-coi-dates]").classList.toggle("is-same", e.target.checked);
+    });
+
     function askDates(opts) {
         const o = opts || {};
         return popup(`
             <h2>${esc(o.title || "Policy dates")}</h2>
             <form class="auth-form" novalidate>
-                <p class="auth-inline-copy" style="margin:0">${esc(o.intro || "Enter the General Liability policy dates from the certificate (Policy Eff and Policy Exp on an ACORD 25).")}</p>
+                <p class="auth-inline-copy" style="margin:0">${esc(o.intro || "Enter each coverage's policy dates from the certificate (Policy Eff and Policy Exp on an ACORD 25).")}</p>
                 ${o.withFile ? `<label class="auth-field">Certificate (PDF)<input type="file" name="file" accept="application/pdf,.pdf"></label>` : ""}
-                <div class="coi-pop__row">
-                    <label class="auth-field">General Liability start<input type="date" name="from" value="${esc(o.from || "")}"></label>
-                    <label class="auth-field">General Liability end<input type="date" name="to" value="${esc(o.to || "")}"></label>
-                </div>
+                ${datesHtml(o.dates)}
                 <p class="auth-message coi-pop__msg" role="alert"></p>
                 <div class="popup-buttons">
                     <button type="button" class="auth-button auth-button--secondary" data-coi-cancel>Cancel</button>
                     <button type="submit" class="auth-button">${esc(o.submit || "Save")}</button>
                 </div>
             </form>`, async form => {
-            const from = form.elements.from.value;
-            const to = form.elements.to.value;
             const file = o.withFile ? (form.elements.file.files || [])[0] : null;
             if (o.withFile && !file) return { error: "Choose the certificate PDF." };
             if (file && !/\.pdf$/i.test(file.name)) return { error: "The certificate has to be a PDF." };
-            if (!isDay(from) || !isDay(to)) return { error: "Enter both dates." };
-            if (to <= from) return { error: "The end date has to be after the start date." };
+            const { dates, error } = readDates(form);
+            if (error) return { error };
             if (typeof o.onSave === "function") {
-                const r = await o.onSave(from, to, file);
+                const r = await o.onSave(dates, file);
                 if (r && r.error) return { error: r.error.message || String(r.error) };
             }
-            return { value: { from, to, file } };
+            return { value: { dates, file } };
         });
     }
 
@@ -279,6 +373,7 @@
 
     window.CoiCoverage = {
         today, fmt, isDay, addDays, daysBetween,
+        LINES, FIELDS, describe, isOlder, isComplete, lapsedText, datesHtml, readDates, datesError,
         coverage, covering, onSite, newest, projectStatus, gapText,
         loadProject, loadCompany,
         askDates, editWork, sendBack, verify, reject, saveWork, addCertificate,

@@ -2,7 +2,8 @@ import {
   CORS_HEADERS, isValidEmail, json, pause, requireStaffPermission, sendEmail, serviceClient,
 } from "../_shared/bid-common.ts";
 import { formatDay, packageForEmail, renderBidEmail, renderPaperworkEmail, renderScheduleChangedEmail } from "../_shared/bid-email.ts";
-import { type Lang, TEAM_INVITE_LINK_HOURS, createLoginLink, lang, normalizeEmail } from "../_shared/vendor-common.ts";
+import { accessOf, type Lang, TEAM_INVITE_LINK_HOURS, createLoginLink, lang, normalizeEmail } from "../_shared/vendor-common.ts";
+import { COI_DATE_COLUMNS, coversDay, pickDates, readDates } from "../_shared/coi-lines.ts";
 import { ITEMS, ITEM_LABELS, type ItemKey, paperworkState } from "../_shared/paperwork.ts";
 
 const SEND = "vendors.send_bid_invites";
@@ -411,7 +412,7 @@ async function handlePaperwork(body: Row) {
   const list = await loadPaperwork(admin, projectId);
   const coiIds = list.map((v: Row) => v.state.items.coi.ref).filter(Boolean);
   const { data: certRows } = coiIds.length
-    ? await admin.from("vendor_cois").select("file_id, gl_effective_on, gl_expires_on, status").in("file_id", coiIds)
+    ? await admin.from("vendor_cois").select(`file_id, ${COI_DATE_COLUMNS}, status`).in("file_id", coiIds)
     : { data: [] };
   const certBy = new Map<string, Row>((certRows || []).map((r: Row) => [String(r.file_id), r]));
   const vendors = await Promise.all(list.map(async (v: Row) => {
@@ -423,7 +424,7 @@ async function handlePaperwork(body: Row) {
       const cert = key === "coi" && it.ref ? certBy.get(String(it.ref)) : null;
       return {
         state: it.state, decision: it.decision, note: v.review?.[`${key}_note`] || null, file,
-        ...(cert ? { gl_effective_on: cert.gl_effective_on, gl_expires_on: cert.gl_expires_on, cert_status: cert.status } : {}),
+        ...(cert ? { ...pickDates(cert), cert_status: cert.status } : {}),
       };
     };
     return {
@@ -469,21 +470,18 @@ async function handlePaperworkDecide(body: Row, staffName: string) {
   const coiRef = v.state.items.coi.state === "exempt" ? null : v.state.items.coi.ref;
   let coiPatch: Row | null = null;
   if (coiRef) {
-    const isDay = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
-    const coiIn = input.coi || {};
+    const typed = readDates(input.coi || {}).dates;   // only the valid ones
     coiPatch = decisions.coi.decision === "approved"
       ? { status: "verified", verified_at: now, verified_by_name: staffName, reject_reason: null }
       : { status: "rejected", verified_at: now, verified_by_name: staffName, reject_reason: decisions.coi.note };
-    if (isDay(coiIn.gl_effective_on)) coiPatch.gl_effective_on = coiIn.gl_effective_on;
-    if (isDay(coiIn.gl_expires_on)) coiPatch.gl_expires_on = coiIn.gl_expires_on;
+    Object.assign(coiPatch, typed);
     if (coiPatch.status === "verified") {
-      const { data: cur, error: curError } = await admin.from("vendor_cois").select("gl_effective_on, gl_expires_on").eq("file_id", coiRef).maybeSingle();
+      const { data: cur, error: curError } = await admin.from("vendor_cois").select(COI_DATE_COLUMNS).eq("file_id", coiRef).maybeSingle();
       if (curError && curError.code === "42P01") coiPatch = null;
       else {
-        const from = coiPatch.gl_effective_on || cur?.gl_effective_on;
-        const to = coiPatch.gl_expires_on || cur?.gl_expires_on;
-        if (!from || !to) return json({ ok: false, error: "Enter the COI's General Liability start and end dates before approving it." }, 400);
-        if (String(to) <= String(from)) return json({ ok: false, error: "The COI's end date has to be after its start date." }, 400);
+        const check = readDates({ ...pickDates(cur), ...typed });
+        if (check.missing.length) return json({ ok: false, error: "Enter the start and expiration dates for General Liability, Auto, Umbrella and Workers' Comp before approving the COI." }, 400);
+        if (check.bad.length) return json({ ok: false, error: "Each coverage's expiration date has to be after its start date." }, 400);
       }
     }
   }
@@ -518,8 +516,9 @@ async function emailPaperworkDecision(
   allApproved: boolean, generalNote: string | null,
 ) {
   const { data: project } = await admin.from("projects").select("id, name").eq("id", projectId).maybeSingle();
-  const { data: users } = await admin.from("vendor_users").select("id, email, name, language, role, status").eq("company_id", companyId).eq("status", "active");
-  const active = users || [];
+  const { data: users } = await admin.from("vendor_users").select("id, email, name, language, role, status, access").eq("company_id", companyId).eq("status", "active");
+  // Only people whose role can open what the email is about (2026-12-29).
+  const active = (users || []).filter((u: Row) => ["holder", "bidding", "company"].includes(accessOf(u)));
   let recipients = active.filter((u: Row) => v.contactEmails.includes(normalizeEmail(u.email)));
   if (!recipients.length) recipients = active.filter((u: Row) => u.role === "holder");
   const companyName = v.company.FriendlyName || v.company.Name || "your company";
@@ -561,7 +560,7 @@ async function handleScheduleNotify(body: Row) {
   let emailed = 0;
   const failed: string[] = [];
   for (const [companyId, changes] of byCompany) {
-    const { data: users } = await admin.from("vendor_users").select("id, email, name, language, status").eq("company_id", companyId).eq("status", "active");
+    const { data: users } = await admin.from("vendor_users").select("id, email, name, language, status").eq("company_id", companyId).eq("status", "active").eq("role", "holder"); // only they see the Schedule tab
     for (let i = 0; i < (users || []).length; i++) {
       const u = (users as Row[])[i];
       if (emailed + failed.length > 0) await pause();
@@ -593,16 +592,15 @@ async function handlePaperworkRelease(body: Row, staffName: string) {
   if (!coiOk) {
     const today = new Date().toISOString().slice(0, 10);
     const { data: certs, error: certError } = await admin.from("vendor_cois")
-      .select("id, project_id, gl_effective_on, gl_expires_on")
-      .eq("company_id", companyId).eq("status", "verified")
-      .lte("gl_effective_on", today).gte("gl_expires_on", today);
+      .select(`id, project_id, ${COI_DATE_COLUMNS}`)
+      .eq("company_id", companyId).eq("status", "verified");
     if (certError && certError.code !== "42P01") throw certError;
-    coiOk = (certs || []).some((c: Row) => !c.project_id || String(c.project_id) === projectId);
+    coiOk = coversDay((certs || []).filter((c: Row) => !c.project_id || String(c.project_id) === projectId), today);
   }
   const missing = [
     done("contract") ? null : "the signed contract",
     done("w9") ? null : "the W-9",
-    coiOk ? null : "a verified COI that covers today",
+    coiOk ? null : "a verified COI with all four coverages current today",
   ].filter(Boolean);
   if (missing.length) return json({ ok: false, error: `Can't release yet. Still needed: ${missing.join(", ")}.` }, 409);
 

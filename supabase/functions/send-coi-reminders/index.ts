@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { COI_DATE_COLUMNS, COI_LINES } from "../_shared/coi-lines.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -52,11 +53,12 @@ interface WorkInfo {
   projectNames: Map<string, string>;
   lastAsk: Map<number, { at: string; by: string | null }>;
   pendingCoi: Set<number>;
+  lines: Map<string, string>;   // "company::date" -> the coverages that end that day
 }
 
 // deno-lint-ignore no-explicit-any
 async function loadWork(supabase: any): Promise<WorkInfo> {
-  const info: WorkInfo = { working: null, sites: new Map(), projectNames: new Map(), lastAsk: new Map(), pendingCoi: new Set() };
+  const info: WorkInfo = { working: null, sites: new Map(), projectNames: new Map(), lastAsk: new Map(), pendingCoi: new Set(), lines: new Map() };
 
   const work = await supabase.from("vendor_project_work").select("company_id, project_id, work_completed_on");
   const done = new Set((work.data || []).filter((r: { work_completed_on: string | null }) => r.work_completed_on)
@@ -106,6 +108,17 @@ async function loadWork(supabase: any): Promise<WorkInfo> {
     for (const p of data || []) info.projectNames.set(p.id, p.name || "Project");
   }
 
+  // COIExpiresOn is the first of the four coverages to run out: name it.
+  const certs = await supabase.from("vendor_cois").select(`company_id, ${COI_DATE_COLUMNS}`).eq("status", "verified");
+  if (certs.error) console.warn("coverage names:", certs.error.message);
+  for (const c of certs.data || []) {
+    const ends = COI_LINES.map((l) => ({ label: l.label, day: c[`${l.key}_expires_on`] })).filter((e) => e.day);
+    if (ends.length < 2) continue;                       // older COI: General Liability only
+    const firstDay = ends.map((e) => e.day).sort()[0];
+    const which = ends.filter((e) => e.day === firstDay);
+    if (which.length < ends.length) info.lines.set(`${Number(c.company_id)}::${firstDay}`, which.map((e) => e.label).join(" and "));
+  }
+
   const pending = await supabase.from("vendor_cois").select("company_id").eq("status", "pending");
   if (!pending.error) for (const r of pending.data || []) info.pendingCoi.add(Number(r.company_id));
   return info;
@@ -122,7 +135,10 @@ function sitesLine(info: WorkInfo, companyId: number): string {
 
 function statusLine(item: DueItem, info: WorkInfo, today: string): string {
   const id = Number(item.company.id);
-  const when = item.daysUntil < 0
+  const which = info.lines.get(`${id}::${item.company.COIExpiresOn}`);
+  const when = which
+    ? `${which} ${item.daysUntil < 0 ? "expired" : item.daysUntil === 0 ? "coverage ends today," : "coverage ends"} ${shortDate(item.company.COIExpiresOn, today)}.`
+    : item.daysUntil < 0
     ? `Expired ${shortDate(item.company.COIExpiresOn, today)}.`
     : item.daysUntil === 0 ? "Expires today." : `Expires ${shortDate(item.company.COIExpiresOn, today)}.`;
   const ask = info.lastAsk.get(id);

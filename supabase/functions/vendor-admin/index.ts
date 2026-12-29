@@ -1,7 +1,7 @@
 import { CORS_HEADERS, json, requireStaffPermission, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { payRequestNotify, poNotify } from "./po-notify.ts";
 import { renderApprovedEmail, renderProjectCoiEmail, renderRejectedEmail } from "../_shared/bid-email.ts";
-import { PORTAL_URL, type Row, TEAM_INVITE_LINK_HOURS, clean, createLoginLink, createPreviewSession, lang, normalizeEmail } from "../_shared/vendor-common.ts";
+import { PORTAL_URL, type Row, TEAM_INVITE_LINK_HOURS, clean, createLoginLink, createPreviewSession, lang, normalizeEmail, contactsFor } from "../_shared/vendor-common.ts";
 
 const APPROVE = "vendors.approve_applications";
 
@@ -219,7 +219,7 @@ async function w9Url(body: Row) {
 
 async function recipientFor(admin: Row, companyId: number) {
   const { data: logins } = await admin.from("vendor_users").select("*").eq("company_id", companyId).eq("status", "active");
-  const holder = (logins || []).find((u: Row) => u.role === "holder") || (logins || [])[0];
+  const holder = contactsFor(logins || [], "company")[0] || (logins || [])[0];   // Company info handles COIs
   if (holder) return holder;
   const { data: contacts } = await admin.from("Contacts").select("id, Name, Title, Email, MobilePhone, WorkPhone").eq("company_id", companyId).order("id");
   const c = (contacts || []).find((x: Row) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(x.Email || "").trim()));

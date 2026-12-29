@@ -90,8 +90,14 @@
             overlay.addEventListener("input", e => {
                 const t = e.target;
                 if (t.dataset.note) { choice[t.dataset.note] = { ...(choice[t.dataset.note] || {}), note: t.value }; updateSend(); }
-                if (t.dataset.coidate) { choice.coi = { ...(choice.coi || {}), [t.dataset.coidate]: t.value }; updateSend(); }
             });
+            const keepDates = e => {
+                if (!e.target.closest("[data-coi-dates]")) return;
+                choice.coi = { ...(choice.coi || {}), dates: window.CoiCoverage.readDates(overlay).dates };
+                updateSend();
+            };
+            overlay.addEventListener("input", keepDates);
+            overlay.addEventListener("change", keepDates);
             document.addEventListener("keydown", e => { if (e.key === "Escape" && !overlay.classList.contains("hidden")) close(); });
             return overlay;
         }
@@ -145,21 +151,16 @@
                 </div>`;
         }
 
+        // What's typed so far (kept while the popup redraws), else the vendor's dates.
+        const coiValues = (it, c) => c.dates || it;
         function coiDates(it, c, decide) {
-            const from = c.gl_effective_on ?? it.gl_effective_on ?? "";
-            const to = c.gl_expires_on ?? it.gl_expires_on ?? "";
-            const entered = it.gl_effective_on && it.gl_expires_on
-                ? `General Liability ${esc(day(it.gl_effective_on + "T12:00"))} – ${esc(day(it.gl_expires_on + "T12:00"))}, as entered by the vendor.`
-                : "The vendor didn't enter the policy dates.";
+            const C = window.CoiCoverage;
+            const words = C.describe(it);
+            const entered = words ? `${esc(words)}, as entered by the vendor.` : "The vendor didn't enter the policy dates.";
             if (!(decide && c.decision === "approved")) return `<p class="bid-cell-sub" style="margin:0">${entered}</p>`;
             return `
-                <p class="bid-cell-sub" style="margin:0">${entered} Check them against the certificate before approving.</p>
-                <div class="vp-paper-dates">
-                    <label class="auth-field">General Liability start <span class="bid-required">*</span>
-                        <input type="date" data-coidate="gl_effective_on" value="${esc(from)}"></label>
-                    <label class="auth-field">General Liability end <span class="bid-required">*</span>
-                        <input type="date" data-coidate="gl_expires_on" value="${esc(to)}"></label>
-                </div>`;
+                <p class="bid-cell-sub" style="margin:0">${entered} Check all four coverages against the certificate before approving. If one is missing, return it.</p>
+                ${C.datesHtml(coiValues(it, c))}`;
         }
 
         function draw() { if (target) { overlay.querySelector("#paperworkBody").innerHTML = popupHtml(target); updateSend(); } }
@@ -171,11 +172,8 @@
                 if (!c.decision) return `Choose Approve or Return for the ${i.label}.`;
                 if (c.decision === "returned" && !String(c.note || "").trim()) return `Add a note for the returned ${i.label}.`;
                 if (i.key === "coi" && c.decision === "approved") {
-                    const it = target.items.coi;
-                    const from = c.gl_effective_on ?? it.gl_effective_on ?? "";
-                    const to = c.gl_expires_on ?? it.gl_expires_on ?? "";
-                    if (!from || !to) return "Enter the COI's General Liability start and end dates.";
-                    if (to <= from) return "The COI's end date has to be after its start date.";
+                    const bad = window.CoiCoverage.datesError(coiValues(target.items.coi, c), false);
+                    if (bad) return bad;
                 }
             }
             return null;
@@ -208,8 +206,8 @@
             const items = {};
             ITEMS.forEach(i => { if (choice[i.key]) items[i.key] = { decision: choice[i.key].decision, note: choice[i.key].note || "" }; });
             if (items.coi && items.coi.decision === "approved") {
-                items.coi.gl_effective_on = choice.coi.gl_effective_on ?? target.items.coi.gl_effective_on ?? "";
-                items.coi.gl_expires_on = choice.coi.gl_expires_on ?? target.items.coi.gl_expires_on ?? "";
+                const dates = coiValues(target.items.coi, choice.coi);
+                window.CoiCoverage.FIELDS.forEach(f => { items.coi[f] = dates[f] || ""; });
             }
             const { data, error: err } = await call({ action: "paperwork_decide", project_id: project.id, company_id: target.company_id, items, note: choice._general?.note || "" });
             sending = false;

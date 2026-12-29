@@ -132,6 +132,7 @@ export async function pos(ctx: VendorContext): Promise<Response> {
       id: p.id, po_number: p.po_number, kind: p.kind, title: p.title, status: p.status, project_id: p.project_id, project_name: names.get(p.project_id) || "",
       current, billed, open_requests: prs.filter((r) => ["submitted", "pm_approved"].includes(r.status)).length,
       needs_you: p.status === "sov_sent" || prs.some((r) => r.status === "rejected" && r.request_number === Math.max(...prs.map((x) => x.request_number))),
+      sov_sent_at: p.sov_sent_at || null,
       ...paySummary(lines, prs),
     });
   }

@@ -101,7 +101,7 @@
         const [{ data: co, error }, contactsRes, loginsRes, catsRes, companyTagsRes, projectsRes] = await Promise.all([
             db.from("Companies").select("*").eq("id", id).maybeSingle(),
             db.from("Contacts").select("*").eq("company_id", id).order("Name", { ascending: true }),
-            db.from("vendor_users").select("id, email, name, role, status, added_by, contact_id, last_sign_in_at").eq("company_id", id),
+            db.from("vendor_users").select("*").eq("company_id", id),
             db.from("vendor_tag_categories").select("*").order("sort_order", { ascending: true }),
             db.from("company_tags").select("tag_id, vendor_tags(id, name, category_id)").eq("company_id", id),
             db.rpc("vendor_projects", { p_company_id: Number(id) }),
@@ -153,6 +153,12 @@
             (files || []).forEach(f => projectCoiFiles.set(String(f.id), f));
         }
         return true;
+    }
+
+    // Their Vendor Portal role (2026-12-29); the vendor's account holder picks it.
+    function roleName(login) {
+        if (login.role === "holder") return "Account holder";
+        return { company: "Company info", bidding: "Bidding", accounting: "Accounting", field: "Field" }[login.access] || "Field (no role chosen)";
     }
 
     function loginFor(contact) {
@@ -219,10 +225,10 @@
             ["Approval", missing.length
                 ? `<span class="vd-status vd-status--bad">Not Approved</span><span class="vd-sub">Missing: ${esc(missing.join(", "))}</span>`
                 : `<span class="vd-status vd-status--ok">Approved</span>`],
-            ["Billing", `${company.CanBillWithoutPO
-                ? `<span class="vd-status vd-status--ok">Can bill without a PO</span>`
-                : `<span>Bills against purchase orders only</span>`}${company.CanBillWithoutPOSetBy ? `<span class="vd-sub">Set by ${esc(company.CanBillWithoutPOSetBy)}${company.CanBillWithoutPOSetAt ? " · " + esc(dateOnly(String(company.CanBillWithoutPOSetAt).slice(0, 10))) : ""}</span>` : ""}${can("vendors.no_po")
-                ? ` <button type="button" class="vd-link" data-act="toggle-no-po">${company.CanBillWithoutPO ? "Turn off" : "Allow billing without a PO"}</button>` : ""}`],
+            ["Billing without a PO", `${company.CanBillWithoutPO
+                ? `<span class="vd-status vd-status--ok">On</span><span class="vd-sub">They can send invoices from a project's Billing tab in the Vendor Portal.</span>`
+                : `<span>Off</span><span class="vd-sub">Bills against purchase orders only.</span>`}${company.CanBillWithoutPOSetBy ? `<span class="vd-sub">Set by ${esc(company.CanBillWithoutPOSetBy)}${company.CanBillWithoutPOSetAt ? " · " + esc(dateOnly(String(company.CanBillWithoutPOSetAt).slice(0, 10))) : ""}</span>` : ""}${can("vendors.no_po")
+                ? ` <button type="button" class="vd-link" data-act="toggle-no-po">${company.CanBillWithoutPO ? "Turn off" : "Turn on"}</button>` : ""}`],
         ];
         if (linked.length) {
             rows.push(["Linked companies", linked.map(c => `<a href="/pages/vendor.html?id=${encodeURIComponent(c.id)}">${esc(c.name)}</a>`
@@ -288,12 +294,12 @@
         const C = window.CoiCoverage;
         const all = [...coi.certs.values()].flat();
         const now = C.covering(all, C.today());
-        const lastEnd = all.filter(c => c.status === "verified" && C.isDay(c.gl_expires_on)).map(c => c.gl_expires_on).sort().pop();
+        const lapsed = all.some(c => c.status === "verified") ? C.lapsedText(all, C.today()) : "";
         const headText = company.COIExempt ? `COI exempt${company.COIExemptBy ? ` · marked by ${company.COIExemptBy}${company.COIExemptAt ? ` on ${dateOnly(String(company.COIExemptAt).slice(0, 10))}` : ""}` : ""}`
-            : now ? `Newest COI covers through ${C.fmt(now.gl_expires_on)}`
-            : lastEnd ? `COI expired ${C.fmt(lastEnd)} · they'll need a new one before their next job`
+            : now ? `COI covers all four coverages through ${C.fmt(now.through)}${now.first ? ` (${now.first} ends first)` : ""}`
+            : lapsed ? `COI not current: ${lapsed} · they'll need a new one before their next job`
             : "No verified COI yet · asked for when they're awarded";
-        const headCls = company.COIExempt || now ? "vd-status--ok" : lastEnd ? "vd-status--warn" : "";
+        const headCls = company.COIExempt || now ? "vd-status--ok" : lapsed ? "vd-status--warn" : "";
         const canEditWork = true;
         $("vdProjectsCount").textContent = String(projects.length);
         $("vdManageProjectsBtn").classList.toggle("hidden", !can("vendors.add_edit_vendor"));
@@ -514,9 +520,9 @@
                 if (error) return { error: `${error.message} (updating the awarded bid needs Manage Bid Invites)` };
             }
         }
-        if (coi.ready && dates && dates.from && dates.to) {
+        if (coi.ready && dates && dates.gl_expires_on) {
             const certPatch = {
-                gl_effective_on: dates.from, gl_expires_on: dates.to, source: "staff",
+                ...dates, source: "staff",
                 uploaded_by_name: (me && (me.full_name || me.username)) || "Staff",
                 status: "verified", verified_at: now, verified_by_name: (me && (me.full_name || me.username)) || "Staff",
             };
@@ -532,7 +538,8 @@
 
     async function askCoiDates() {
         if (!coi.ready) return {};
-        return window.CoiCoverage.askDates({ title: "Policy dates on this COI", submit: "Upload COI" });
+        const answer = await window.CoiCoverage.askDates({ title: "Policy dates on this COI", submit: "Upload COI" });
+        return answer && answer.dates;
     }
 
     function pickProjectCoi(projectId) {
@@ -678,7 +685,7 @@
             const loginPill = login
                 ? (login.status === "pending"
                     ? `<span class="vd-pill vd-pill--none">Dashboard login pending approval</span>`
-                    : `<span class="vd-pill vd-pill--portal" title="${esc(login.last_sign_in_at ? `Last signed in ${dateOnly(login.last_sign_in_at)}` : "Hasn't signed in yet")}">Vendor Dashboard User</span>`)
+                    : `<span class="vd-pill vd-pill--portal" title="${esc(login.last_sign_in_at ? `Last signed in ${dateOnly(login.last_sign_in_at)}` : "Hasn't signed in yet")}">Vendor Dashboard User</span><span class="vd-pill vd-pill--none">${esc(roleName(login))}</span>`)
                 : `<span class="vd-pill vd-pill--none">No dashboard login</span>`;
             const email2 = c.Email2 ? `<span class="vd-sub"><a href="mailto:${esc(c.Email2)}">${esc(c.Email2)}</a></span>` : "";
             return `
