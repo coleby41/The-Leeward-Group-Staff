@@ -105,6 +105,7 @@
     function editTemplate(t) {
         return new Promise(resolve => {
             const b = JSON.parse(JSON.stringify(t.body || {}));
+            let codes = b.cost_code ? [{ code: b.cost_code, description: "" }] : [];
             const el = popup(t.id ? `Edit "${t.name}"` : `New ${KIND[t.kind].toLowerCase().replace(/s$/, "")} template`, "", true);
             const draw = () => {
                 let inner = "";
@@ -118,6 +119,7 @@
                         <div class="po-ed-foot"><span class="po-eg-acts"><button type="button" class="dr-linkbtn" data-add="steps">+ Add draw</button>
                         <label class="po-inline"><input type="checkbox" data-chk="retention"${b.retention ? " checked" : ""}> Retention draw</label></span>
                         <span class="${Math.abs(sum - 100) > 0.01 ? "pov-warn" : "dr-muted"}">Adds to ${sum}%${Math.abs(sum - 100) > 0.01 ? " — needs 100%" : ""}</span></div>
+                        <label class="auth-field">Cost code (new POs for this code use these draws)<select data-f="cost_code"><option value="">Any, match by name</option>${codes.map(c => `<option value="${esc(c.code)}"${c.code === b.cost_code ? " selected" : ""}>${esc(c.code)} · ${esc(c.description)}</option>`).join("")}</select></label>
                         <label class="auth-field">Note on Exhibit B (optional)<input type="text" data-f="note" value="${esc(b.note || "")}" maxlength="120"></label>`;
                 } else if (t.kind === "po_items") {
                     inner = `<table class="acct-table po-ed"><thead><tr><th>Item</th><th style="width:80px">Qty</th><th style="width:70px">Unit</th><th style="width:110px">Unit cost</th><th style="width:30px"></th></tr></thead><tbody>
@@ -164,7 +166,7 @@
                         b.steps = b.steps.filter(s => String(s.description).trim()).map(s => ({ description: String(s.description).trim(), pct: num(s.pct), retainage_pct: String(s.retainage_pct ?? "").trim() === "" ? null : num(s.retainage_pct) }));
                         const sum = b.steps.reduce((s, x2) => s + x2.pct, 0);
                         if (!b.steps.length || Math.abs(sum - 100) > 0.01) { msg.textContent = `The draws add up to ${sum}%. They need to add up to 100%.`; return; }
-                        b.note = String(b.note || "").trim() || undefined; b.retention = Boolean(b.retention);
+                        b.note = String(b.note || "").trim() || undefined; b.retention = Boolean(b.retention); b.cost_code = b.cost_code || undefined;
                     } else if (t.kind === "po_items") {
                         b.items = b.items.filter(s => String(s.description).trim()).map(s => ({ description: String(s.description).trim(), qty: num(s.qty), unit: String(s.unit || "").trim(), unit_cost: num(s.unit_cost) }));
                         b.tax_pct = num(b.tax_pct);
@@ -183,6 +185,7 @@
             });
             el.onclose = () => resolve(false);
             draw();
+            if (t.kind === "sov_group") sb().from("bid_cost_codes").select("code, description, sort_order").order("sort_order").then(r => { if (r.data && r.data.length && el.isConnected) { codes = r.data; draw(); } });
         });
     }
 
