@@ -16,8 +16,6 @@
     const openHist = new Set();
     let editor = null;
     let busy = false;
-    let poView = "sov";
-    let imp = null;
 
     function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
     const num = v => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : 0; };
@@ -74,10 +72,6 @@
         const sections = new Map((bs.data || []).map(s => [s.id, s]));
         const sectionPath = id => { const out = []; let s = sections.get(id); while (s) { out.unshift(s.name); s = sections.get(s.parent_id); } return out.join(" › "); };
         const budgetLines = (bl.data || []).map(l => ({ ...l, label: [sectionPath(l.section_id), l.description].filter(Boolean).join(" › ") }));
-        const invIds = (pos.data || []).map(p => p.bid_invite_id).filter(Boolean);
-        const inv = invIds.length ? await client().from("bid_invites").select("id, bid_amount, awarded_amount").in("id", invIds) : { data: [] };
-        const awards = new Map((inv.data || []).map(i => [i.id, i.awarded_amount ?? i.bid_amount]).filter(([, a]) => a != null));
-        (pos.data || []).forEach(p => { p.award = awards.has(p.bid_invite_id) ? Number(awards.get(p.bid_invite_id)) : null; });
         S = { pos: pos.data || [], prs: prs.data || [], lines: lines.data || [], changes: changes.data || [], prl: prl.data || [], budgetLines };
         compute();
     }
@@ -147,7 +141,6 @@
                 <p class="dr-muted">${money(committed)} committed on ${S.pos.length} purchase order${S.pos.length === 1 ? "" : "s"}</p>
                 ${can.manage ? `<div class="po-new-wrap">
                     <button type="button" class="auth-button" data-po="new-award">+ PO from awarded bid</button>
-                    <button type="button" class="auth-button auth-button--secondary" data-po="new-excel">+ PO from Excel SOV</button>
                     <button type="button" class="auth-button auth-button--secondary" data-po="new-manual">+ Manual PO</button>
                     <button type="button" class="dr-linkbtn" data-po="templates">Templates</button>
                 </div>` : ""}
@@ -173,7 +166,7 @@
                         <td>${tag(PO_STATUS[p.status] || [p.status, ""])}</td>
                     </tr>`;
                 }).join("")}</tbody></table></div>`
-                : `<p class="pov-empty">${S.pos.length ? "No purchase orders match." : "No purchase orders yet. Make one from an awarded bid or an Excel SOV, or a manual PO for an order with no contract."}</p>`}`;
+                : `<p class="pov-empty">${S.pos.length ? "No purchase orders match." : "No purchase orders yet. Make one from an awarded bid, or a manual PO for an order with no contract."}</p>`}`;
         const s = $("poSearch");
         if (s) s.addEventListener("input", e => { poQuery = e.target.value; const pos = e.target.selectionStart; renderPOs(); const n = $("poSearch"); n.focus(); n.setSelectionRange(pos, pos); });
     }
@@ -182,8 +175,7 @@
         const editable = can.manage && ["draft_sov", "sov_sent"].includes(p.status) && !p.prs.length;
         const isContract = p.kind === "contract";
         const comments = p.lines.filter(l => l.vendor_comment);
-        const off = isContract ? awardGap(p) : 0;
-        let actions = isContract && p.lines.length ? `<button type="button" class="dr-linkbtn" data-po="exhibit">Preview Exhibit B</button>` : "";
+        let actions = "";
         if (can.manage) {
             if (editable) actions += `<button type="button" class="auth-button auth-button--secondary" data-po="edit-lines">Edit ${isContract ? "SOV" : "items"}</button>`;
             if (p.status === "draft_sov") actions += `<button type="button" class="auth-button" data-po="send">${isContract ? "Send SOV to vendor" : "Send PO to vendor"}</button>`;
@@ -207,7 +199,6 @@
                 <div class="dr-actions">${actions}</div>
             </div>
             ${note ? `<p class="po-note">${note}</p>` : ""}
-            ${off ? `<p class="dr-note"><strong>The SOV doesn't match the award.</strong> It adds up to ${money(p.original)} and the award was ${money(p.award)} (${signed(off)}).</p>` : ""}
             ${comments.length || p.vendor_comment ? `<div class="dr-untagged"><p class="dr-untagged-head"><strong>Vendor comments</strong>${p.vendor_commented_at ? " · " + niceDate(p.vendor_commented_at, true) : ""}</p>
                 ${p.vendor_comment ? `<p class="po-comment">${esc(p.vendor_comment)}</p>` : ""}
                 ${comments.map(l => `<p class="po-comment"><strong>${esc(l.description)}:</strong> ${esc(l.vendor_comment)}</p>`).join("")}</div>` : ""}
@@ -219,9 +210,8 @@
             </div>
             <div class="pov-columns">
                 <section class="pov-section pov-col-main">
-                    <div class="pov-section-head"><h2>${isContract ? "Schedule of values" : "Items"}</h2>
-                        ${isContract ? `<div class="acct-filter" role="group" aria-label="Schedule of values view">${[["sov", "By type"], ["bldg", "By building"]].map(([k, l]) => `<button type="button" class="acct-filter-btn${poView === k ? " is-on" : ""}" data-po="view" data-k="${k}" aria-pressed="${poView === k}">${l}</button>`).join("")}</div>` : ""}</div>
-                    ${isContract && poView === "bldg" ? releaseTable(p) : linesTable(p)}
+                    <div class="pov-section-head"><h2>${isContract ? "Schedule of values" : "Items"}</h2></div>
+                    ${linesTable(p)}
                 </section>
                 <section class="pov-section pov-col-side">
                     <div class="pov-section-head"><h2>Pay requests</h2></div>
@@ -254,54 +244,6 @@
     const bidLinked = l => !l.budget_line_id && l.area_id && l.cost_code && S.budgetLines.some(b => b.bid_area_id === l.area_id && b.bid_cost_code === l.cost_code);
     const hasBudget = l => !!l.budget_line_id || bidLinked(l);
     const groupTitle = g => [g.name, g.type].filter(Boolean).join(" — ") + (g.numbers ? ` (${g.numbers})` : "");
-
-    const awardGap = p => (p.award == null ? 0 : r2(p.original - p.award));
-    const releasesOf = p => window.SovTools.releases(p, groupsOf(p.lines), buildingLabels);
-
-    // One row per building per draw, each with its own number (WBP-PO-0012-B03-D2).
-    function releaseTable(p) {
-        const { rows, unnumbered } = releasesOf(p);
-        const prById = new Map(p.prs.filter(r => BILLED.includes(r.status)).map(r => [r.id, r]));
-        const hits = new Map();
-        S.prl.forEach(l => {
-            const r = prById.get(l.pay_request_id); if (!r) return;
-            const k = l.po_line_id + "|" + (l.building_label || "");
-            if (!hits.has(k)) hits.set(k, []);
-            hits.get(k).push({ amount: Number(l.amount), ret: Number(l.retainage_amount) || 0, pr: r });
-        });
-        const heldFor = (g, label) => r2(g.lines.filter(l => !l.is_retention).flatMap(l => hits.get(l.id + "|" + label) || []).reduce((s, h) => s + h.ret, 0));
-        let last = null;
-        const body = rows.map(({ number, label, group: g, line: l }) => {
-            const list = hits.get(l.id + "|" + label) || [];
-            const billed = r2(list.reduce((s, h) => s + h.amount, 0));
-            const value = l.is_retention ? heldFor(g, label) : r2(l.current / g.qty);
-            const paid = list.length > 0 && list.every(h => h.pr.status === "paid"), full = value > 0 && billed >= value - 0.01;
-            const checks = [...new Set(list.map(h => h.pr.check_number).filter(Boolean))].map(c => "#" + esc(c)).join(", ");
-            const state = !list.length ? ["Not billed", "po-tag--gray"] : paid ? [full ? "Paid" : "Part paid", "po-tag--green"] : [full ? "Billed" : "Part billed", "po-tag--blue"];
-            const key = label || "Site", head = key === last ? "" : `<tr class="po-grp"><td colspan="6"><strong>${esc(key)}</strong>${g.type ? ` <small class="dr-muted">· ${esc(g.type)}</small>` : ""}</td></tr>`;
-            last = key;
-            return `${head}<tr class="${paid && full ? "po-paid" : ""}">
-                <td>${number ? `<strong>${esc(number)}</strong>` : `<span class="dr-faint">—</span>`}</td>
-                <td>${esc(l.is_retention ? "Retention" : l.description)}<br><small class="dr-muted">${esc([l.cost_code, g.name].filter(Boolean).join(" · "))}</small></td>
-                <td class="acct-num">${l.is_retention && !value ? `<small class="dr-muted">held</small>` : money(value)}</td>
-                <td class="acct-num">${billed ? money(billed) : "—"}</td>
-                <td class="acct-num">${money(Math.max(0, r2(value - billed)))}</td>
-                <td>${tag(state)}${checks ? `<br><small class="dr-muted">Check ${checks}</small>` : ""}</td>
-            </tr>`;
-        }).join("");
-        return `${unnumbered ? `<p class="dr-note"><strong>Building numbers are missing.</strong> Add them with Edit SOV (e.g. 3, 7, 8, 11, 12) and each building's draws get their own PO number.</p>` : ""}
-            <div class="acct-table-wrap"><table class="acct-table po-sov">
-            <thead><tr><th>PO number</th><th>Draw</th><th class="acct-num">Value</th><th class="acct-num">Billed</th><th class="acct-num">Balance</th><th>Status</th></tr></thead>
-            <tbody>${body || `<tr><td colspan="6" class="dr-muted">No lines yet.</td></tr>`}</tbody></table></div>`;
-    }
-
-    function previewExhibit(p) {
-        const groups = groupsOf(p.lines).map(g => ({ ...g, lines: g.lines.map(l => ({ description: l.description, is_retention: l.is_retention, per: r2(l.current / g.qty), total: l.current, pct: retPct(l, p) })) }));
-        const info = { owner: project.owner_entity || project.name || "", vendor: p.vendor_name, scope: p.title || "", po: p.po_number, draft: !["active", "closed"].includes(p.status) };
-        let url = null;
-        const getUrl = async () => url || (url = URL.createObjectURL(await window.SovTools.exhibitPdf(info, groups)));
-        window.FilePreview.open({ name: `${p.vendor_name} - ${p.po_number} - Exhibit B.pdf`.replace(/[\\/:*?"<>|]+/g, ""), kind: "pdf", getUrl, getDownloadUrl: getUrl });
-    }
 
     function linesTable(p) {
         if (p.kind === "manual") return itemsTable(p);
@@ -375,7 +317,7 @@
             const list = (invs || []).filter(i => !used.has(i.id));
             if (!list.length) { pop.body.innerHTML = `<p class="pov-empty">Every awarded bid on this project already has a PO.</p>`; return; }
             const pkgById = new Map(pkgs.map(p => [p.id, p]));
-            pop.body.innerHTML = `<p class="auth-inline-copy">Pick the award. The schedule of values starts with one group per cost code and building type, priced per building from the vendor's bid. Groups with a saved template for their cost code are split into draws for you.</p>
+            pop.body.innerHTML = `<p class="auth-inline-copy">Pick the award. The schedule of values starts with one group per cost code and building type, priced per building from the vendor's bid. Then split each group into its draw steps.</p>
                 <div class="po-pick">${list.map(i => `<button type="button" class="po-pick-row" data-po="pick-award" data-id="${i.id}">
                     <span><strong>${esc(i.company_name)}</strong><br><small class="dr-muted">${esc((pkgById.get(i.package_id) || {}).name || "")}</small></span>
                     <span class="acct-num">${money(i.awarded_amount ?? i.bid_amount)}</span></button>`).join("")}</div>`;
@@ -423,138 +365,14 @@
         }
         if (!lines.length) lines.push({ group_key: "g1-" + Date.now().toString(36), group_name: pkg.name || "Contract work", building_type: "", building_numbers: "", building_qty: 1,
             cost_code: codes[0] || null, step_no: 1, description: "Full amount", per_building_amount: awarded, retainage_pct: null, is_retention: false, budget_line_id: null });
-        const split = await splitIntoDraws(lines);
-        split.lines.forEach((l, i) => { l.sort_order = i + 1; l.original_amount = r2(l.per_building_amount * l.building_qty); });
-        return { lines: split.lines, awarded, unsplit: split.unsplit };
-    }
-
-    // Splits each group's price into draws with the saved template for its cost code.
-    async function splitIntoDraws(lines) {
-        let templates = [];
-        try { templates = window.AcctTemplates ? await window.AcctTemplates.list("sov_group") : []; }
-        catch (e) { console.warn("[po] templates:", e); }
-        const out = []; let unsplit = 0;
-        lines.forEach(l => {
-            const t = l.per_building_amount > 0 ? window.SovTools.matchTemplate(templates, l.cost_code, l.group_name) : null;
-            if (!t) { out.push(l); unsplit++; return; }
-            const steps = window.SovTools.splitByTemplate(l.per_building_amount, t.body);
-            steps.forEach((s, i) => out.push({ ...l, ...s, step_no: i + 1, group_note: t.body.note || null }));
-            if (t.body.retention) out.push({ ...l, step_no: steps.length + 1, description: `${l.group_name} - Retention`, per_building_amount: 0, retainage_pct: 0, is_retention: true, group_note: t.body.note || null });
-        });
-        // Every row in one insert needs the same columns.
-        out.forEach(l => { if (l.group_note === undefined) l.group_note = null; });
-        return { lines: out, unsplit };
-    }
-
-    async function vendorContract(companyId) {
-        const { data } = await client().from("project_vendor_contracts").select("id, builder").eq("project_id", project.id).eq("company_id", companyId).maybeSingle();
-        return data || null;
-    }
-
-    /* ---------- PO from an Excel SOV (Exhibit B workbook) ---------- */
-    async function openFromExcel() {
-        imp = null;
-        const pop = popup("poExcelOverlay", "New PO from an Excel SOV", `<p class="pov-empty">Loading vendors…</p>`, true);
-        const [v, a, c] = await Promise.all([
-            client().from("Companies").select("id, Name").order("Name"),
-            client().from("bid_areas").select("id, kind, name, building_count, building_numbers, enabled").eq("project_id", project.id),
-            client().from("bid_cost_codes").select("code, description, sort_order").order("sort_order")
-        ]);
-        if (v.error) { pop.body.innerHTML = `<p class="auth-message">Couldn't load vendors.</p>`; return; }
-        imp = { vendors: v.data || [], areas: (a.data || []).filter(x => x.kind === "building" && x.enabled !== false), codes: c.data || [], sov: null };
-        pop.body.innerHTML = `
-            <p class="auth-inline-copy">Pick the vendor's schedule of values in the Exhibit B layout. Every building type, draw and retention % comes in, and you can edit it before it goes to the vendor.</p>
-            <label class="auth-field">Schedule of values (Excel)<input type="file" id="poXlFile" accept=".xlsx,.xlsm,.xls"></label>
-            <div id="poXlOut" class="po-pop-body"></div>`;
-        $("poXlFile").addEventListener("change", readExcel);
-    }
-
-    async function readExcel(e) {
-        const f = e.target.files && e.target.files[0], out = $("poXlOut");
-        if (!f || !imp) return;
-        imp.sov = null;
-        out.innerHTML = `<p class="pov-empty">Reading ${esc(f.name)}…</p>`;
-        let sov;
-        try { sov = await window.SovTools.parse(f); }
-        catch (err) { out.innerHTML = `<p class="auth-message">${esc(err.message || "Couldn't read that file.")}</p>`; return; }
-        imp.sov = sov;
-        sov.groups.forEach(g => {
-            const area = window.SovTools.matchArea(g, imp.areas);
-            if (area) { g.area_id = area.id; if (!g.numbers) g.numbers = area.building_numbers || ""; }
-        });
-        const vendor = window.SovTools.matchVendor(sov.vendor, imp.vendors);
-        out.innerHTML = `
-            <div class="po-form-grid">
-                <label class="auth-field">Vendor${sov.vendor ? ` <small>(the sheet says ${esc(sov.vendor)})</small>` : ""}<select id="poXlVendor"><option value="">Pick a vendor…</option>${imp.vendors.map(x => `<option value="${x.id}"${vendor && vendor.id === x.id ? " selected" : ""}>${esc(x.Name)}</option>`).join("")}</select></label>
-                <label class="auth-field">Scope<input type="text" id="poXlScope" maxlength="120" value="${esc(sov.scope)}"></label>
-                <label class="auth-field">Cost code (optional)<select id="poXlCode"><option value="">Not set</option>${imp.codes.map(x => `<option value="${esc(x.code)}">${esc(x.code)} · ${esc(x.description)}</option>`).join("")}</select></label>
-                <label class="auth-field">Retainage %<input type="text" inputmode="decimal" id="poXlRet" value="${esc(sov.retainage)}"></label>
-            </div>
-            <div class="acct-table-wrap"><table class="acct-table po-ed">
-                <thead><tr><th>Building type</th><th>Draws</th><th class="acct-num">Per building</th><th class="acct-num">Qty</th><th style="width:190px">Building numbers</th><th class="acct-num">Total</th></tr></thead>
-                <tbody>${sov.groups.map((g, i) => `<tr>
-                    <td><strong>${esc(g.type || g.name)}</strong></td>
-                    <td><small>${g.steps.map(s => `${esc(s.description)} ${money(s.per_building_amount)}`).join("<br>")}${g.retention ? "<br>Retention" : ""}</small></td>
-                    <td class="acct-num">${money(g.perBuilding)}</td><td class="acct-num">${g.qty}</td>
-                    <td><input type="text" data-xl-nums="${i}" value="${esc(g.numbers)}" maxlength="120" placeholder="e.g. 3, 7, 8" aria-label="Building numbers for ${esc(g.type || g.name)}"></td>
-                    <td class="acct-num"><strong>${money(g.total)}</strong></td></tr>`).join("")}</tbody></table></div>
-            <div class="po-ed-foot"><span class="dr-muted">${sov.contractSum != null && r2(sov.contractSum) === sov.total ? "Matches the sheet's contract sum." : ""}</span><span class="po-ed-total">Contract total <strong>${money(sov.total)}</strong></span></div>
-            ${sov.warnings.map(w => `<p class="dr-note">${esc(w)}</p>`).join("")}
-            <p class="auth-message" id="poXlMsg"></p>
-            <div class="popup-buttons"><button type="button" class="auth-button auth-button--secondary" data-close>Cancel</button><button type="button" class="auth-button" data-xl-save>Make draft PO</button></div>`;
-    }
-
-    async function saveExcel() {
-        if (busy || !imp || !imp.sov) return;
-        const msg = $("poXlMsg"), vid = $("poXlVendor").value, scope = $("poXlScope").value.trim(), code = $("poXlCode").value || null, ret = num($("poXlRet").value);
-        const sheetRet = imp.sov.retainage;
-        if (!vid) { msg.textContent = "Pick a vendor."; return; }
-        if (!scope) { msg.textContent = "Enter the scope."; return; }
-        if (ret < 0 || ret > 100) { msg.textContent = "Retainage has to be between 0 and 100%."; return; }
-        const nums = imp.sov.groups.map((g, i) => document.querySelector(`[data-xl-nums="${i}"]`).value.split(/[,;\s]+/).filter(Boolean));
-        const wrong = imp.sov.groups.findIndex((g, i) => nums[i].length && nums[i].length !== g.qty);
-        if (wrong >= 0) { const g = imp.sov.groups[wrong]; msg.textContent = `${g.type || g.name} has ${g.qty} building${g.qty === 1 ? "" : "s"}, but ${nums[wrong].length} number${nums[wrong].length === 1 ? " is" : "s are"} listed.`; return; }
-        const same = S.pos.find(p => p.kind === "contract" && p.status !== "void" && String(p.company_id) === vid);
-        if (same && !confirm(`${same.vendor_name} already has ${same.po_number} on this project. The contract uses the newest one. Make another?`)) return;
-        busy = true; msg.textContent = "";
-        let po = null;
-        try {
-            const vendor = imp.vendors.find(x => String(x.id) === vid);
-            const [{ data: poNo, error: e0 }, contract] = await Promise.all([client().rpc("next_po_number", { p_project_id: project.id }), vendorContract(Number(vid))]);
-            if (e0) throw e0;
-            const ins = await client().from("purchase_orders").insert({
-                project_id: project.id, po_number: poNo, kind: "contract", company_id: Number(vid), vendor_name: vendor.Name, title: scope,
-                contract_id: contract ? contract.id : null, retainage_pct: ret, status: "draft_sov", created_by: staffId(), created_by_name: staffName()
-            }).select("*").single();
-            if (ins.error) throw ins.error;
-            po = ins.data;
-            const rows = [], stamp = Date.now().toString(36);
-            imp.sov.groups.forEach((g, gi) => {
-                const name = g.name && g.name !== imp.sov.scope ? g.name : scope;
-                const common = { po_id: po.id, group_key: `g${gi + 1}-${stamp}`, group_name: name, building_type: g.type || null, building_numbers: nums[gi].join(", ") || null, building_qty: g.qty, cost_code: code, area_id: g.area_id || null };
-                // Draws at the sheet's usual % follow the PO's retainage; the odd ones keep their own.
-                g.steps.forEach((s, i) => rows.push({ ...common, sort_order: rows.length + 1, step_no: i + 1, description: s.description, per_building_amount: s.per_building_amount,
-                    retainage_pct: s.retainage_pct === sheetRet ? null : s.retainage_pct, is_retention: false, original_amount: r2(s.per_building_amount * g.qty) }));
-                if (g.retention) rows.push({ ...common, sort_order: rows.length + 1, step_no: g.steps.length + 1, description: `${name} - Retention`, per_building_amount: 0, retainage_pct: 0, is_retention: true, original_amount: 0 });
-            });
-            const l = await client().from("po_lines").insert(rows);
-            if (l.error) throw l.error;
-            closePopup("poExcelOverlay");
-            toast(`${poNo} made from the Excel SOV: ${money(imp.sov.total)}.`);
-            openPoId = po.id; imp = null;
-            await reload();
-        } catch (e) {
-            console.error("[po] excel:", e);
-            // Don't leave a PO behind with no lines.
-            if (po) await client().from("purchase_orders").delete().eq("id", po.id);
-            msg.textContent = "Couldn't make the PO. " + (e.message || "");
-        } finally { busy = false; }
+        lines.forEach((l, i) => { l.sort_order = i + 1; l.original_amount = r2(l.per_building_amount * l.building_qty); });
+        return { lines, awarded };
     }
 
     async function createFromAward(invite, pkg) {
         if (busy) return; busy = true;
         try {
-            const { lines, awarded, unsplit } = await buildFromAward(invite, pkg);
+            const { lines, awarded } = await buildFromAward(invite, pkg);
             const [{ data: poNo, error: e0 }, contract] = await Promise.all([
                 client().rpc("next_po_number", { p_project_id: project.id }),
                 client().from("project_vendor_contracts").select("id, builder").eq("project_id", project.id).eq("company_id", invite.company_id).maybeSingle()
@@ -571,8 +389,8 @@
             if (e2) throw e2;
             closePopup("poAwardOverlay");
             const total = r2(lines.reduce((s, l) => s + l.original_amount, 0));
-            const off = Math.abs(total - awarded) > 0.004;
-            toast(off ? `${poNo} made. The SOV adds to ${money(total)}, the award was ${money(awarded)}. Check the groups.` : `${poNo} made with ${new Set(lines.map(l => l.group_key)).size} group(s). ${unsplit ? `${unsplit} still need${unsplit === 1 ? "s" : ""} splitting into draws.` : "The draws came from your templates. Check them, then send."}`, off ? "warning" : "success");
+            const off = Math.abs(total - awarded) > 0.5;
+            toast(off ? `${poNo} made. The SOV adds to ${money(total)}, the award was ${money(awarded)}. Check the groups.` : `${poNo} made with ${new Set(lines.map(l => l.group_key)).size} group(s). Split each one into its draws.`, off ? "warning" : "success");
             openPoId = po.id;
             await reload();
             openLineEditor(S.pos.find(p => p.id === po.id));
@@ -744,11 +562,11 @@
     }
     function sovTemplateBody(g) {
         const total = g.steps.reduce((s, l) => s + num(l.per_building_amount), 0);
-        const steps = g.steps.map(l => ({ description: String(l.description || "").trim(), pct: total ? Math.round(num(l.per_building_amount) / total * 10000000) / 100000 : r2(100 / g.steps.length),
+        const steps = g.steps.map(l => ({ description: String(l.description || "").trim(), pct: total ? Math.round(num(l.per_building_amount) / total * 10000) / 100 : r2(100 / g.steps.length),
             retainage_pct: String(l.retainage_pct ?? "").trim() === "" ? null : num(l.retainage_pct) }));
         const sum = steps.reduce((s, x) => s + x.pct, 0);
-        if (steps.length) steps[steps.length - 1].pct = Math.round((steps[steps.length - 1].pct + 100 - sum) * 100000) / 100000;
-        return { steps, retention: Boolean(g.retention), note: String(g.note || "").trim() || undefined, cost_code: g.cost_code || undefined };
+        if (steps.length) steps[steps.length - 1].pct = r2(steps[steps.length - 1].pct + 100 - sum);
+        return { steps, retention: Boolean(g.retention), note: String(g.note || "").trim() || undefined };
     }
 
     function sovEditorClick(e, body) {
@@ -894,11 +712,6 @@
     }
 
     function sendPo(p) {
-        if (p.kind === "contract") {
-            const off = awardGap(p);
-            if (off && !confirm(`The SOV adds up to ${money(p.original)}, but the award was ${money(p.award)}. Send anyway?`)) return;
-            if (releasesOf(p).unnumbered && !confirm("Some groups have no building numbers, so their draws won't have their own PO numbers. Send anyway?")) return;
-        }
         if (p.lines.some(l => !hasBudget(l) && !l.is_retention) && S.budgetLines.length) {
             if (!confirm("Some lines don't have a budget line yet, so their billing won't feed the draws. Send anyway?")) return;
         }
@@ -1098,7 +911,6 @@
         if (e.target === ov || e.target.closest("[data-close]")) { closePopup(ov.id); return; }
         const pick = e.target.closest("[data-po='pick-award']");
         if (pick && ov._ctx) { const inv = ov._ctx.list.find(i => i.id === pick.dataset.id); createFromAward(inv, ov._ctx.pkgById.get(inv.package_id)); return; }
-        if (e.target.closest("[data-xl-save]")) { saveExcel(); return; }
         if (sovEditorClick(e, ov.querySelector(".po-pop-body"))) return;
         if (e.target.closest("[data-tpl-po-use]") && window.AcctTemplates && editor && editor.manual) {
             window.AcctTemplates.pick("po_items", "Replaces the items below.").then(t => {
@@ -1143,9 +955,6 @@
         else if (a === "hist") { const id = b.dataset.id; openHist.has(id) ? openHist.delete(id) : openHist.add(id); renderPOs(); }
         else if (a === "new-award") openNewFromAward();
         else if (a === "new-manual") openNewManual();
-        else if (a === "new-excel") openFromExcel();
-        else if (a === "view") { poView = b.dataset.k; renderPOs(); }
-        else if (a === "exhibit" && p) previewExhibit(p);
         else if (a === "templates" && window.AcctTemplates) window.AcctTemplates.openLibrary();
         else if (a === "edit-lines" && p) openLineEditor(p);
         else if (a === "send" && p) sendPo(p);

@@ -20495,7 +20495,6 @@ span.pf-vendor-access { cursor: default; }
   .hcb-side { position: static; max-height: none; }
   .hcb-fields { grid-template-columns: minmax(0, 1fr); }
 }
-.po-sov tr.po-paid td { color: #8a96a3; }
 
 /* New Year splash (Dec 26 - Jan 15): fireworks, then the last one opens up the page */
 .is-newyear-season img[data-seasonal-logo] {
