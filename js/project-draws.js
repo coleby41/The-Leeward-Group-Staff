@@ -241,6 +241,7 @@
             const period = $("drNewPeriod").value;
             if (!period) { toast("Pick the period-to date first.", "error"); return; }
             return run("start the draw", async () => {
+                await reload();   // pay requests may have been approved since this tab loaded
                 const draw = await D().createDraw(state, project.id, { drawNumber: Number(btn.dataset.number), periodTo: period });
                 openDrawId = draw.id;
                 await reload();
@@ -251,7 +252,7 @@
         if (!draw) return;
         if (a === "pdf") return run("make the PDF", async () => { window.DrawsExport.download(await window.DrawsExport.pdf(project, state, draw), window.DrawsExport.fileName(project, draw, "pdf")); });
         if (a === "xlsx") return run("make the Excel file", async () => { window.DrawsExport.download(await window.DrawsExport.xlsx(project, state, draw), window.DrawsExport.fileName(project, draw, "xlsx")); });
-        if (a === "refill") return run("refill", async () => { await D().refillFromInvoices(state, draw); await reload(); toast("This period refilled from tagged invoices."); });
+        if (a === "refill") return run("refill", async () => { await reload(); await D().refillFromInvoices(state, currentDraw()); await reload(); toast("This period refilled from tagged invoices."); });
         if (a === "delete") {
             confirmPopup(`Delete Draw #${draw.draw_number}?`, "The draft and its amounts are removed. Invoices stay as they are.", "Delete draft", async () => {
                 await D().deleteDraft(draw); openDrawId = null; await reload(); toast("Draft deleted.");
@@ -314,6 +315,15 @@
                 </div>`;
             return;
         }
+        if (!window.ProjectBudget) { renderAllLines(root); return; }
+        const me = D().me ? D().me() : {};
+        window.ProjectBudget.render(root, { project, can, state, userName: me.full_name || me.username || "Staff", reload, allLines: renderAllLines });
+    }
+
+    // The full list: equity, loan, retainage and lines that aren't bid out.
+    let allRoot = null;
+    function renderAllLines(root) {
+        allRoot = root;
         const total = state.lines.reduce((s, l) => s + l.total_budget, 0);
         const equity = state.lines.reduce((s, l) => s + l.equity_budget, 0);
         const last = state.draws[state.draws.length - 1];
@@ -622,7 +632,7 @@
             if (a === "import") openImport();
             else if (a === "add") openLine(null);
             else if (a === "edit") openLine(state.lines.find(l => l.id === b.dataset.id));
-            else if (a === "group") { const k = "b:" + b.dataset.id; openGroups.has(k) ? openGroups.delete(k) : openGroups.add(k); renderBudget(); }
+            else if (a === "group") { const k = "b:" + b.dataset.id; openGroups.has(k) ? openGroups.delete(k) : openGroups.add(k); if (allRoot && allRoot.isConnected) renderAllLines(allRoot); else renderBudget(); }
         });
         document.addEventListener("change", e => { if (e.target && e.target.id === "drImportFile" && e.target.files[0]) onImportFile(e.target.files[0]); });
         $("drImportConfirm").addEventListener("click", confirmImport);
@@ -652,7 +662,9 @@
     async function syncFromBids() {
         if (!can.manage_budget || !window.BudgetFromBids) return;
         try {
-            const r = await window.BudgetFromBids.sync(project.id);
+            const made = await window.supabaseClient.rpc("budget_sync_from_bids", { p_project: project.id });
+            if (made.error && !/budget_sync_from_bids/.test(made.error.message || "")) throw made.error;
+            const r = made.error ? await window.BudgetFromBids.sync(project.id) : { added: 0, updated: 0, removed: 0, ...made.data };
             const n = r.added + r.updated + r.removed;
             if (n) toast(`Budget updated from the bid sheet (${[r.added && r.added + " added", r.updated && r.updated + " changed", r.removed && r.removed + " removed"].filter(Boolean).join(", ")}).`);
         } catch (e) {

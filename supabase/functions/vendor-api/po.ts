@@ -97,6 +97,9 @@ function prOut(r: Row) {
   };
 }
 
+// An accepted schedule of values that hasn't been billed on turns into one PO for each building, so nobody bills on it.
+const toPost = (p: Row, lines: Row[], prs: Row[]) => p.kind === "contract" && p.status === "active" && !prs.length && lines.every((l) => l.is_retention || (l.cost_code && l.group_key));
+
 function paySummary(lines: Row[], prs: Row[]) {
   const year = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
   const yearOf = (iso: string) => new Date(iso).toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
@@ -119,7 +122,7 @@ function paySummary(lines: Row[], prs: Row[]) {
 export async function pos(ctx: VendorContext): Promise<Response> {
   if (!ctx.company) return fail("pending_approval", 403);
   const list = await rows(ctx.admin.from("purchase_orders").select("id, project_id, po_number, kind, title, status, retainage_pct, tax_pct, sov_sent_at, sov_accepted_at")
-    .eq("company_id", ctx.company.id).in("status", VISIBLE).order("created_at", { ascending: false }));
+    .eq("company_id", ctx.company.id).in("kind", ["contract", "manual"]).in("status", VISIBLE).order("created_at", { ascending: false }));
   const projectIds = [...new Set(list.map((p) => p.project_id))];
   const projects = projectIds.length ? await rows(ctx.admin.from("projects").select("id, name").in("id", projectIds)) : [];
   const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -131,12 +134,47 @@ export async function pos(ctx: VendorContext): Promise<Response> {
     out.push({
       id: p.id, po_number: p.po_number, kind: p.kind, title: p.title, status: p.status, project_id: p.project_id, project_name: names.get(p.project_id) || "",
       current, billed, open_requests: prs.filter((r) => ["submitted", "pm_approved"].includes(r.status)).length,
+      to_post: toPost(p, lines, prs),
       needs_you: p.status === "sov_sent" || prs.some((r) => r.status === "rejected" && r.request_number === Math.max(...prs.map((x) => x.request_number))),
       sov_sent_at: p.sov_sent_at || null,
       ...paySummary(lines, prs),
     });
   }
-  return json({ ok: true, pos: out });
+  const built = await builtPos(ctx);
+  return json({ ok: true, pos: [...out, ...built.sums], due: built.due });
+}
+
+// Building POs for Home and the dashboards: one line of totals for each project (built: true),
+// and what needs the vendor: draws sent back or answered, and VPOs to sign.
+async function builtPos(ctx: VendorContext): Promise<{ sums: Row[]; due: Row[] }> {
+  const co = ctx.company!.id;
+  const { data: any, error } = await ctx.admin.from("purchase_orders").select("id").eq("company_id", co).eq("kind", "building").eq("status", "active").limit(1);
+  if (error || !any?.length) return { sums: [], due: [] };
+  const { data: reviews } = await ctx.admin.from("project_vendor_reviews").select("project_id, approved_at").eq("company_id", co);
+  const open = (reviews || []).filter((r: Row) => r.approved_at).map((r: Row) => r.project_id);
+  if (!open.length) return { sums: [], due: [] };
+  const { data: projects } = await ctx.admin.from("projects").select("id, name").in("id", open);
+  const names = new Map((projects || []).map((p: Row) => [p.id, p.name])), due: Row[] = [], sums: Row[] = [];
+  const yearOf = (v: unknown) => new Date(v as string).toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
+  const add = (l: Row[]) => r2(l.reduce((s, d) => s + Number(d.asked_net || 0), 0));
+  for (const id of open) {
+    const list = await buildingPos(ctx, id), before = due.length;
+    for (const p of list) {
+      for (const v of p.vpos || []) if (v.status === "sent") due.push({ what: "vpo", po_id: p.id, number: v.number, note: v.what, at: v.made_at, project_name: names.get(id) });
+      for (const d of p.draws) if (["rejected", "answered"].includes(d.state)) due.push({ what: d.state, po_id: p.id, po_number: p.po_number, draw: d.retention ? "" : d.step, note: d.note, at: d.sent_back_at, project_name: names.get(id) });
+    }
+    if (!list.length) continue;
+    const all: Row[] = list.flatMap((p: Row) => p.draws), paid = all.filter((d) => d.state === "paid"), going = all.filter((d) => BILLED.includes(d.state) && d.state !== "paid");
+    const last = paid.slice().sort((a, b) => String(b.paid_at).localeCompare(String(a.paid_at)))[0];
+    sums.push({
+      id: `built-${id}`, built: true, po_number: "", kind: "building", title: "", status: "active", project_id: id, project_name: names.get(id) || "",
+      current: r2(list.reduce((s: number, p: Row) => s + Number(p.total || 0), 0)), billed: r2([...paid, ...going].reduce((s, d) => s + Number(d.retention ? 0 : d.asked_full || 0), 0)),
+      open_requests: going.length, needs_you: due.length > before, due: due.length - before, paid: add(paid), paid_this_year: add(paid.filter((d) => d.paid_at && yearOf(d.paid_at) === yearOf(new Date().toISOString()))),
+      waiting: add(going), retainage_held: r2([...paid, ...going].reduce((s, d) => s + Number(d.retention ? 0 : d.held || 0), 0)), sent_back: null,
+      last_paid: last ? { number: "", amount: Number(last.asked_net || 0), at: last.paid_at, check_number: last.check || null } : null,
+    });
+  }
+  return { sums, due };
 }
 
 export async function po(ctx: VendorContext, body: Row): Promise<Response> {
@@ -155,7 +193,8 @@ export async function po(ctx: VendorContext, body: Row): Promise<Response> {
       needed_by: p.needed_by, ship_to: p.ship_to, notes: p.notes, sov_sent_at: p.sov_sent_at, sov_accepted_at: p.sov_accepted_at,
       sov_accepted_by_name: p.sov_accepted_by_name, vendor_comment: p.vendor_comment, vendor_commented_at: p.vendor_commented_at,
       original: r2(lines.filter((l) => !l.is_retention).reduce((s, l) => s + l.original_amount, 0)), current, billed,
-      can_bill: p.status === "active" && !prs.some((r) => ["submitted", "pm_approved"].includes(r.status)),
+      to_post: toPost(p, lines, prs),
+      can_bill: p.status === "active" && !toPost(p, lines, prs) && !prs.some((r) => ["submitted", "pm_approved"].includes(r.status)),
       waiting_on_leeward: prs.some((r) => ["submitted", "pm_approved"].includes(r.status)),
     },
     project: project ? { id: project.id, name: project.name } : null,
@@ -246,6 +285,7 @@ export async function submitPayRequest(ctx: VendorContext, body: Row): Promise<R
   if (!p) return fail("not_found", 404);
   if (p.status !== "active") return fail("wrong_status", 409);
   const { lines, prs } = await poLines(ctx, p);
+  if (toPost(p, lines, prs)) return fail("not_posted", 409);
   if (prs.some((r) => ["submitted", "pm_approved"].includes(r.status))) return fail("one_open", 409);
 
   const given: Row[] = Array.isArray(body.lines) ? body.lines : [];
@@ -340,8 +380,85 @@ export async function payRequestFileUrl(ctx: VendorContext, body: Row): Promise<
   return json({ ok: true, url: data.signedUrl, file_name: f.file_name });
 }
 
+// ---------- POs for one building: approve a draw, sign a VPO (2027-01-01) ----------
+// Amounts and statuses come from building_pos_raw() in Postgres, the same numbers Leeward sees.
+const SAFE_DRAW = ({ budget_line_id: _b, draw_id: _d, ...d }: Row) => d;
+const out = (p: Row) => ({ ...p, draws: (p.draws || []).map(SAFE_DRAW) });
+async function buildingPos(ctx: VendorContext, project: string, po: string | null = null): Promise<Row[]> {
+  const { data, error } = await ctx.admin.rpc("building_pos_raw", { p_project: project, p_company: ctx.company!.id, p_po: po });
+  if (error) { if (/building_pos_raw/.test(error.message || "")) return []; throw error; }
+  return (data || []).map(out);
+}
+// The project opens once Leeward approves their paperwork, signed contract included.
+async function opened(ctx: VendorContext, project: string): Promise<boolean> {
+  const { data } = await ctx.admin.from("project_vendor_reviews").select("approved_at").eq("project_id", project).eq("company_id", ctx.company!.id).maybeSingle();
+  return Boolean(data?.approved_at);
+}
+const insured = (c: Row) => Boolean(c.COIExempt) || (c.COIExpiresOn && String(c.COIExpiresOn).slice(0, 10) >= new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()));
+
+export async function billing(ctx: VendorContext, body: Row): Promise<Response> {
+  if (!ctx.company) return fail("pending_approval", 403);
+  if (!isId(body.project_id)) return fail("not_found", 404);
+  const ok = await opened(ctx, String(body.project_id));
+  return json({ ok: true, insured: insured(ctx.company), pos: ok ? await buildingPos(ctx, String(body.project_id)) : [] });
+}
+
+export async function drawPo(ctx: VendorContext, body: Row): Promise<Response> {
+  if (!ctx.company || !isId(body.id)) return fail("not_found", 404);
+  const { data: p } = await ctx.admin.from("purchase_orders").select("id, project_id, company_id, kind").eq("id", String(body.id)).maybeSingle();
+  if (!p || p.kind !== "building" || String(p.company_id) !== String(ctx.company.id) || !(await opened(ctx, p.project_id))) return fail("not_found", 404);
+  const [[po], hist, { data: project }, { data: pm }] = await Promise.all([
+    buildingPos(ctx, p.project_id, p.id), ctx.admin.rpc("po_history_raw", { p_po: p.id }),
+    ctx.admin.from("projects").select("id, name, site_address, site_city, site_state, site_zip").eq("id", p.project_id).maybeSingle(),
+    ctx.admin.from("project_members").select("user_id").eq("project_id", p.project_id).eq("role", "project_manager").limit(1),
+  ]);
+  if (!po) return fail("not_found", 404);
+  const { data: staff } = pm?.length ? await ctx.admin.from("staff_users").select("full_name").eq("auth_user_id", pm[0].user_id).maybeSingle() : { data: null };
+  // Who did it on Leeward's side shows as the step, not the person.
+  const history = (hist.data || []).map((h: Row) => ({ ...h, who: h.side === "vendor" ? h.who : null, note: h.what === "change" ? String(h.note || "").split(":")[0] : h.note }));
+  return json({ ok: true, po, history, insured: insured(ctx.company), company: company(ctx), contact: staff?.full_name || null,
+    project: { id: project?.id, name: project?.name || "", address: [project?.site_address, [project?.site_city, project?.site_state].filter(Boolean).join(", "), project?.site_zip].filter(Boolean).join(" ") } });
+}
+
+export async function drawAsk(ctx: VendorContext, body: Row): Promise<Response> {
+  if (!ctx.company || !isId(body.draw_id)) return fail("not_found", 404);
+  const wrong = body.wrong === true ? clean(body.comment, 1000) : null;
+  if (body.wrong === true && !wrong) return fail("missing_fields", 400, { fields: ["comment"] });
+  const { data: line } = await ctx.admin.from("po_lines").select("po_id").eq("id", String(body.draw_id)).maybeSingle();
+  const { data: p } = line ? await ctx.admin.from("purchase_orders").select("*").eq("id", line.po_id).maybeSingle() : { data: null };
+  if (!p || p.kind !== "building" || String(p.company_id) !== String(ctx.company.id) || !(await opened(ctx, p.project_id))) return fail("not_found", 404);
+  const { data, error } = await ctx.admin.rpc("draw_ask", { p_line: String(body.draw_id), p_company: ctx.company.id, p_user: ctx.user.id, p_by: `${who(ctx)} (${company(ctx)})`, p_wrong: wrong });
+  if (error) return fail(["not_found", "closed", "not_ready", "vpo_first"].find((c) => (error.message || "").includes(c)) || "server_error", 409);
+  const { data: project } = await ctx.admin.from("projects").select("name").eq("id", p.project_id).maybeSingle();
+  const where = `${data.draw} on ${data.po_number}, ${[data.part, String(data.building || "").replace(/^Bldg #?/, "Building ")].filter(Boolean).join(" - ")} (${project?.name || "project"})`;
+  await notifyStaff(ctx.admin, await staffFor(ctx, p), {
+    title: wrong ? "Vendor says the amount is wrong" : "Draw to approve",
+    message: wrong ? `${company(ctx)} said the amount is wrong for ${where}: "${wrong}"` : `${company(ctx)} approved ${where} for ${formatMoney(data.net)}.`,
+    type: "vendor_document", link_url: `${STAFF_PORTAL_URL}/pages/project-accounting.html?id=${p.project_id}#payreq`, link_label: "Review",
+  });
+  return json({ ok: true });
+}
+
+export async function vpoAnswer(ctx: VendorContext, body: Row): Promise<Response> {
+  if (!ctx.company || !isId(body.id)) return fail("not_found", 404);
+  const sign = body.sign === true, name = clean(body.name, 120), note = clean(body.comment, 1000);
+  if (sign ? !name : !note) return fail("missing_fields", 400, { fields: [sign ? "name" : "comment"] });
+  const { data: v } = await ctx.admin.from("po_vpos").select("po_id, project_id").eq("id", String(body.id)).maybeSingle();
+  if (!v || !(await opened(ctx, v.project_id))) return fail("not_found", 404);
+  const { data, error } = await ctx.admin.rpc("vpo_answer", { p_id: String(body.id), p_company: ctx.company.id, p_by: `${sign ? name : who(ctx)} (${company(ctx)})`, p_sign: sign, p_note: note });
+  if (error) return fail(["not_found", "closed", "missing_fields"].find((c) => (error.message || "").includes(c)) || "server_error", 409);
+  const { data: p } = await ctx.admin.from("purchase_orders").select("*").eq("id", v.po_id).maybeSingle();
+  await notifyStaff(ctx.admin, await staffFor(ctx, p), {
+    title: sign ? "VPO signed" : "Vendor said no to a VPO",
+    message: `${company(ctx)} ${sign ? "signed" : "said no to"} VPO-${String(data.number).padStart(2, "0")} on ${data.po_number}, ${formatMoney(data.amount)}.${note ? ` "${note}"` : ""}`,
+    type: "vendor_document", link_url: `${STAFF_PORTAL_URL}/pages/project-accounting.html?id=${v.project_id}#vpos`, link_label: "View VPOs",
+  });
+  return json({ ok: true });
+}
+
 export const PO_ACTIONS = {
+  billing, draw_po: drawPo, draw_ask: drawAsk, vpo_answer: vpoAnswer,
   pos, po, sov_accept: sovAccept, sov_comment: sovComment,
   pay_request_upload_url: payRequestUploadUrl, submit_pay_request: submitPayRequest, pay_request_file_url: payRequestFileUrl,
 };
-export const PO_WRITE_ACTIONS = ["sov_accept", "sov_comment", "pay_request_upload_url", "submit_pay_request"];
+export const PO_WRITE_ACTIONS = ["draw_ask", "vpo_answer", "sov_accept", "sov_comment", "pay_request_upload_url", "submit_pay_request"];

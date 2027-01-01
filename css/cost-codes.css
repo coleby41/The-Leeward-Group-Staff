@@ -134,3 +134,4 @@
 .vt-type { min-height: 44px; padding: 0 14px; border: 1.5px solid #b9c5d0; border-radius: 10px; background: #fff; color: var(--text); font: inherit; font-size: 15px; cursor: pointer; } .vt-type:hover { border-color: var(--accent); } .vt-type[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
 @media (max-width: 1250px) { .vt-row { grid-template-columns: 24px minmax(0, 1fr) auto; } .vt-row .vt-set { grid-column: 2 / -1; } }
 @media (max-width: 640px) { .vt-row { gap: 8px 12px; } .vt-type { padding: 0 12px; flex: 1; } .vt-row .vt-set { grid-column: 1 / -1; } .vt-bulk .vt-set { width: 100%; } }
+.cc-main a.cc-abtn { display: inline-flex; align-items: center; text-decoration: none; }

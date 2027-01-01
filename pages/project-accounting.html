@@ -15,6 +15,8 @@
     <title>Accounting | The Leeward Group</title>
 
     <link rel="stylesheet" href="/css/styles.css">
+    <link rel="stylesheet" href="/css/cost-codes.css">
+    <link rel="stylesheet" href="/css/project-money.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
@@ -151,15 +153,16 @@
     <div class="pov-title acct-head">
         <div>
             <div class="pov-title-name"><h1>Accounting</h1></div>
-            <p class="pov-title-meta">Purchase orders, pay requests, draws and the budget — what's committed, what's owed and what's paid.</p>
+            <p class="pov-title-meta">What's committed, what's owed and what's paid.</p>
         </div>
     </div>
 
     <div class="dash-tabs acct-tabs" role="tablist" id="acctTabs">
         <button type="button" class="dash-tab active" role="tab" data-acct-tab="home" aria-selected="true">Home</button>
         <button type="button" class="dash-tab" role="tab" data-acct-tab="invoices" aria-selected="false">Invoices (no PO) <span class="project-tab-count" id="acctInvoiceCount">0</span></button>
-    <button type="button" class="dash-tab" role="tab" data-acct-tab="po" aria-selected="false" hidden>Purchase orders <span class="project-tab-count" id="acctPoCount">0</span></button>
+    <button type="button" class="dash-tab" role="tab" data-acct-tab="po" aria-selected="false" hidden>SOV and POs <span class="project-tab-count" id="acctPoCount">0</span></button>
     <button type="button" class="dash-tab" role="tab" data-acct-tab="payreq" aria-selected="false" hidden>Pay requests <span class="project-tab-count" id="acctPrCount" hidden>0</span></button>
+    <button type="button" class="dash-tab" role="tab" data-acct-tab="vpos" aria-selected="false" hidden>VPOs <span class="project-tab-count" id="acctVpoCount" hidden></span></button>
     <button type="button" class="dash-tab" role="tab" data-acct-tab="draws" aria-selected="false" hidden>Draws</button>
     <button type="button" class="dash-tab" role="tab" data-acct-tab="budget" aria-selected="false" hidden>Budget</button>
     </div>
@@ -169,11 +172,17 @@
     </section>
 
 <section id="acctPoPanel" class="acct-panel dr-panel" hidden>
-    <div id="poRoot"><p class="pov-empty">Loading purchase orders…</p></div>
+    <div id="posRoot" class="cc-main"><p class="pov-empty">Loading</p></div>
+    <div id="poRoot" class="pp-old" hidden><p class="pov-empty">Loading purchase orders…</p></div>
 </section>
 
 <section id="acctPayreqPanel" class="acct-panel dr-panel" hidden>
-    <div id="prRoot"><p class="pov-empty">Loading pay requests…</p></div>
+    <div id="payRoot" class="cc-main"><p class="pov-empty">Loading</p></div>
+    <div id="prRoot" class="pp-old" hidden><p class="pov-empty">Loading pay requests…</p></div>
+</section>
+
+<section id="acctVposPanel" class="acct-panel dr-panel" hidden>
+    <div id="vpoRoot" class="cc-main"><p class="pov-empty">Loading</p></div>
 </section>
 
 <section id="acctDrawsPanel" class="acct-panel dr-panel" hidden>
@@ -181,7 +190,7 @@
 </section>
 
 <section id="acctBudgetPanel" class="acct-panel dr-panel" hidden>
-    <div id="budgetRoot"><p class="pov-empty">Loading budget…</p></div>
+    <div id="budgetRoot" class="cc-main"><p class="pov-empty">Loading budget…</p></div>
 </section>
 
 <section id="acctInvoicesPanel" class="acct-panel" hidden>
@@ -395,11 +404,13 @@
 <script src="/js/budget-from-bids.js"></script>
 <script src="/js/draws-import.js"></script>
 <script src="/js/draws-export.js"></script>
+<script src="/js/project-budget.js"></script>
 <script src="/js/project-draws.js"></script>
 <script src="/js/acct-templates.js"></script>
 <script src="/js/po-apply.js"></script>
 <script src="/js/sov-from-bids.js"></script>
 <script src="/js/project-po.js"></script>
+<script src="/js/project-pos.js"></script>
 <script src="/js/project-acct-home.js"></script>
 
 <script>

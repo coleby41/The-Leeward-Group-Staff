@@ -5,6 +5,7 @@ import { formatDay, packageForEmail, renderBidEmail, renderGroupEmail, renderPap
 import { type InviteGroup, groupForEmail, groupInvites, loadGroupContext, loadPackages, sendGroups } from "../_shared/bid-group.ts";
 import { accessOf, type Lang, TEAM_INVITE_LINK_HOURS, createLoginLink, lang, normalizeEmail } from "../_shared/vendor-common.ts";
 import { COI_DATE_COLUMNS, coversDay, pickDates, readDates } from "../_shared/coi-lines.ts";
+import { accept, sendBack, splitAsk, splitCancel } from "./awards.ts";
 import { ITEMS, ITEM_LABELS, type ItemKey, paperworkState } from "../_shared/paperwork.ts";
 
 const SEND = "vendors.send_bid_invites";
@@ -598,7 +599,9 @@ Deno.serve(async (req: Request) => {
   const action = String(body?.action || "");
   const needed = action === "preview" ? SEND
     : action === "send" ? [SEND, MANAGE]
-    : action === "remind" || action === "award" || action === "award_split" || action === "request_coi" || action === "paperwork_decide" || action === "paperwork_release" ? MANAGE
+    : action === "remind" || action === "request_coi" || action === "paperwork_decide" || action === "paperwork_release" ? MANAGE
+    : ["award", "award_split", "accept", "split_ask", "split_cancel"].includes(action) ? "bids.accept"
+    : action === "send_back" ? "bids.send_back"
     : action === "paperwork" ? [SEND, MANAGE]
     : action === "schedule_notify" ? []
     : null;
@@ -616,6 +619,11 @@ Deno.serve(async (req: Request) => {
     if (action === "paperwork_decide") return await handlePaperworkDecide(body, auth.staff.full_name || auth.staff.username || "Staff");
     if (action === "schedule_notify") return await handleScheduleNotify(body);
     if (action === "paperwork_release") return await handlePaperworkRelease(body, auth.staff.full_name || auth.staff.username || "Staff");
+    const by = auth.staff.full_name || auth.staff.username || "Staff";
+    if (action === "accept") return await accept(body, by);
+    if (action === "split_ask") return await splitAsk(body, by);
+    if (action === "split_cancel") return await splitCancel(body);
+    if (action === "send_back") return await sendBack(body, by);
     if (action === "award_split") return await handleAwardSplit(body, auth.staff.full_name || auth.staff.username || "Staff");
     return await handleAward(body, auth.staff.full_name || auth.staff.username || "Staff");
   } catch (error) {

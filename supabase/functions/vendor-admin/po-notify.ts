@@ -57,6 +57,7 @@ export async function payRequestNotify(req: Request, body: Row): Promise<Respons
   const { data: pr } = await admin.from("pay_requests").select("*").eq("id", String(body.pay_request_id || "")).maybeSingle();
   if (!pr) return json({ ok: false, error: "not_found" }, 404);
   if (!(await canOnProject(req, pr.project_id, ["pm_approve", "acct_approve"]))) return json({ ok: false, error: "not_allowed" }, 403);
+  if (pr.po_line_id) return await drawNotify(admin, pr);
   const outcome = pr.status === "rejected" ? "rejected" : pr.status === "approved" ? "approved" : pr.status === "paid" ? "paid" : null;
   if (!outcome) return json({ ok: true, sent: false });
   const { data: po } = await admin.from("purchase_orders").select("*").eq("id", pr.po_id).maybeSingle();
@@ -84,4 +85,62 @@ export async function payRequestNotify(req: Request, body: Row): Promise<Respons
   };
   const ok = await mail(admin, po, user, EN[outcome], ES[outcome], `po.html?id=${po.id}`);
   return json({ ok: true, sent: ok });
+}
+
+// ---------- POs for one building (2027-01-01) ----------
+const placeOf = (po: Row, es = false) => [po.part_name, po.building_label ? String(po.building_label).replace(/^Bldg #?/, es ? "Edificio " : "Building ") : ""].filter(Boolean).join(" - ");
+
+async function drawNotify(admin: Row, pr: Row): Promise<Response> {
+  const { data: po } = await admin.from("purchase_orders").select("*").eq("id", pr.po_id).maybeSingle();
+  const { data: line } = await admin.from("po_lines").select("step_no, description, is_retention").eq("id", pr.po_line_id).maybeSingle();
+  const user = po?.company_id ? await holderFor(admin, po.company_id) : null;
+  if (!user || !["rejected", "answered", "paid"].includes(pr.status)) return json({ ok: true, sent: false });
+  const { data: project } = await admin.from("projects").select("name").eq("id", po.project_id).maybeSingle();
+  const pn = project?.name || "your project", amt = formatMoney(pr.net_amount), n = line?.step_no || "", dEn = line?.is_retention ? "Retainage" : `Draw ${n}, ${line?.description || ""}`, dEs = line?.is_retention ? "Retención" : `Pago ${n}, ${line?.description || ""}`;
+  const at = `${po.po_number}, ${placeOf(po)}`, atEs = `${po.po_number}, ${placeOf(po, true)}`, note = pr.reject_note || "";
+  const EN: Row = {
+    rejected: { subject: `Sent back: ${dEn}, ${po.po_number}`, banner: "A draw was sent back", button: "Open the PO", paras: [`We sent back ${dEn} on ${at} (${pn}).`, `"${note}"`, "When it's fixed, open the PO and choose Approve again."] },
+    answered: { subject: `About ${dEn}, ${po.po_number}`, banner: "We checked the amount", button: "Open the PO", paras: [`You said the amount was wrong on ${dEn}, ${at} (${pn}). Here's what we found:`, `"${note}"`, "Open the PO to approve it."] },
+    paid: { subject: `Paid: ${amt}, ${po.po_number}`, banner: "Your check is on the way", button: "Open the PO", paras: [`We paid ${dEn} on ${at} (${pn}).`, `${amt}, check #${pr.check_number || ""}.`] },
+  };
+  const ES: Row = {
+    rejected: { subject: `Devuelto: ${dEs}, ${po.po_number}`, banner: "Devolvimos un pago", button: "Abrir la orden", paras: [`Devolvimos ${dEs} de ${atEs} (${pn}).`, `“${note}”`, "Cuando esté corregido, abra la orden y elija Aprobar otra vez."] },
+    answered: { subject: `Sobre ${dEs}, ${po.po_number}`, banner: "Revisamos el monto", button: "Abrir la orden", paras: [`Nos dijo que el monto estaba mal en ${dEs}, ${atEs} (${pn}). Esto encontramos:`, `“${note}”`, "Abra la orden para aprobarlo."] },
+    paid: { subject: `Pagado: ${amt}, ${po.po_number}`, banner: "Su cheque va en camino", button: "Abrir la orden", paras: [`Pagamos ${dEs} de ${atEs} (${pn}).`, `${amt}, cheque #${pr.check_number || ""}.`] },
+  };
+  return json({ ok: true, sent: await mail(admin, po, user, EN[pr.status], ES[pr.status], `draw.html?id=${po.id}`) });
+}
+
+// One email for all of a vendor's new POs.
+export async function posPosted(req: Request, body: Row): Promise<Response> {
+  const admin = serviceClient();
+  const { data: sov } = await admin.from("purchase_orders").select("*").eq("id", String(body.sov_id || "")).maybeSingle();
+  if (!sov || sov.status !== "posted") return json({ ok: false, error: "not_found" }, 404);
+  if (!(await canOnProject(req, sov.project_id, ["manage"]))) return json({ ok: false, error: "not_allowed" }, 403);
+  const user = sov.company_id ? await holderFor(admin, sov.company_id) : null;
+  if (!user) return json({ ok: true, sent: false, reason: "no_login" });
+  const { count } = await admin.from("purchase_orders").select("id", { count: "exact" }).eq("sov_id", sov.id).eq("kind", "building");
+  const { data: project } = await admin.from("projects").select("name").eq("id", sov.project_id).maybeSingle();
+  const pn = project?.name || "your project", n = count || 0;
+  return json({ ok: true, sent: await mail(admin, sov, user,
+    { subject: `Your POs for ${pn} are ready`, banner: "Your POs are ready", button: "See my POs", paras: [`${n === 1 ? "Your PO" : `Your ${n} POs`} for ${pn} ${n === 1 ? "is" : "are"} in the Vendor Portal, under Billing.`, "When a draw is done, choose Approve. That's your request to be paid, so there's no invoice to send."] },
+    { subject: `Sus órdenes de compra para ${pn} están listas`, banner: "Sus órdenes de compra están listas", button: "Ver mis órdenes", paras: [`${n === 1 ? "Su orden" : `Sus ${n} órdenes`} para ${pn} ${n === 1 ? "está" : "están"} en el Portal de proveedores, en Facturación.`, "Cuando termine el trabajo de un pago, elija Aprobar. Esa es su solicitud de pago, así que no tiene que enviar factura."] },
+    `project.html?id=${sov.project_id}&tab=billing`) });
+}
+
+export async function vpoNotify(req: Request, body: Row): Promise<Response> {
+  const admin = serviceClient();
+  const { data: v } = await admin.from("po_vpos").select("*").eq("id", String(body.vpo_id || "")).maybeSingle();
+  if (!v || v.status !== "sent") return json({ ok: false, error: "not_found" }, 404);
+  const { data: allowed } = await userClient(req.headers.get("Authorization") || "").rpc("has_permission", { p_key: "po.make_vpo" });
+  if (!allowed && !(await canOnProject(req, v.project_id, ["manage"]))) return json({ ok: false, error: "not_allowed" }, 403);
+  const { data: po } = await admin.from("purchase_orders").select("*").eq("id", v.po_id).maybeSingle();
+  const user = po?.company_id ? await holderFor(admin, po.company_id) : null;
+  if (!user) return json({ ok: true, sent: false, reason: "no_login" });
+  const { data: project } = await admin.from("projects").select("name").eq("id", v.project_id).maybeSingle();
+  const pn = project?.name || "your project", no = `VPO-${String(v.number).padStart(2, "0")}`, amt = formatMoney(v.amount);
+  return json({ ok: true, sent: await mail(admin, po, user,
+    { subject: `${no} to sign, ${pn}`, banner: "A change to your PO", button: "Review and sign", paras: [`We have a change for ${po.po_number}, ${placeOf(po)}:`, `"${v.what}" ${amt}`, "Please review it and sign. Your PO updates as soon as you do."] },
+    { subject: `${no} para firmar, ${pn}`, banner: "Un cambio en su orden", button: "Revisar y firmar", paras: [`Tenemos un cambio para ${po.po_number}, ${placeOf(po, true)}:`, `“${v.what}” ${amt}`, "Revíselo y fírmelo. Su orden se actualiza en cuanto firme."] },
+    `draw.html?id=${po.id}`) });
 }

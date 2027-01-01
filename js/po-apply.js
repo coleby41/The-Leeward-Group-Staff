@@ -7,16 +7,22 @@
     function me() { const p = window.currentSupabaseProfile || (() => { try { return JSON.parse(localStorage.getItem("staffProfile")); } catch (e) { return null; } })(); return p || {}; }
     function toast(t, type) { if (window.showToast) window.showToast(t, { type: type || "success" }); else alert(t); }
 
-    async function vendorLines(projectId, companyId) {
+    // POs for one building take VPOs in Accounting, under VPOs, so the vendor can sign. Here they only take back charges, on draws nobody has asked to be paid for.
+    async function vendorLines(projectId, companyId, kind) {
         if (companyId == null) return [];
-        const { data: pos, error } = await sb().from("purchase_orders").select("id, po_number, title, status, company_id")
+        const { data: pos, error } = await sb().from("purchase_orders").select("id, po_number, title, status, company_id, kind, part_name, building_label")
             .eq("project_id", projectId).eq("company_id", companyId).in("status", ["active", "sov_sent", "draft_sov"]);
-        if (error || !pos || !pos.length) return [];
+        if (error || !pos) return [];
+        const all = pos.slice(), built = all.filter(p => p.kind === "building");
+        pos.length = 0; pos.push(...all.filter(p => p.kind !== "building" || kind === "bc"));
+        if (!pos.length) { if (built.length && kind === "vpo") toast("This vendor's POs are by building. Make the VPO in Accounting, under VPOs.", "info"); return built.length && kind === "vpo" ? null : []; }
+        const { data: asked } = built.length ? await sb().from("pay_requests").select("po_line_id").in("po_id", built.map(p => p.id)).in("status", ["submitted", "pm_approved", "approved", "paid", "wrong_amount"]) : { data: [] };
+        const taken = new Set((asked || []).map(a => a.po_line_id));
         const { data: lines } = await sb().from("po_lines").select("id, po_id, description, group_name, building_type, step_no, is_retention, original_amount, budget_line_id")
             .in("po_id", pos.map(p => p.id)).order("sort_order");
         const poById = new Map(pos.map(p => [p.id, p]));
-        return (lines || []).filter(l => !l.is_retention).map(l => ({ ...l, po: poById.get(l.po_id),
-            label: `${poById.get(l.po_id).po_number} · ${[l.group_name, l.building_type].filter(Boolean).join(" — ") || "Line"} · ${l.step_no ? "Draw " + l.step_no + " " : ""}${l.description}` }));
+        return (lines || []).filter(l => !l.is_retention && !taken.has(l.id)).map(l => ({ ...l, po: poById.get(l.po_id),
+            label: `${poById.get(l.po_id).po_number} · ${[l.group_name, l.building_type].filter(Boolean).join(", ") || [poById.get(l.po_id).part_name, poById.get(l.po_id).building_label].filter(Boolean).join(", ") || "Line"} · ${l.step_no ? "Draw " + l.step_no + " " : ""}${l.description}` }));
     }
 
     function dialog(title, html) {
@@ -40,7 +46,8 @@
 
     async function vpo(v) {
         if (!v || !v.vendor_id) return false;
-        const lines = await vendorLines(v.project_id, v.vendor_id);
+        const lines = await vendorLines(v.project_id, v.vendor_id, "vpo");
+        if (!lines) return true;
         if (!lines.length) return false;
         const amount = num(v.price);
         const p = dialog(`Apply ${v.vpo_number || "this VPO"} to ${v.vendor_name || "the vendor"}'s PO?`, `
@@ -68,9 +75,9 @@
 
     async function bc(b) {
         if (!b || !b.vendor_to_charge_id) return false;
-        const from = await vendorLines(b.project_id, b.vendor_to_charge_id);
+        const from = await vendorLines(b.project_id, b.vendor_to_charge_id, "bc");
         if (!from.length) return false;
-        const to = b.vendor_to_cr_back_id ? await vendorLines(b.project_id, b.vendor_to_cr_back_id) : [];
+        const to = b.vendor_to_cr_back_id ? await vendorLines(b.project_id, b.vendor_to_cr_back_id, "bc") : [];
         const p = dialog(`Apply ${b.bc_number || "this back charge"} to the POs?`, `
             <p class="auth-inline-copy">The money moves from ${esc(b.vendor_to_charge_name || "the charged vendor")} to whoever did the fix. The project budget doesn't change. If they've already billed past the new amount, the difference comes off their next payment.</p>
             <form class="auth-form" onsubmit="return false">
@@ -88,7 +95,7 @@
             const { error } = await sb().rpc("po_apply_back_charge", {
                 p_back_charge_id: b.id, p_from_line: el.querySelector("[data-from]").value, p_to_line: el.querySelector("[data-to]").value || null,
                 p_amount: amt, p_note: el.querySelector("[data-note]").value.trim() || null });
-            if (error) { msg.textContent = /not_allowed/.test(error.message) ? "You don't have permission to change these POs. Ask the PM or Accounting to apply it from the PO page." : "Couldn't apply it. " + error.message; return; }
+            if (error) { msg.textContent = /not_allowed/.test(error.message) ? "You don't have permission to change these POs. Ask the PM or Accounting to apply it from the PO page." : (/line_billed/.test(error.message) ? "That draw is already being paid. Pick a later one." : /below_zero/.test(error.message) ? "That's more than the draw is worth. Pick a bigger draw, or a smaller amount." : "Couldn't apply it. " + error.message); return; }
             el._finish(true);
             toast(`${b.bc_number || "Back charge"} applied.`);
             window.ProjectPO && window.ProjectPO.reload();

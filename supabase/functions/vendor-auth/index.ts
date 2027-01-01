@@ -123,7 +123,12 @@ async function inviteLogin(body: Row, req: Request) {
   if (!invite || !invite.company_id || invite.status === "pending" || invite.status === "failed") return json({ ok: false, error: "link_invalid" }, 400);
   const { data: pkg } = await admin.from("bid_packages").select("due_at, status, project_id").eq("id", invite.package_id).maybeSingle();
   const DAY = 24 * 60 * 60 * 1000;
+  // Leeward wrote again after bids closed: a bid sent back, or asking if a price still works.
+  const { data: fix } = await admin.from("bid_invites").select("sent_back_at").eq("id", invite.id).maybeSingle();
+  const { data: ask } = await admin.from("bid_split_asks").select("asked_at").eq("invite_id", invite.id).in("status", ["asked", "works", "new_price"]).limit(1).maybeSingle();
   const usableUntil = Math.max(
+    fix?.sent_back_at ? new Date(fix.sent_back_at).getTime() + 30 * DAY : 0,
+    ask?.asked_at ? new Date(ask.asked_at).getTime() + 30 * DAY : 0,
     new Date(pkg?.due_at || 0).getTime() + INVITE_LINK_GRACE_DAYS * DAY,
     invite.status === "awarded" && invite.coi_requested_at ? new Date(invite.coi_requested_at).getTime() + 30 * DAY : 0,
   );

@@ -37,13 +37,17 @@
         else setMessage(text, type);
     }
 
-    const TABS = ["home", "invoices", "po", "payreq", "draws", "budget"];
+    const TABS = ["home", "invoices", "po", "payreq", "vpos", "draws", "budget"];
     function tabAllowed(name) {
         const btn = document.querySelector(`[data-acct-tab="${name}"]`);
         return btn && !btn.hidden;
     }
 
+    // A link can open a tab that only shows once permissions load, so hold on to it until then.
+    let wanted = window.location.hash.replace("#", "");
+
     function showTab(name) {
+        if (name === wanted && tabAllowed(name)) wanted = "";
         tab = TABS.includes(name) && tabAllowed(name) ? name : "home";
         document.querySelectorAll("[data-acct-tab]").forEach(btn => {
             const on = btn.dataset.acctTab === tab;
@@ -52,7 +56,7 @@
         });
         $("acctHomePanel").hidden = tab !== "home";
         $("acctInvoicesPanel").hidden = tab !== "invoices";
-        [["acctPoPanel", "po"], ["acctPayreqPanel", "payreq"], ["acctDrawsPanel", "draws"], ["acctBudgetPanel", "budget"]].forEach(([id, name]) => {
+        [["acctPoPanel", "po"], ["acctPayreqPanel", "payreq"], ["acctVposPanel", "vpos"], ["acctDrawsPanel", "draws"], ["acctBudgetPanel", "budget"]].forEach(([id, name]) => {
             const el = $(id);
             if (!el) return;
             el.hidden = tab !== name;
@@ -364,7 +368,7 @@
     }
 
     function wire() {
-        document.querySelectorAll("[data-acct-tab]").forEach(btn => btn.addEventListener("click", () => showTab(btn.dataset.acctTab)));
+        document.querySelectorAll("[data-acct-tab]").forEach(btn => btn.addEventListener("click", () => { wanted = ""; showTab(btn.dataset.acctTab); }));
         document.querySelectorAll("[data-acct-filter]").forEach(btn => btn.addEventListener("click", () => {
             filter = btn.dataset.acctFilter;
             document.querySelectorAll("[data-acct-filter]").forEach(b => b.classList.toggle("is-on", b === btn));
@@ -400,7 +404,7 @@
 
     window.AccountingTabs = {
         show: showTab,
-        refreshFromHash: () => showTab(window.location.hash.replace("#", "") || tab)
+        refreshFromHash: () => showTab(wanted || window.location.hash.replace("#", "") || tab)
     };
 
     async function load() {

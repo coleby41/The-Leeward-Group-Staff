@@ -23,18 +23,34 @@
         }
     }
 
+    // Every row, however many: 1,000 at a time, and long lists of ids in pieces.
+    async function every(build) {
+        const out = [];
+        for (let i = 0; ; i += 1000) {
+            const r = await build().range(i, i + 999);
+            if (r.error) return { data: out, error: r.error };
+            out.push(...(r.data || []));
+            if (!r.data || r.data.length < 1000) return { data: out, error: null };
+        }
+    }
+    async function everyIn(ids, build) {
+        const list = [...new Set(ids)].filter(Boolean), out = [];
+        for (let i = 0; i < list.length; i += 100) { const r = await every(() => build(list.slice(i, i + 100))); if (r.error) return r; out.push(...r.data); }
+        return { data: out, error: null };
+    }
+
     async function load(projectId) {
         const [sec, lines, draws, invoices] = await Promise.all([
-            client().from("budget_sections").select("*").eq("project_id", projectId).order("sort_order"),
-            client().from("budget_lines").select("*").eq("project_id", projectId).order("sort_order"),
+            every(() => client().from("budget_sections").select("*").eq("project_id", projectId).order("sort_order").order("id")),
+            every(() => client().from("budget_lines").select("*").eq("project_id", projectId).order("sort_order").order("id")),
             client().from("draws").select("*").eq("project_id", projectId).order("draw_number"),
-            client().from("project_invoices").select("*").eq("project_id", projectId)
+            every(() => client().from("project_invoices").select("*").eq("project_id", projectId).order("id"))
         ]);
         for (const res of [sec, lines, draws]) if (res.error) throw res.error;
         const drawIds = (draws.data || []).map(d => d.id);
         let drawLines = [];
         if (drawIds.length) {
-            const dl = await client().from("draw_lines").select("*").in("draw_id", drawIds);
+            const dl = await everyIn(drawIds, ids => client().from("draw_lines").select("*").in("draw_id", ids).order("id"));
             if (dl.error) throw dl.error;
             drawLines = dl.data || [];
         }
@@ -50,17 +66,19 @@
 
     async function payRequestRows(projectId, budgetLines) {
         try {
-            const prs = await client().from("pay_requests").select("id, po_id, request_number, status, invoice_number, invoice_file_id, acct_decided_at, submitted_at, draw_id")
-                .eq("project_id", projectId).in("status", ["approved", "paid"]);
-            if (prs.error || !prs.data || !prs.data.length) return [];
+            const prs = await every(() => client().from("pay_requests").select("id, po_id, request_number, status, invoice_number, invoice_file_id, acct_decided_at, submitted_at, draw_id")
+                .eq("project_id", projectId).in("status", ["approved", "paid"]).order("id"));
+            if (prs.error) throw prs.error;
+            if (!prs.data || !prs.data.length) return [];
             const prIds = prs.data.map(r => r.id), poIds = [...new Set(prs.data.map(r => r.po_id))];
             const [prl, pos] = await Promise.all([
-                client().from("pay_request_lines").select("pay_request_id, po_line_id, building_label, entered_as, amount").in("pay_request_id", prIds),
-                client().from("purchase_orders").select("id, po_number, vendor_name").in("id", poIds)
+                everyIn(prIds, ids => client().from("pay_request_lines").select("pay_request_id, po_line_id, building_label, entered_as, amount").in("pay_request_id", ids).order("id")),
+                everyIn(poIds, ids => client().from("purchase_orders").select("id, po_number, vendor_name").in("id", ids).order("id"))
             ]);
-            if (prl.error || pos.error) return [];
+            if (prl.error || pos.error) throw prl.error || pos.error;
             const lineIds = [...new Set((prl.data || []).map(l => l.po_line_id))];
-            const pl = lineIds.length ? await client().from("po_lines").select("id, budget_line_id, area_id, cost_code").in("id", lineIds) : { data: [] };
+            const pl = await everyIn(lineIds, ids => client().from("po_lines").select("id, budget_line_id, area_id, cost_code").in("id", ids).order("id"));
+            if (pl.error) throw pl.error;
             const poLineById = new Map((pl.data || []).map(l => [l.id, l]));
             const bidIdx = bidIndex(budgetLines);
             // Bid-built budgets are per building: route each building's billing to its own line.
@@ -93,8 +111,9 @@
             });
             return [...out.values()];
         } catch (e) {
-            console.warn("[draws] pay requests not loaded:", e);
-            return [];
+            // Only a database without POs yet may skip them. Anything else would leave money off the draw.
+            if (/does not exist|schema cache/i.test(String(e && e.message))) return [];
+            throw e;
         }
     }
 
@@ -429,6 +448,7 @@
     }
 
     window.Draws = {
+        me: () => profile() || {}, every, everyIn,
         access, load, buildState, sheet, overall, lineRow, summarize, split,
         invoiceWindow, prefill, createDraw, refillFromInvoices, saveLine, setStatus,
         stampInvoices, deleteDraft, tagInvoice, suggestLine, saveBudgetLine, deleteBudgetLine,

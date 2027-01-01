@@ -55,6 +55,7 @@
             if ((r.status === "submitted" && poCan.pm_approve) || (r.status === "pm_approved" && poCan.acct_approve))
                 todo.push({ tone: "amber", title: `Pay request #${r.request_number} · ${p.vendor_name || ""}`, sub: `${p.po_number || ""} · ${r.status === "submitted" ? "PM review" : "Accounting review"}`, amount: r.gross_amount, go: "payreq", id: r.id, kind: "pr" });
         });
+        prs.filter(r => r.status === "wrong_amount" && (poCan.pm_approve || poCan.manage)).forEach(r => { const p = S.pos.find(x => x.id === r.po_id) || {}; todo.push({ tone: "amber", title: `Wrong amount, ${p.vendor_name || ""}`, sub: p.po_number || "", amount: r.net_amount, go: "payreq" }); });
         invoices.forEach(i => {
             if ((i.approval_status === "submitted" && poCan.pm_approve) || (i.approval_status === "pm_approved" && poCan.acct_approve))
                 todo.push({ tone: "amber", title: `Invoice (no PO) · ${i.vendor_name}`, sub: `#${i.invoice_number}${i.budget_line_id ? "" : " · needs a budget line"}`, amount: i.total_due, go: "invoices" });

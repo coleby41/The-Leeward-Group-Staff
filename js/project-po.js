@@ -54,26 +54,51 @@
 
     async function load() {
         const pid = project.id;
-        const [pos, prs, bl, bs] = await Promise.all([
-            client().from("purchase_orders").select("*").eq("project_id", pid).order("po_number"),
-            client().from("pay_requests").select("*, project_files:invoice_file_id(id, file_name, storage_path, bucket)").eq("project_id", pid).order("submitted_at", { ascending: false }),
-            client().from("budget_lines").select("id, description, section_id, sort_order, bid_area_id, bid_cost_code").eq("project_id", pid).order("sort_order"),
-            client().from("budget_sections").select("id, name, parent_id, sort_order").eq("project_id", pid).order("sort_order")
+        const D = window.Draws;
+        const [pos, prs, bl, bs, unit] = await Promise.all([
+            D.every(() => client().from("purchase_orders").select("*").eq("project_id", pid).in("kind", ["contract", "manual"]).order("po_number").order("id")),
+            D.every(() => client().from("pay_requests").select("*, project_files:invoice_file_id(id, file_name, storage_path, bucket)").eq("project_id", pid).is("po_line_id", null).order("submitted_at", { ascending: false }).order("id")),
+            D.every(() => client().from("budget_lines").select("id, description, section_id, sort_order, bid_area_id, bid_cost_code").eq("project_id", pid).order("sort_order").order("id")),
+            D.every(() => client().from("budget_sections").select("id, name, parent_id, sort_order").eq("project_id", pid).order("sort_order").order("id")),
+            client().rpc("building_pos", { p_project: pid })
         ]);
         for (const r of [pos, prs]) if (r.error) throw r.error;
+        if (unit.error) console.warn("[po] building POs:", unit.error.message);
         const poIds = (pos.data || []).map(p => p.id);
         const prIds = (prs.data || []).map(p => p.id);
         const [lines, changes, prl] = await Promise.all([
-            poIds.length ? client().from("po_lines").select("*").in("po_id", poIds).order("sort_order") : { data: [] },
-            poIds.length ? client().from("po_line_changes").select("*").in("po_id", poIds).order("created_at") : { data: [] },
-            prIds.length ? client().from("pay_request_lines").select("*").in("pay_request_id", prIds) : { data: [] }
+            D.everyIn(poIds, ids => client().from("po_lines").select("*").in("po_id", ids).order("sort_order").order("id")),
+            D.everyIn(poIds, ids => client().from("po_line_changes").select("*").in("po_id", ids).order("created_at").order("id")),
+            D.everyIn(prIds, ids => client().from("pay_request_lines").select("*").in("pay_request_id", ids).order("id"))
         ]);
         for (const r of [lines, changes, prl]) if (r.error) throw r.error;
         const sections = new Map((bs.data || []).map(s => [s.id, s]));
         const sectionPath = id => { const out = []; let s = sections.get(id); while (s) { out.unshift(s.name); s = sections.get(s.parent_id); } return out.join(" › "); };
         const budgetLines = (bl.data || []).map(l => ({ ...l, label: [sectionPath(l.section_id), l.description].filter(Boolean).join(" › ") }));
         S = { pos: pos.data || [], prs: prs.data || [], lines: lines.data || [], changes: changes.data || [], prl: prl.data || [], budgetLines };
+        // A posted SOV became its building POs, so it isn't counted again.
+        S.sovs = S.pos.filter(p => p.kind === "contract");
+        S.building = unit.error ? null : unit.data || [];
         compute();
+        S.pos = S.pos.filter(p => p.status !== "posted");
+        addBuildingPos();
+    }
+
+    // Building POs in the shape the Home summary and its reports read.
+    function addBuildingPos() {
+        (S.building || []).forEach(b => {
+            const p = { id: b.id, po_number: b.po_number, company_id: b.company_id, vendor_name: b.vendor, title: `${b.part || ""} ${b.building || ""}`.trim(), kind: "building", status: b.status, original: Number(b.original), current: Number(b.total), changeTotal: r2(b.total - b.original), lines: [], prs: [], billed: 0, retainageHeld: 0 };
+            b.draws.forEach(d => {
+                const counted = BILLED.includes(d.state), l = { id: d.id, po_id: b.id, cost_code: b.cost_code, budget_line_id: d.budget_line_id, is_retention: d.retention, current: Number(d.full), billed: counted && !d.retention ? Number(d.full) : 0 };
+                p.lines.push(l); S.lines.push(l); p.billed = r2(p.billed + l.billed);
+                if (!d.request_id) return;
+                const r = { id: d.request_id, po_id: b.id, request_number: d.step, status: d.state, gross_amount: Number(d.asked_full), net_amount: Number(d.asked_net), retainage_amount: d.retention ? 0 : Number(d.held), submitted_at: d.asked_at, acct_decided_at: d.acct_at, paid_at: d.paid_at, check_number: d.check, building: true };
+                p.prs.push(r); S.prs.push(r);
+                if (counted) p.retainageHeld = r2(p.retainageHeld + (d.retention ? -Number(d.full) : Number(d.held)));
+                if (d.retention) S.prl.push({ pay_request_id: r.id, entered_as: "retention", amount: Number(d.full) });
+            });
+            S.pos.push(p);
+        });
     }
 
     function compute() {
@@ -119,29 +144,28 @@
         if (!S) return;
         renderPOs();
         renderPRs();
-        const waiting = S.prs.filter(r => (r.status === "submitted" && can.pm_approve) || (r.status === "pm_approved" && can.acct_approve)).length;
-        const c = $("acctPrCount"); if (c) { c.textContent = waiting; c.hidden = !waiting; }
+        const waiting = S.prs.filter(r => (["submitted", "wrong_amount"].includes(r.status) && can.pm_approve) || (r.status === "pm_approved" && can.acct_approve)).length;
+        const c = $("acctPrCount"); if (c) { c.textContent = waiting; c.dataset.old = waiting; c.hidden = !waiting; }
         const pc = $("acctPoCount"); if (pc) pc.textContent = S.pos.filter(p => !(p.company_id == null && p.title === "Miscellaneous")).length;
         window.dispatchEvent(new CustomEvent("project-po:loaded", { detail: { data: S, can } }));
     }
 
     function renderPOs() {
-        const root = $("poRoot");
+        const root = $("poRoot"), mine = S.pos.filter(p => p.kind !== "building");
         if (openPoId && S.pos.some(p => p.id === openPoId)) { renderPoDetail(root, S.pos.find(p => p.id === openPoId)); return; }
         openPoId = null;
-        const counts = { all: S.pos.length, active: 0, sov_sent: 0, draft_sov: 0, closed: 0 };
-        S.pos.forEach(p => { if (counts[p.status] != null) counts[p.status]++; });
+        const counts = { all: mine.length, active: 0, sov_sent: 0, draft_sov: 0, closed: 0 };
+        mine.forEach(p => { if (counts[p.status] != null) counts[p.status]++; });
         const words = poQuery.toLowerCase().split(/\s+/).filter(Boolean);
-        const rows = S.pos.filter(p => (poFilter === "all" || p.status === poFilter) &&
+        const rows = mine.filter(p => (poFilter === "all" || p.status === poFilter) &&
             words.every(w => [p.po_number, p.vendor_name, p.title, ...p.lines.map(l => l.cost_code)].join(" ").toLowerCase().includes(w)));
-        const committed = S.pos.filter(p => p.status !== "void").reduce((s, p) => s + p.current, 0);
+        const committed = mine.filter(p => p.status !== "void").reduce((s, p) => s + p.current, 0);
         const filters = [["all", "All"], ["active", "Billing"], ["sov_sent", "SOV with vendor"], ["draft_sov", "Draft SOV"], ["closed", "Closed"]];
         root.innerHTML = `
             <div class="po-head">
-                <p class="dr-muted">${money(committed)} committed on ${S.pos.length} purchase order${S.pos.length === 1 ? "" : "s"}</p>
+                <p class="dr-muted">${money(committed)} on ${mine.length} schedule${mine.length === 1 ? "" : "s"} of values and other PO${mine.length === 1 ? "" : "s"}</p>
                 ${can.manage ? `<div class="po-new-wrap">
-                    <button type="button" class="auth-button" data-po="new-award">+ PO from awarded bid</button>
-                    <button type="button" class="auth-button auth-button--secondary" data-po="new-manual">+ Manual PO</button>
+                    <button type="button" class="auth-button auth-button--secondary" data-po="new-manual">PO with no contract</button>
                     <button type="button" class="dr-linkbtn" data-po="templates">Templates</button>
                 </div>` : ""}
             </div>
@@ -166,7 +190,7 @@
                         <td>${tag(PO_STATUS[p.status] || [p.status, ""])}</td>
                     </tr>`;
                 }).join("")}</tbody></table></div>`
-                : `<p class="pov-empty">${S.pos.length ? "No purchase orders match." : "No purchase orders yet. Make one from an awarded bid, or a manual PO for an order with no contract."}</p>`}`;
+                : `<p class="pov-empty">${mine.length ? "Nothing matches." : "Nothing here yet."}</p>`}`;
         const s = $("poSearch");
         if (s) s.addEventListener("input", e => { poQuery = e.target.value; const pos = e.target.selectionStart; renderPOs(); const n = $("poSearch"); n.focus(); n.setSelectionRange(pos, pos); });
     }
@@ -349,7 +373,7 @@
             const won = new Set((bidLines.data || []).filter(l => l.winner_invite_id === invite.id).map(l => key(l.area_id, l.cost_code)));
             const reduction = new Map((bidLines.data || []).map(l => [key(l.area_id, l.cost_code), Number(l.reduction) || 0]));
             const price = new Map((prices.data || []).map(p => [key(p.area_id, p.cost_code), Number(p.amount) || 0]));
-            const order = { building: 0, site_work: 1, hardscape: 2, amenities: 3 };
+            const order = { building: 0, site_work: 1, hardscape: 2, amenities: 3, general: 4 };
             const areaList = (areas.data || []).filter(a => a.enabled !== false).sort((a, b) => (order[a.kind] - order[b.kind]) || (a.sort_order - b.sort_order));
             const codeList = (codeRows.data || []).sort((a, b) => a.sort_order - b.sort_order);
             let n = 0;
@@ -770,13 +794,15 @@
         if (!root) return;
         if (openPrId && S.prs.some(r => r.id === openPrId)) { renderPrDetail(root, S.prs.find(r => r.id === openPrId)); return; }
         openPrId = null;
+        const mine = S.prs.filter(r => !r.building);
+        root.hidden = !mine.length;
         const poById = new Map(S.pos.map(p => [p.id, p]));
         const open = ["submitted", "pm_approved"], filters = [["open", "Needs review"], ["approved", "Approved"], ["paid", "Paid"], ["rejected", "Sent back"], ["all", "All"]];
         const match = r => prFilter === "all" || (prFilter === "open" ? open.includes(r.status) : r.status === prFilter);
-        const rows = S.prs.filter(match);
+        const rows = mine.filter(match);
         root.innerHTML = `
             <div class="acct-toolbar"><div class="acct-filter" role="group" aria-label="Filter pay requests">
-                ${filters.map(([k, l]) => `<button type="button" class="acct-filter-btn${prFilter === k ? " is-on" : ""}" data-po="pr-filter" data-k="${k}">${l} <small>${S.prs.filter(r => k === "all" || (k === "open" ? open.includes(r.status) : r.status === k)).length}</small></button>`).join("")}
+                ${filters.map(([k, l]) => `<button type="button" class="acct-filter-btn${prFilter === k ? " is-on" : ""}" data-po="pr-filter" data-k="${k}">${l} <small>${mine.filter(r => k === "all" || (k === "open" ? open.includes(r.status) : r.status === k)).length}</small></button>`).join("")}
             </div></div>
             ${rows.length ? `<div class="acct-table-wrap"><table class="acct-table">
                 <thead><tr><th>Pay request</th><th>Vendor</th><th>Submitted</th><th class="acct-num">Billed</th><th class="acct-num">Amount due</th><th>Status</th></tr></thead>
@@ -785,7 +811,7 @@
                     <td>${esc(p.vendor_name || "")}</td><td class="dr-muted">${niceDate(r.submitted_at, true)}</td>
                     <td class="acct-num">${money(r.gross_amount)}</td><td class="acct-num"><strong>${money(r.net_amount)}</strong></td>
                     <td>${tag(PR_STATUS[r.status] || [r.status, ""])}</td></tr>`; }).join("")}</tbody></table></div>`
-                : `<p class="pov-empty">${S.prs.length ? "Nothing here." : "No pay requests yet. Vendors submit them in the vendor portal against their POs."}</p>`}`;
+                : `<p class="pov-empty">${mine.length ? "Nothing here." : "No pay requests yet. Vendors submit them in the vendor portal against their POs."}</p>`}`;
     }
 
     function renderPrDetail(root, r) {
@@ -997,7 +1023,7 @@
         }
     }
 
-    window.ProjectPO = { reload: () => project && reload(), data: () => S, access: () => can };
+    window.ProjectPO = { reload: () => project && reload(), data: () => S, access: () => can, open: id => { openPoId = id; renderPOs(); }, edit: id => openLineEditor(S.pos.find(p => p.id === id)), send: id => sendPo(S.pos.find(p => p.id === id)) };
     window.addEventListener("project-shell:ready", e => { const p = e.detail && e.detail.project; if (p) init(p); });
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
     else wire();

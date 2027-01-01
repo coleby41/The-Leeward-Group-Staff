@@ -1,8 +1,8 @@
 (function () {
     "use strict";
 
-    // Off until the new bid sheet is live: today's Bids and Budget pages would count both sides.
-    const ASK_FOR_BOTH = false;
+    // "Ask for both": priced turn-key and labor + material, compared on the bid sheet. The budget counts one.
+    const ASK_FOR_BOTH = true;
 
     const $ = id => document.getElementById(id);
     const R = window.CostCodeRules;

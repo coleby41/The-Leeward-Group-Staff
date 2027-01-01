@@ -118,10 +118,10 @@
     const pkgInvites = pkg => invites.filter(i => i.package_id === pkg.id);
     // What a vendor prices for this code: each building type, one site section, or (empty) one total for the whole job.
     function pricedAreas(code) {
-        const all = shownAreas(), part = partBy.get(code);
+        const every = shownAreas(), all = every.filter(a => a.kind !== "general"), part = partBy.get(code);
         if (!part) return all;
         if (part === "building") { const b = all.filter(a => a.kind === "building"); return b.length ? b : all; }
-        if (part === "general") return [];
+        if (part === "general") return every.filter(a => a.kind === "general");
         const mine = all.filter(a => a.kind === part);
         return mine.length || setupType ? mine : all;
     }
@@ -176,7 +176,7 @@
             for (const r of [codeRes, areaRes, lineRes, pkgRes]) if (r.error) throw r.error;
             codes = codeRes.data || [];
             codeMap = new Map(codes.map(c => [c.code, c]));
-            const order = { building: 0, site_work: 1, hardscape: 2, amenities: 3 };
+            const order = { building: 0, site_work: 1, hardscape: 2, amenities: 3, general: 4 };
             areas = (areaRes.data || []).slice().sort((a, b) => (order[a.kind] - order[b.kind]) || (a.sort_order - b.sort_order) || String(a.created_at).localeCompare(String(b.created_at)));
             lines = lineRes.data || [];
             packages = pkgRes.data || [];
@@ -292,8 +292,15 @@
         openPkgId = params.get("package");
         const pkg = openPkgId ? packages.find(p => p.id === openPkgId && p.status !== "draft") : null;
         const setup = !pkg && canSend && needsSetup();
-        const sheet = !pkg && canSend && !setup;
-        $("bdListView").classList.toggle("hidden", !!pkg || sheet || setup);
+        let sheet = !pkg && canSend && !setup;
+        const live = packages.some(p => p.status !== "draft");
+        // Once invites are out, the bid sheet comes first. Invites is one tab over.
+        const results = !pkg && !setup && !reviewing && live && !!window.BidSheet && (!canSend || params.get("view") !== "invites");
+        if (results) sheet = false;
+        $("bdTabs").hidden = !(live && !pkg && !setup && !reviewing && canSend);
+        document.querySelectorAll("#bdTabs [data-bd-tab]").forEach(b => b.setAttribute("aria-selected", String((b.dataset.bdTab === "sheet") === results)));
+        $("bdResultsView").classList.toggle("hidden", !results);
+        $("bdListView").classList.toggle("hidden", !!pkg || sheet || setup || results);
         $("bdPackageView").classList.toggle("hidden", !pkg);
         if (!sheet) reviewing = false;
         $("bdSheetView").classList.toggle("hidden", !sheet || reviewing);
@@ -301,9 +308,45 @@
         $("bdSetupView").classList.toggle("hidden", !setup);
         $("bdCards").classList.toggle("hidden", !!pkg || setup || reviewing);
         if (pkg) renderPackage(pkg);
+        else if (results) renderResults();
         else if (setup) renderSetupSteps();
         else if (sheet) { if (reviewing) renderReview(); else renderSheet(); }
         else renderList();
+    }
+
+    /* ---------- the bid sheet (js/bid-sheet.js) ---------- */
+    function renderResults() {
+        mountCards();
+        const params = new URLSearchParams(window.location.search), code = params.get("code"), todo = params.get("do");
+        if (code || todo) { params.delete("code"); params.delete("do"); history.replaceState(null, "", `${window.location.pathname}?${params}`); }
+        if (code && todo === "bid" && !packageForCode(code) && canSend) { goInvites(code); return; }
+        window.BidSheet.render($("bsRoot"), {
+            project, canManage, canSend, can: { accept: can("bids.accept"), own: can("bids.own_number"), back: can("bids.send_back") }, areas: shownAreas(), lines, packages, invites, prices, files, codeLabel, codeSort, visibleCodes, budgetAreas, status: STATUS,
+            included: c => !setupType || partBy.has(c), call: callBidFunction, openFile, toast, load, goInvites, addBid: bidByHand,
+            names: l => (l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] || ""),
+            saveOurs: (c, areaId, v) => saveSheetBudget(c, areaId, v === null ? "" : String(v)),
+            vendorCounts: async () => { const v = await loadVendorData(), m = new Map(), tag = new Map(codes.filter(c => c.vendor_tag_id).map(c => [String(c.vendor_tag_id), c.code])); v.companyTags.forEach(t => { const c = tag.get(String(t.tag_id)); if (c) m.set(c, (m.get(c) || 0) + 1); }); return m; },
+        }, { code }).then(() => { if (code && todo === "have") bidByHand(code); });
+    }
+    function goInvites(code) {
+        const params = new URLSearchParams(window.location.search);
+        params.set("view", "invites"); params.delete("package");
+        history.pushState(null, "", `${window.location.pathname}?${params}`);
+        $("bdSheetSearch").value = code || "";
+        render(); window.scrollTo(0, 0);
+    }
+    // A bid that came in by email or phone. Codes that never went out get a bid invite first, with nobody emailed.
+    async function bidByHand(code) {
+        let pkg = packageForCode(code);
+        if (!pkg) {
+            const { data, error } = await client().from("bid_packages").insert({
+                project_id: project.id, name: `${code} ${codeLabel(code)}`, due_at: new Date().toISOString(), contact_name: staffName(), contact_email: (profile() || {}).email || "",
+                cost_codes: [code], area_ids: pricedAreas(code).map(a => a.id), status: "open", remind_no_response: false, remind_before_due: false, created_by_name: staffName(),
+            }).select("*").single();
+            if (error) { toast(`Couldn't add the bid: ${error.message}`, "error"); return; }
+            pkg = data; packages.unshift(pkg);
+        }
+        openAddBid(pkg);
     }
 
     function renderList() {
@@ -385,7 +428,7 @@
         $("bdPkgKicker").textContent = `${t.bids} of ${t.invited} bids in${pkg.due_at ? ` · due ${dateTime(pkg.due_at)}` : ""}${hasLines(pkg) ? " · prices are per building" : ""}`;
         $("bdPkgTitle").textContent = pkg.name;
         $("bdAddBidBtn").classList.toggle("hidden", !(canManage && open));
-        $("bdAwardBtn").classList.toggle("hidden", !(canManage && open && t.bids));
+        $("bdAwardBtn").classList.toggle("hidden", !(canManage && open && t.bids && can("bids.accept")));
         $("bdRemindBtn").classList.toggle("hidden", !(canManage && open && t.waiting));
         $("bdRemindBtn").textContent = `Remind waiting (${t.waiting})`;
         const plans = pkgFiles.get(pkg.id) || [];
@@ -509,7 +552,7 @@
         }).join("");
         const d = budget ? total - budget : null;
         $("bdPicksBody").innerHTML = `${items}<div class="bl-stat"><span>${open ? "Your picks total" : "Awarded total"}</span><strong>${esc(money(total))}${d !== null ? ` <small class="${d > 0 ? "bl-over" : ""}">${esc(d > 0 ? `${money(d)} over budget` : `${money(Math.abs(d))} under budget`)}</small>` : ""}</strong></div>`;
-        $("bdPicksAwardBtn").classList.toggle("hidden", !(open && canManage));
+        $("bdPicksAwardBtn").classList.toggle("hidden", !(open && canManage && can("bids.accept")));
         $("bdPkgNote").classList.toggle("hidden", !(open && canManage));
     }
 
@@ -716,8 +759,8 @@
     }
 
     let bidPkg = null;
-    async function openAddBid() {
-        const pkg = packages.find(p => p.id === openPkgId);
+    async function openAddBid(given) {
+        const pkg = given && given.id ? given : packages.find(p => p.id === openPkgId);
         if (!pkg || !canManage) return;
         bidPkg = pkg;
         $("bdBidSubtitle").textContent = pkg.name;
@@ -792,7 +835,7 @@
             } else {
                 const inv = invites.find(i => i.id === inviteId);
                 const { error } = await client().from("bid_invites").update({
-                    status: "bid_received", bid_source: inv && inv.bid_source ? inv.bid_source : "staff", decline_reason: null, decline_note: null,
+                    status: "bid_received", bid_source: inv && inv.bid_source ? inv.bid_source : "staff", decline_reason: null, decline_note: null, ...(inv && inv.sent_back_at ? { sent_back_at: null } : {}),
                     bid_received_on: now.slice(0, 10), logged_by_name: staffName(), logged_at: now, ...(total ? { bid_amount: total } : {}),
                 }).eq("id", inviteId);
                 if (error) throw error;
@@ -1476,7 +1519,7 @@
         const budget = shownAreas().length
             ? `<div class="bd-sheet-budgets">${budgetAreas(code).map(a => {
                 const b = budgetFor(a.id, code);
-                return `<label class="bd-sheet-budget" title="${esc(a.name)}${isSection(a) ? " (whole site)" : " (per building)"}"><span>${esc(a.name)}${isSection(a) ? "" : ` <em>/bldg</em>`}</span><span class="bid-money-input"><span>$</span><input type="text" inputmode="decimal" data-sheet-budget="${esc(code)}" data-area="${esc(a.id)}" value="${esc(b == null ? "" : plainAmount(b))}" placeholder="0" ${hidden || !canManage ? "disabled" : ""}></span></label>`;
+                return `<label class="bd-sheet-budget" title="${esc(a.name)}${isSection(a) ? " (whole site)" : " (per building)"}"><span>${esc(a.name)}${isSection(a) ? "" : ` <em>/bldg</em>`}</span><span class="bid-money-input"><span>$</span><input type="text" inputmode="decimal" data-sheet-budget="${esc(code)}" data-area="${esc(a.id)}" value="${esc(b == null ? "" : plainAmount(b))}" placeholder="0" ${hidden || !can("bids.own_number") ? "disabled" : ""}></span></label>`;
             }).join("")}</div>`
             : `<span class="bl-soft bl-small">Set up buildings</span>`;
 
@@ -1878,7 +1921,12 @@
             const hide = e.target.closest("[data-sheet-hide]");
             if (hide) { sheetToggleHidden(hide.dataset.sheetHide); return; }
             const open = e.target.closest("[data-sheet-open]");
-            if (open) { go(open.dataset.sheetOpen); return; }
+            if (open) {
+                const one = packages.find(p => p.id === open.dataset.sheetOpen), code = one && (one.cost_codes || []).length === 1 ? one.cost_codes[0] : null;
+                if (!code || !window.BidSheet) { go(open.dataset.sheetOpen); return; }
+                const params = new URLSearchParams(window.location.search); params.delete("view"); params.set("code", code);
+                history.pushState(null, "", `${window.location.pathname}?${params}`); render(); return;
+            }
             const det = e.target.closest("[data-sheet-details]");
             if (det) { const c = det.dataset.sheetDetails; if (sheet.open.has(c)) sheet.open.delete(c); else sheet.open.add(c); renderSheet(); return; }
             const x = e.target.closest("[data-sheet-unextra]");
@@ -2049,7 +2097,13 @@
             const ids = pkg ? pkgInvites(pkg).filter(i => WAITING.includes(i.status)).map(i => i.id) : [];
             if (ids.length) remind(ids, `${ids.length} vendor${ids.length === 1 ? "" : "s"}`);
         });
-        $("bdAddBidBtn").addEventListener("click", openAddBid);
+        $("bdAddBidBtn").addEventListener("click", () => openAddBid());
+        $("bdTabs").addEventListener("click", e => {
+            const b = e.target.closest("[data-bd-tab]"); if (!b) return;
+            const params = new URLSearchParams(window.location.search);
+            if (b.dataset.bdTab === "invites") params.set("view", "invites"); else params.delete("view");
+            history.pushState(null, "", `${window.location.pathname}?${params}`); render();
+        });
         $("bdBidVendor").addEventListener("change", renderBidLines);
         $("bdBidForm").addEventListener("submit", saveBid);
         $("bdBidCancelBtn").addEventListener("click", () => closeOverlay("bdBidOverlay"));

@@ -15,6 +15,8 @@
     <title>Bids | The Leeward Group</title>
 
     <link rel="stylesheet" href="/css/styles.css">
+    <link rel="stylesheet" href="/css/cost-codes.css">
+    <link rel="stylesheet" href="/css/project-money.css">
     <script src="/js/splash.js"></script>
     <link rel="icon" type="image/png" href="/assets/logos/leewaed-logo.png">
     <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
@@ -151,6 +153,15 @@
     <div id="bdPageMessage" class="workbook-page-message" style="display:none;"></div>
     <div class="workbook-loading" id="bdLoading"><p>Loading bids…</p></div>
     <div class="workbook-empty" id="bdNoAccess" style="display:none;"><p>You don't have access to Bids. Ask IT to turn on <strong>Manage Bid Invites</strong> or <strong>Send Bid Invites</strong> for your workgroup.</p></div>
+
+    <div class="pm-tabs" id="bdTabs" role="tablist" aria-label="Bids" hidden>
+        <button type="button" role="tab" class="pm-tab" data-bd-tab="sheet" aria-selected="true">Bid sheet</button>
+        <button type="button" role="tab" class="pm-tab" data-bd-tab="invites" aria-selected="false">Invites</button>
+    </div>
+    <div id="bdResultsView" class="hidden">
+        <div class="hm-head"><div><h1 class="hm-greeting">Bid sheet</h1></div></div>
+        <div class="cc-main" id="bsRoot"><p class="cc-soft">Loading the bids</p></div>
+    </div>
 
     <div id="bdListView">
         <div class="hm-head">
@@ -535,6 +546,7 @@
 <script src="/js/coi-coverage.js"></script>
 <script src="/js/vendor-paperwork.js"></script>
 <script src="/js/help-buddies.js"></script>
+<script src="/js/bid-sheet.js"></script>
 <script src="/js/project-bids.js"></script>
 <script>
 document.addEventListener("click", function (e) { var b = e.target.closest("[data-close]"); if (!b) return; document.getElementById(b.dataset.close).classList.add("hidden"); if (!document.querySelector(".popup-overlay:not(.hidden)")) document.body.classList.remove("popup-active"); });

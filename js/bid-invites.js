@@ -122,7 +122,7 @@
         if (!project) { renderAreas(); return; }
         const { data, error } = await client().from("bid_areas").select("id, kind, name, building_count, enabled, sort_order, created_at").eq("project_id", project.id);
         if (String($("bidProjectSelect").value) !== String(project.id)) return;
-        const order = { building: 0, site_work: 1, hardscape: 2, amenities: 3 };
+        const order = { building: 0, site_work: 1, hardscape: 2, amenities: 3, general: 4 };
         projectAreas = error ? [] : (data || []).filter(a => a.enabled !== false)
             .sort((a, b) => (order[a.kind] - order[b.kind]) || (a.sort_order - b.sort_order) || String(a.created_at).localeCompare(String(b.created_at)));
         pickedAreas = new Set([...pickedAreas].filter(id => projectAreas.some(a => a.id === id)));
