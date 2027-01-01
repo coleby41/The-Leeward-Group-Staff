@@ -1,0 +1,197 @@
+(function () {
+    "use strict";
+
+    const $ = id => document.getElementById(id);
+    const R = window.CostCodeRules;
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const can = k => !!(window.Permissions && window.Permissions.hasPermission(`cost_codes.${k}`));
+    const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+    let cat = null, filter = "all", open = new Set(), draft = null, saved = "", usedToken = 0;
+
+    const FILTERS = [
+        ["all", "All", c => !off(c)],
+        ["every", "Every job", c => !off(c) && c.rule && c.rule.all_types && !c.rule.answer_id && !c.rule.is_misc],
+        ["none", "Not linked", c => !off(c) && !R.linked(c.rule)],
+        ["twice", "Used twice", c => c.twice],
+        ["misc", "Miscellaneous", c => !off(c) && c.rule && c.rule.is_misc],
+        ["off", "Turned off", c => off(c)],
+    ];
+    function off(c) { return !!(c.rule && c.rule.turned_off); }
+
+    function blank() { return { id: null, code: "", name: "", all: false, types: [], q: "", a: "", na: "", part: "building", misc: false, off: false }; }
+    function toDraft(c) {
+        const r = c.rule || {}, ans = cat.answers.find(a => a.id === r.answer_id);
+        return { id: c.id, code: c.code, name: c.name, all: !!r.all_types, types: [...(r.building_types || [])], q: ans ? ans.question_key : "", a: ans ? ans.id : "", na: "", part: r.part || "building", misc: !!r.is_misc, off: !!r.turned_off };
+    }
+    const dirty = () => !!draft && JSON.stringify(draft) !== saved;
+    function setDraft(d) { draft = d; saved = JSON.stringify(d); }
+    const leaveOk = () => !dirty() || confirm("You have changes that aren't saved. Leave them?");
+
+    function draftRule() {
+        return { is_misc: draft.misc, turned_off: draft.off, all_types: draft.all, building_types: draft.types, answer_id: draft.a === "+" ? "new" : draft.a };
+    }
+    function when() {
+        const extra = draft.a === "+" ? [{ id: "new", label: draft.na.trim() || "…" }] : [];
+        return R.describe(draftRule(), { ...cat, answers: [...cat.answers, ...extra] });
+    }
+
+    function paintRows(table, html) { table.querySelectorAll("tbody").forEach(b => b.remove()); table.insertAdjacentHTML("beforeend", html); }
+
+    function renderList() {
+        $("ccFilters").innerHTML = FILTERS.map(([k, l, f]) => [k, l, cat.codes.filter(f).length]).filter(([k, , n]) => k !== "twice" || n)
+            .map(([k, l, n]) => `<button type="button" class="cc-pill" data-filter="${k}" aria-pressed="${filter === k}">${l} ${n}</button>`).join("");
+        const find = $("ccSearch").value.trim().toLowerCase(), type = $("ccType").value;
+        const rows = cat.codes.filter(FILTERS.find(f => f[0] === filter)[2])
+            .filter(c => !type || (c.rule && (c.rule.all_types || c.rule.building_types.includes(type))))
+            .filter(c => !find || `${c.code} ${c.name}`.toLowerCase().includes(find));
+        const showAll = !!find || !!type || filter !== "all";
+        const divs = [...new Set(rows.map(c => R.divisionOf(c.code)))];
+        paintRows($("ccRows"), divs.map(d => {
+            const list = rows.filter(c => R.divisionOf(c.code) === d), on = showAll || open.has(d);
+            return `<tbody><tr class="cc-div"><th scope="rowgroup" colspan="3">${esc(R.DIVISIONS[d] || "Other")} <span>${plural(list.length, "code")}</span></th><td><button type="button" class="cc-link" data-div="${d}" aria-expanded="${on}" ${showAll ? "hidden" : ""}>${on ? "Hide" : "Show"}<span class="cc-sr"> ${esc(R.DIVISIONS[d] || "Other")}</span></button></td></tr>${on ? list.map(c => `
+                <tr class="${draft && draft.id === c.id ? "is-on" : ""}"><td><b>${esc(c.code)}</b></td><td>${esc(c.name)}</td>
+                <td class="${c.twice || !R.linked(c.rule) ? "cc-bad" : ""}">${c.twice ? "This number is used twice" : esc(R.describe(c.rule, cat))}</td>
+                <td><button type="button" class="cc-link" data-edit="${c.id}">${can("edit") || can("link") || can("turn_off") ? "Edit" : "View"}<span class="cc-sr"> ${esc(c.name)}</span></button></td></tr>`).join("") : ""}</tbody>`;
+        }).join(""));
+        $("ccNone").hidden = rows.length > 0;
+    }
+
+    function renderPanel() {
+        const p = $("ccPanel");
+        if (!draft) { p.innerHTML = `<h2>Pick a cost code</h2><p class="cc-soft">Choose one from the list to see what it's linked to.</p>`; return; }
+        const d = draft, isNew = !d.id, name = isNew || can("edit"), link = isNew || can("link"), dis = ok => (ok ? "" : "disabled");
+        const c = cat.codes.find(x => x.id === d.id);
+        const qs = cat.questions.map(q => `<option value="${q.key}" ${d.q === q.key ? "selected" : ""}>${esc(q.label)}</option>`).join("");
+        const as = cat.answers.filter(a => a.question_key === d.q).map(a => `<option value="${a.id}" ${d.a === a.id ? "selected" : ""}>${esc(a.label)}</option>`).join("");
+        const qRow = cat.questions.find(q => q.key === d.q);
+        p.innerHTML = `
+            <h2>${isNew ? "Add a cost code" : name || link ? "Edit cost code" : "Cost code"}</h2>
+            <div class="cc-two">
+                <label class="cc-field">Number<input type="text" id="ccCode" inputmode="numeric" maxlength="5" value="${esc(d.code)}" ${dis(name)}></label>
+                <label class="cc-field">Name<input type="text" id="ccName" maxlength="80" value="${esc(d.name)}" ${dis(name)}></label>
+            </div>
+            ${d.misc ? "" : `
+            <fieldset class="cc-types" ${dis(link)}><legend>Which building types use it?</legend>
+                ${cat.types.map(t => `<label class="cc-check"><input type="checkbox" data-type="${t.id}" ${d.all || d.types.includes(t.id) ? "checked" : ""}>${esc(t.name)}</label>`).join("")}
+                <label class="cc-check"><input type="checkbox" id="ccAll" ${d.all ? "checked" : ""}>All of them, it's on every job</label>
+            </fieldset>
+            <label class="cc-field">Does a question bring it in?<select id="ccQ" ${dis(link)}><option value="">No, the building type is enough</option>${qs}</select></label>
+            ${d.q ? `<label class="cc-field">Which answer?<select id="ccA" ${dis(link)}><option value="">Pick an answer</option>${as}${qRow && qRow.kind === "many" ? `<option value="+" ${d.a === "+" ? "selected" : ""}>Add a new answer</option>` : ""}</select></label>` : ""}
+            ${d.a === "+" ? `<label class="cc-field">New answer<input type="text" id="ccNa" maxlength="60" value="${esc(d.na)}" placeholder="Playground"></label>` : ""}
+            <label class="cc-field">Where does the cost go?<select id="ccPart" ${dis(link)}>${R.PARTS.map(([k, l]) => `<option value="${k}" ${d.part === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`}
+            <label class="cc-check"><input type="checkbox" id="ccMisc" ${d.misc ? "checked" : ""} ${dis(link)}>This is a Miscellaneous code</label>
+            <div class="cc-facts"><h3>Where it's linked</h3>
+                <p><span>Comes in when</span><b id="ccWhen"></b></p>
+                <p><span>Vendors with this tag</span><b>${c && c.vendors ? plural(c.vendors, "vendor") : "No vendors yet"}</b></p>
+                <p><span>Projects using it</span><b id="ccUsed">${isNew ? "None yet" : "Checking…"}</b></p>
+            </div>
+            <p class="cc-msg" id="ccMsg" role="status"></p>
+            ${name || link ? `<button type="button" class="auth-button cc-save" id="ccSave">Save</button>` : ""}
+            ${!isNew && can("turn_off") ? `<button type="button" class="cc-link" id="ccOff">${d.off ? "Turn it back on" : "Turn off this code"}</button>` : ""}`;
+        paintWhen();
+    }
+    function paintWhen() { const el = $("ccWhen"); if (el) { el.textContent = when(); el.className = R.linked(draftRule()) ? "" : "cc-bad"; } }
+    function msg(text, bad) { const el = $("ccMsg"); if (el) { el.textContent = text; el.className = `cc-msg ${bad ? "cc-bad" : "cc-good"}`; } }
+
+    async function paintUsed() {
+        const token = ++usedToken, c = cat.codes.find(x => x.id === (draft && draft.id));
+        if (!c) return;
+        const { data, error } = await window.supabaseClient.rpc("cost_code_projects", { p_code: c.code });
+        if (token !== usedToken || !$("ccUsed")) return;
+        $("ccUsed").textContent = error ? "Couldn't check" : !data.length ? "None yet" : data.length > 3 ? `${data.slice(0, 3).map(p => p.project_name).join(", ")} and ${data.length - 3} more` : data.map(p => p.project_name).join(", ");
+    }
+
+    function pick(d) { setDraft(d); renderPanel(); renderList(); paintUsed(); if (window.matchMedia("(max-width: 900px)").matches) $("ccPanel").scrollIntoView({ block: "start" }); }
+
+    async function save() {
+        const d = draft, code = d.code.trim(), name = d.name.trim();
+        if (!/^\d{4,5}$/.test(code)) return msg("Enter a 4 or 5 digit number.", true);
+        const old = cat.codes.find(c => c.id === d.id), twin = cat.codes.find(c => c.code === code && c.id !== d.id);
+        if (twin && (!old || old.code !== code)) return msg(`${code} is already ${twin.name}. Pick another number.`, true);
+        if (!name) return msg("Enter a name.", true);
+        if (!d.misc && d.q && !d.a) return msg("Pick the answer that brings it in.", true);
+        if (!d.misc && d.a === "+" && !d.na.trim()) return msg("Type the new answer.", true);
+        $("ccSave").disabled = true;
+        msg("Saving…");
+        const { data, error } = await window.supabaseClient.rpc("cost_code_save", {
+            p_tag: d.id, p_code: code, p_name: name, p_all_types: d.all, p_types: d.types, p_question: d.q || null,
+            p_answer: d.a && d.a !== "+" ? d.a : null, p_new_answer: d.a === "+" ? d.na.trim() : null, p_part: d.part, p_misc: d.misc,
+        });
+        if (error) { if ($("ccSave")) $("ccSave").disabled = false; return msg(error.message || "Couldn't save. Try again.", true); }
+        await reload(data);
+        const now = cat.codes.find(c => c.id === data);
+        msg(now && R.linked(now.rule) ? "Saved. The next new project will use it." : "Saved, but it isn't linked, so it won't show up on a job.");
+    }
+
+    async function turnOff() {
+        const next = !draft.off;
+        if (!leaveOk()) return;
+        $("ccOff").disabled = true;
+        const { error } = await window.supabaseClient.rpc("cost_code_turn_off", { p_tag: draft.id, p_off: next });
+        if (error) { $("ccOff").disabled = false; return msg(error.message || "Couldn't save. Try again.", true); }
+        await reload(draft.id);
+        msg(next ? "Turned off. New projects won't get it, and old projects keep it." : "Back on.");
+    }
+
+    async function reload(id) {
+        cat = await R.load();
+        const c = cat.codes.find(x => x.id === id);
+        if (c) { open.add(R.divisionOf(c.code)); pick(toDraft(c)); } else renderList();
+    }
+
+    function wire() {
+        $("ccFilters").addEventListener("click", e => { const b = e.target.closest("[data-filter]"); if (b) { filter = b.dataset.filter; renderList(); } });
+        $("ccSearch").addEventListener("input", renderList);
+        $("ccType").addEventListener("change", renderList);
+        $("ccRows").addEventListener("click", e => {
+            const v = e.target.closest("[data-div]"), b = e.target.closest("[data-edit]");
+            if (v) { const d = Number(v.dataset.div); if (open.has(d)) open.delete(d); else open.add(d); renderList(); const n = $("ccRows").querySelector(`[data-div="${d}"]`); if (n) n.focus(); }
+            if (b && leaveOk()) pick(toDraft(cat.codes.find(c => c.id === b.dataset.edit)));
+        });
+        $("ccAdd").addEventListener("click", () => { if (leaveOk()) { pick(blank()); $("ccCode").focus(); } });
+        const p = $("ccPanel");
+        p.addEventListener("input", e => {
+            if (e.target.id === "ccCode") draft.code = e.target.value;
+            if (e.target.id === "ccName") draft.name = e.target.value;
+            if (e.target.id === "ccNa") { draft.na = e.target.value; paintWhen(); }
+        });
+        p.addEventListener("change", e => {
+            const t = e.target;
+            if (t.dataset.type) {
+                const now = new Set(draft.all ? cat.types.map(x => x.id) : draft.types);
+                if (t.checked) now.add(t.dataset.type); else now.delete(t.dataset.type);
+                draft.all = false; draft.types = [...now];
+                $("ccAll").checked = false; paintWhen(); return;
+            }
+            if (t.id === "ccAll") { draft.all = t.checked; draft.types = []; p.querySelectorAll("[data-type]").forEach(x => { x.checked = t.checked; }); paintWhen(); return; }
+            if (t.id === "ccPart") { draft.part = t.value; return; }
+            if (t.id === "ccQ") { draft.q = t.value; draft.a = ""; draft.na = ""; }
+            else if (t.id === "ccA") draft.a = t.value;
+            else if (t.id === "ccMisc") draft.misc = t.checked;
+            else return;
+            const id = t.id; renderPanel(); paintUsed(); if ($(id)) $(id).focus();
+        });
+        p.addEventListener("click", e => { if (e.target.id === "ccSave") save(); if (e.target.id === "ccOff") turnOff(); });
+        window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
+    }
+
+    async function start(tries) {
+        if ((!window.supabaseClient || !window.Permissions || !window.currentSupabaseProfile) && tries < 40) return setTimeout(() => start(tries + 1), 150);
+        await window.Permissions.initPermissions();
+        if (!can("view")) return;
+        $("ccAdd").hidden = !can("add");
+        try { cat = await R.load(); }
+        catch (err) {
+            console.error("Cost codes:", err);
+            $("ccLoading").textContent = R.missingTables(err) ? "The Cost Codes page isn't set up yet. Run SQL FILES/supabase-cost-codes-and-project-setup.sql in Supabase, then reload." : "Couldn't load the cost codes. Check your connection and reload.";
+            $("ccLoading").classList.add("cc-bad");
+            $("ccAdd").hidden = true;
+            return;
+        }
+        $("ccType").insertAdjacentHTML("beforeend", cat.types.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join(""));
+        $("ccLoading").hidden = true; $("ccBody").hidden = false;
+        wire(); renderPanel(); renderList();
+    }
+    start(0);
+})();

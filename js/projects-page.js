@@ -980,7 +980,11 @@ async function wizardSaveAndFinishLater() {
 }
 
 async function finishProjectWizard() {
-    await saveProjectFromWizard(projectWizardState.id ? "Project updated." : "Project created.");
+    const isNew = !projectWizardState.id;
+    const savedId = await saveProjectFromWizard(isNew ? "Project created." : "Project updated.");
+    if (!isNew || !savedId) return;
+    const { error } = await window.supabaseClient.from("project_setups").select("project_id").limit(1);
+    if (!error) window.location.href = `/pages/project-setup.html?id=${encodeURIComponent(savedId)}`;
 }
 
 async function uploadProjectFile(projectId, file, existingValue, options = {}) {
@@ -1067,6 +1071,7 @@ async function saveProjectFromWizard(successMessage) {
         closeProjectWizard();
         setProjectPageMessage(successMessage, "success");
         await loadProjects();
+        return savedId;
 
     } catch (error) {
         console.error("Failed to save project:", error);

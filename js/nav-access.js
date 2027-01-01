@@ -12,6 +12,7 @@ const NAV_ITEMS = [
     { key: "workgroups", selector: 'a[href="/pages/workgroups.html"]', permission: "general.manage_workgroups", pageLabel: "Workgroups" },
     { key: "vendor_settings", selector: 'a[href="/pages/vendor-settings.html"]', permission: "vendors.manage_portal_settings", pageLabel: "Vendor Settings" },
     { key: "help_builder", selector: 'a[href="/pages/help-center-builder.html"]', permission: "help.manage", pageLabel: "Vendor Help Center" },
+    { key: "cost_codes", selector: 'a[href="/pages/cost-codes.html"]', permission: "cost_codes.view", pageLabel: "Cost Codes" },
     { key: "project_overview", selector: 'a[href="/pages/project-home.html"]', permission: "general.view_project_overview", pageLabel: "Project Overview" },
     { key: "incident_report", selector: 'a[href="/pages/incident-report.html"]', permission: null, pageLabel: "Incident Report" },
     { key: "account_activity", selector: 'a[href="/pages/account-activity.html"]', permission: null, pageLabel: "Account Activity" }
@@ -31,6 +32,7 @@ const PATH_TO_NAV_KEY = {
     "workgroups": "workgroups",
     "vendor-settings": "vendor_settings",
     "help-center-builder": "help_builder",
+    "cost-codes": "cost_codes",
     "project-home": "project_overview",
     "incident-report": "incident_report",
     "account-activity": "account_activity"
@@ -40,7 +42,8 @@ const PAGE_CONTENT_GATES = {
     payroll_tools: { contentId: "payrollToolsContent", restrictedId: "restrictedView" },
     manage_employees: { contentId: "manageEmployeesContent", restrictedId: "restrictedView" },
     vendor_settings: { contentId: "vendorSettingsContent", restrictedId: "restrictedView" },
-    help_builder: { contentId: "helpBuilderContent", restrictedId: "restrictedView" }
+    help_builder: { contentId: "helpBuilderContent", restrictedId: "restrictedView" },
+    cost_codes: { contentId: "costCodesContent", restrictedId: "restrictedView" }
 };
 
 function navAccessCurrentFileName() {
@@ -140,9 +143,23 @@ function ensureCompanyFilesNavLink() {
 }
 ensureCompanyFilesNavLink();
 
+function ensureCostCodesNavLink() {
+    if (document.querySelector('a.nav-item[href="/pages/cost-codes.html"]')) return;
+    const projects = document.querySelector('a.nav-item[href="/pages/project-home.html"]');
+    if (!projects) return;
+    const a = document.createElement("a");
+    a.href = "/pages/cost-codes.html";
+    a.className = "nav-item" + (navAccessCurrentFileName() === "cost-codes" ? " active" : "");
+    a.style.display = "none";
+    a.innerHTML = '<span class="docs-nav-icon"></span><span class="nav-text">Cost Codes</span>';
+    projects.insertAdjacentElement("afterend", a);
+}
+ensureCostCodesNavLink();
+
 async function initNavAccess() {
     if (!window.supabaseClient || !window.Permissions) return;
     ensureCompanyFilesNavLink();
+    ensureCostCodesNavLink();
 
     await window.Permissions.initPermissions();
 
