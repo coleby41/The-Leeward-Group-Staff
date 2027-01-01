@@ -111,3 +111,6 @@
 .ps-rail #psDelete { align-self: flex-start; }
 .ps-float { display: none; }
 @media (max-width: 900px) { .cc-main .ps-float { display: inline-flex; align-items: center; justify-content: center; position: fixed; right: 18px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 40; width: auto; min-width: 96px; min-height: 48px; margin: 0; box-shadow: 0 6px 20px rgba(11, 34, 54, 0.28); } }
+.cc-actions { display: flex; flex-wrap: wrap; gap: 10px; } .cc-actions .auth-button { margin: 0; min-height: 44px; width: auto; }
+.cc-cats { display: flex; flex-direction: column; gap: 8px; } .cc-cats > div { display: grid; grid-template-columns: 26px minmax(0, 1fr) 72px; gap: 10px; align-items: center; font-size: 15px; color: var(--text); }
+.cc-cats span { color: var(--text-soft); font-size: 14px; text-align: right; } .cc-cats .cc-link { text-align: right; } .cc-cats .cc-sr { text-align: left; }

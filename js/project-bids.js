@@ -1409,7 +1409,7 @@
         if ($("bdSheetDivision").options.length <= 1) {
             const divs = [];
             codes.forEach(c => { if (!divs.some(d => d[0] === c.division_code)) divs.push([c.division_code, c.division_name]); });
-            $("bdSheetDivision").innerHTML = `<option value="">All divisions</option>` + divs.map(([dc, dn]) => `<option value="${esc(dc)}">${esc(dc)} · ${esc(dn)}</option>`).join("");
+            $("bdSheetDivision").innerHTML = `<option value="">All categories</option>` + divs.map(([dc, dn]) => `<option value="${esc(dc)}">${esc(dc)} · ${esc(dn)}</option>`).join("");
         }
         const q = $("bdSheetSearch").value.trim().toLowerCase();
         const div = $("bdSheetDivision").value;

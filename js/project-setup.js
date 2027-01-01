@@ -172,9 +172,9 @@
         const f = find.trim().toLowerCase(), rows = (f ? list : tab === "out" ? out : got.filter(x => x.part === tab)).filter(x => !f || `${x.code} ${x.name}`.toLowerCase().includes(f));
         const goes = x => !x.included ? "Not included" : x.part === "building" ? S.buildings.map(b => b.name).join(", ") : R.PARTS.find(p => p[0] === x.part)[1];
         const wide = !f && (tab === "building" || tab === "out");
-        paintRows($("psRows"), [...new Set(rows.map(x => R.divisionOf(x.code)))].map(d => {
-            const r = rows.filter(x => R.divisionOf(x.code) === d), on = !wide || open.has(d);
-            return `<tbody><tr class="cc-div"><th scope="rowgroup" colspan="5">${esc(R.DIVISIONS[d] || "Other")} <span>${plural(r.length, "code")}</span></th><td>${wide ? `<button type="button" class="cc-link" data-div="${d}" aria-expanded="${on}">${on ? "Hide" : "Show"}<span class="cc-sr"> ${esc(R.DIVISIONS[d] || "Other")}</span></button>` : ""}</td></tr>${on ? r.map(x => `
+        paintRows($("psRows"), R.groups(rows, cat).map(({ key: d, name: title, rows: r }) => {
+            const on = !wide || open.has(d);
+            return `<tbody><tr class="cc-div"><th scope="rowgroup" colspan="5">${esc(title)} <span>${plural(r.length, "code")}</span></th><td>${wide ? `<button type="button" class="cc-link" data-div="${d}" aria-expanded="${on}">${on ? "Hide" : "Show"}<span class="cc-sr"> ${esc(title)}</span></button>` : ""}</td></tr>${on ? r.map(x => `
                 <tr><td><b>${esc(x.code)}</b></td><td>${esc(x.name)}</td><td>${esc(goes(x))}</td><td>${esc(x.why)}</td><td class="${x.vendors ? "" : "cc-warn"}">${x.vendors ? plural(x.vendors, "vendor") : "No vendors"}</td>
                 <td>${locked ? "" : `<button type="button" class="cc-link" data-swap="${x.id}">${x.included ? "Remove" : "Add"}<span class="cc-sr"> ${esc(x.name)}</span></button>`}</td></tr>`).join("") : ""}</tbody>`;
         }).join(""));

@@ -23,14 +23,29 @@
         }
     }
 
+    // Categories are a number and a name. A code is in the one that matches its number, unless it was put in another.
+    async function loadCategories() {
+        try { return await all(() => db().from("cost_code_categories").select("number, name").order("number")); }
+        catch (err) { if (/cost_code_categories|schema cache|does not exist/i.test(String(err && err.message))) return null; throw err; }
+    }
+    const categoryNumber = (x, cat) => { const c = x.rule !== undefined ? x : cat.codes.find(t => t.id === x.id); return (c && c.rule && c.rule.category) || divisionOf(x.code); };
+    const categoryName = (n, cat) => (cat.categories ? (cat.categories.find(k => k.number === n) || {}).name : DIVISIONS[n]) || "";
+    // Rows sorted into their categories, in number order. Ones with no category go last, under Other.
+    function groups(rows, cat) {
+        const m = new Map();
+        rows.forEach(x => { const n = categoryNumber(x, cat), name = categoryName(n, cat), key = name ? n : 0; if (!m.has(key)) m.set(key, { key, name: name || "Other", rows: [] }); m.get(key).rows.push(x); });
+        return [...m.values()].sort((a, b) => (a.key || 999) - (b.key || 999));
+    }
+
     async function load() {
-        const [cats, tags, links, rules, questions, answers] = await Promise.all([
+        const [cats, tags, links, rules, questions, answers, categories] = await Promise.all([
             all(() => db().from("vendor_tag_categories").select("id, name").order("id")),
             all(() => db().from("vendor_tags").select("id, name, category_id, created_at").order("id")),
             all(() => db().from("company_tags").select("company_id, tag_id").order("tag_id").order("company_id")),
             all(() => db().from("cost_code_rules").select("*").order("vendor_tag_id")),
             all(() => db().from("new_project_questions").select("*").order("sort_order")),
             all(() => db().from("new_project_answers").select("*").order("sort_order").order("id")),
+            loadCategories(),
         ]);
         const cat = test => (cats.find(c => test(String(c.name || "").trim().toLowerCase())) || {}).id;
         const trade = cat(n => n === "trade"), kind = cat(n => n.startsWith("asset special"));
@@ -45,7 +60,7 @@
         codes.forEach(c => { seen[c.code] = (seen[c.code] || 0) + 1; });
         codes.forEach(c => { c.twice = seen[c.code] > 1; });
         const types = tags.filter(t => t.category_id === kind).map(t => ({ id: t.id, name: t.name })).sort((a, b) => a.name.localeCompare(b.name));
-        return { codes, types, questions, answers };
+        return { codes, types, questions, answers, categories };
     }
 
     const linked = r => !!r && (r.is_misc || r.all_types || (r.building_types || []).length > 0);
@@ -105,5 +120,5 @@
         return /cost_code_rules|new_project_|project_setups|project_cost_codes|project_bids_started|schema cache|does not exist/i.test(String(err && err.message));
     }
 
-    window.CostCodeRules = { PARTS, DIVISIONS, load, parseTag, divisionOf, linked, describe, trades, evaluate, missingTables };
+    window.CostCodeRules = { PARTS, load, parseTag, divisionOf, categoryNumber, categoryName, groups, linked, describe, trades, evaluate, missingTables };
 })();
