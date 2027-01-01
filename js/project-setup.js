@@ -153,7 +153,7 @@
         paintFloat();
         const list = codes(), got = list.filter(x => x.included);
         const bldgs = S.buildings.reduce((n, b) => n + nums(b.numbers).length, 0), list2 = S.type || kept;
-        $("psLead").textContent = locked || editing ? "This project has" : "Your answers bring in";
+        $("psLead").textContent = locked || (editing && list2) ? "This project has" : "Your answers bring in";
         $("psCount").textContent = locked && !kept ? plural(bldgs, "building") : list2 ? plural(got.length, "cost code") : "Pick a building type";
         $("psParts").innerHTML = list2 && !(locked && !kept) ? R.PARTS.map(([k, l]) => `<p><span>${esc(l)}</span><b>${got.filter(x => x.part === k).length}</b></p>`).join("") : "";
         $("psLeft").textContent = locked ? "" : list2 ? `${plural(list.length - got.length, "code")} left off. You can check them on the next page.` : "Your answers bring in the cost codes.";
@@ -334,8 +334,8 @@
             return how !== "next";
         }
         if (done) { leaving = true; location.href = bids; return true; }
-        say(how === "next" ? "" : editing ? "Saved." : "Saved. You can come back to this anytime.");
-        return true;
+        say(how === "next" ? "" : "Saved.");
+        return "saved";
     }
 
     const toTop = () => [document.querySelector(".cc-main"), document.scrollingElement, document.body].forEach(x => { x.scrollTop = 0; });
@@ -406,7 +406,11 @@
             if (v) { const d = Number(v.dataset.div); if (open.has(d)) open.delete(d); else open.add(d); renderSummary(); $("psRows").querySelector(`[data-div="${d}"]`).focus(); }
             if (s) swap(s.dataset.swap);
         });
-        document.querySelectorAll("[data-later]").forEach(b => b.addEventListener("click", () => save("later")));
+        document.querySelectorAll("[data-later]").forEach(b => b.addEventListener("click", async () => {
+            const back = !editing && b.id !== "psFloat"; // The phone's floating Save just saves, so nobody is sent off mid-page.
+            if (await save("later") !== "saved" || !back) return;
+            leaving = true; location.href = "/pages/project-home.html";
+        }));
         $("psDone").addEventListener("click", () => save("done"));
         window.addEventListener("beforeunload", e => { if (!leaving && dirty()) e.preventDefault(); });
     }

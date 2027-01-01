@@ -46,11 +46,6 @@
 
         </div>
 
-
-        <button class="menu-btn menu-btn--mobile-only" id="menuBtn" aria-label="Toggle navigation">
-            ☰
-        </button>
-
     </div>
 
 
@@ -139,179 +134,7 @@
 
 </header>
 
-<script>if(window.matchMedia("(min-width: 821px)").matches){document.body.classList.add("sidebar-collapsed")}</script>
-<aside class="sidebar" id="sidebar">
-
-    <div class="sidebar-header">
-        Company Wide
-    </div>
-
-    <nav class="sidebar-nav">
-
-        <a href="/pages/dashboard.html" class="nav-item">
-            <span class="home-nav-icon"></span>
-            <span class="nav-text">
-                Dashboard
-            </span>
-        </a>
-
-        <div class="nav-item-group" id="companyDocsNavGroup">
-
-            <a href="#"
-               class="nav-item nav-parent"
-               onclick="toggleSubnav(event, this)">
-                <span class="docs-nav-icon"></span>
-                <span class="nav-text">
-                    Company docs
-                </span>
-                <span class="nav-arrow"></span>
-            </a>
-
-            <div class="subnav">
-
-                <a href="/pages/excel-workbook.html" class="subnav-item">
-                    <span class="nav-text">
-                        Excel Workbook Templates
-                    </span>
-                </a>
-
-                <a href="/pages/form-template.html" class="subnav-item">
-                    <span class="nav-text">
-                        Form Templates
-                    </span>
-                </a>
-            </div>
-        </div>
-
-       <a href="/pages/timesheet.html" class="nav-item">
-            <span class="finance-nav-icon"></span>
-            <span class="nav-text">
-                Staff Finance
-            </span>
-        </a>
-
-        <a href="/pages/project-home.html" class="nav-item">
-            <span class="projects-nav-icon"></span>
-            <span class="nav-text">
-                Project Overview
-            </span>
-        </a>
-
-        <a href="https://www.theleewardgroup.us/"
-           class="nav-item"
-           target="_blank">
-            <span class="website-nav-icon"></span>
-            <span class="nav-text">
-                Company site
-            </span>
-        </a>
-
-        <a href="/pages/vendors.html" class="nav-item">
-            <span class="companies-nav-icon"></span>
-            <span class="nav-text">
-                Vendor Information
-            </span>
-        </a>
-
-        <a href="/pages/incident-report.html" class="nav-item" id="incidentReportNavItem">
-            <span class="docs-nav-icon"></span>
-            <span class="nav-text">Incident Report</span>
-        </a>
-
-        <a href="/pages/account-activity.html" class="nav-item" id="accountActivityNavItem">
-            <span class="finance-nav-icon"></span>
-            <span class="nav-text">Account Activity</span>
-            <span class="nav-item-badge" id="accountActivityNavBadge"></span>
-        </a>
-
-        <a href="/pages/payroll-tools.html"
-           class="nav-item"
-           id="payrollToolsNavItem"
-           style="display:none;">
-            <span class="docs-nav-icon"></span>
-            <span class="nav-text">
-                Payroll Tools
-            </span>
-        </a>
-
-        <a href="/pages/manage-employees.html"
-           class="nav-item"
-           id="manageEmployeesNavItem"
-           style="display:none;">
-            <span class="docs-nav-icon"></span>
-            <span class="nav-text">
-                Manage Employees
-            </span>
-        </a>
-
-        <div class="nav-item-group"
-             id="adminNavGroup"
-             style="display:none;">
-
-            <a href="#"
-               class="nav-item nav-parent"
-               onclick="toggleSubnav(event, this)">
-                <span class="it-tools-nav-icon"></span>
-                <span class="nav-text">
-                    IT Tools
-                </span>
-                <span class="nav-arrow"></span>
-            </a>
-
-            <div class="subnav expanded">
-
-                <a href="/pages/admin-users.html"
-                   class="subnav-item">
-                    <span class="nav-text">
-                        Create account
-                    </span>
-                </a>
-
-                <a href="/pages/staff-users.html"
-                   class="subnav-item">
-                    <span class="nav-text">
-                        Staff users
-                    </span>
-                </a>
-
-                <a href="/pages/workgroups.html"
-                   class="subnav-item">
-                    <span class="nav-text">
-                        Workgroups
-                    </span>
-                </a>
-
-                <a href="/pages/vendor-settings.html"
-                   class="subnav-item">
-                    <span class="nav-text">
-                        Vendor settings
-                    </span>
-                </a>
-
-                <a href="/pages/help-center-builder.html"
-                   class="subnav-item">
-                    <span class="nav-text">
-                        Vendor Help Center
-                    </span>
-                </a>
-
-            </div>
-
-        </div>
-
-    </nav>
-
-    <div class="sidebar-footer">
-        <div class="footer-pill" id="sidebarGroupPill"></div>
-        <div class="sidebar-brand">
-            LeeWard Group
-        </div>
-        <div class="version">Version 1.0.1-RC-BETA - <a class="version-report-bug" href="/pages/changelog.html">Release Notes</a> - <span class="get-app-link"><a class="version-report-bug" href="/pages/get-app.html">Get the App</a> - </span><a class="version-report-bug" href="https://tally.so/r/QKyGj8" target="_blank" rel="noopener">Report Bug</a></div>
-    </div>
-</aside>
-
-
-<main class="main-content cc-main">
+<main class="main-content expanded cc-main">
 
     <section class="hm-head hcb-head">
         <div>
@@ -433,7 +256,6 @@
 
 
 <script src="/js/script.js"></script>
-<script src="/js/sidebar-collapse.js"></script>
 <script src="/js/mobile-app.js"></script>
 <script src="/js/sheet-swipe.js"></script>
 <script src="/js/install-app.js"></script>
