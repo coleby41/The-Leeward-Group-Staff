@@ -59,7 +59,7 @@
         const seen = {};
         codes.forEach(c => { seen[c.code] = (seen[c.code] || 0) + 1; });
         codes.forEach(c => { c.twice = seen[c.code] > 1; });
-        const types = tags.filter(t => t.category_id === kind).map(t => ({ id: t.id, name: t.name })).sort((a, b) => a.name.localeCompare(b.name));
+        const types = tags.filter(t => t.category_id === kind).map(t => ({ id: t.id, name: t.name, vendors: (vendors.get(t.id) || new Set()).size })).sort((a, b) => a.name.localeCompare(b.name));
         return { codes, types, questions, answers, categories };
     }
 

@@ -2282,6 +2282,8 @@ body.sidebar-collapsed .nav-item-badge {
 }
 
 .vendor-toolbar-menu-item {
+    box-sizing: border-box;
+    text-decoration: none;
     display: block;
     width: 100%;
     text-align: left;
@@ -2585,87 +2587,6 @@ body.sidebar-collapsed .nav-item-badge {
     margin: 0;
     color: var(--accent-strong);
     font-size: 1.2rem;
-}
-
-.tag-help-btn {
-    flex-shrink: 0;
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    border: none;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 1rem;
-    font-weight: 700;
-    line-height: 1;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.tag-help-btn:hover {
-    background: var(--accent);
-    color: white;
-}
-
-.tag-tour-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-modal-popover);
-    pointer-events: none;
-}
-
-.tag-tour-overlay.hidden { display: none; }
-
-.tag-tour-highlight {
-    position: fixed;
-    border-radius: 10px;
-    outline: 2px solid var(--accent);
-    outline-offset: 4px;
-    box-shadow: 0 0 0 9999px rgba(7, 20, 30, 0.65);
-    transition: top 0.2s ease, left 0.2s ease, width 0.2s ease, height 0.2s ease;
-}
-
-.tag-tour-tooltip {
-    position: fixed;
-    width: min(90vw, 300px);
-    padding: 16px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
-    pointer-events: auto;
-    transition: top 0.2s ease, left 0.2s ease;
-}
-
-.tag-tour-tooltip-text {
-    margin: 0 0 12px;
-    color: var(--text);
-    font-size: 0.92rem;
-    line-height: 1.5;
-}
-
-.tag-tour-tooltip-text strong {
-    color: var(--accent-strong);
-}
-
-.tag-tour-tooltip-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-}
-
-.tag-tour-step-count {
-    font-size: 0.78rem;
-    color: var(--text-soft);
-}
-
-.tag-tour-tooltip-actions {
-    display: flex;
-    align-items: center;
-    gap: 12px;
 }
 
 .form-responses-header-actions {
@@ -4331,82 +4252,6 @@ body.sidebar-collapsed .nav-item-badge {
   flex-shrink: 0;
 }
 
-#manageTagsCategories {
-  margin-top: 10px;
-  overflow-y: auto;
-  max-height: 58vh;
-  padding-right: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.tag-admin-category {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 14px;
-  background: var(--surface-alt);
-}
-
-.tag-admin-category-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-
-.tag-admin-category-header h3 {
-  margin: 0;
-  font-size: 0.98rem;
-  color: var(--accent-strong);
-}
-
-.tag-admin-category-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.tag-admin-tag-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 10px;
-}
-
-.tag-admin-tag-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: var(--surface);
-  font-size: 0.86rem;
-  color: var(--text);
-}
-
-.tag-admin-tag-actions {
-  display: flex;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.tag-admin-tag-actions button {
-  border: none;
-  background: none;
-  padding: 0;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--accent);
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.tag-admin-tag-actions .tag-admin-delete-tag {
-  color: var(--danger);
-}
-
 .workbook-btn--danger {
   background: var(--danger-soft);
   color: var(--danger);
@@ -4415,42 +4260,6 @@ body.sidebar-collapsed .nav-item-badge {
 
 .workbook-btn--danger:hover {
   background: #fbdedb;
-}
-
-.tag-admin-add-tag {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.tag-admin-add-tag input {
-  flex: 1;
-  box-sizing: border-box;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 0.84rem;
-  background: var(--surface);
-  color: var(--text);
-}
-
-.tag-admin-add-category {
-  display: flex;
-  gap: 8px;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.tag-admin-add-category input {
-  flex: 1;
-  box-sizing: border-box;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 0.88rem;
-  background: var(--surface);
-  color: var(--text);
 }
 
 @media (max-width: 640px) {

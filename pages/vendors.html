@@ -454,7 +454,7 @@
             </button>
             <div class="vendor-toolbar-menu-dropdown" id="vendorActionsMenuDropdown">
                 <button type="button" class="vendor-toolbar-menu-item" id="addCompanyBtn">+ Add Vendor</button>
-                <button type="button" class="vendor-toolbar-menu-item" id="manageTagsBtn">Manage Tags</button>
+                <a class="vendor-toolbar-menu-item" id="vendorCostCodesLink" href="/pages/cost-codes.html">Cost Codes &amp; Building Types</a>
                 <button type="button" class="vendor-toolbar-menu-item" id="startReportBtn">Generate A Report</button>
                 <button type="button" class="vendor-toolbar-menu-item hidden" id="coiNotificationsBtn">COI Notifications</button>
                 <div class="vendor-toolbar-menu-divider hidden" id="vendorAppsDivider"></div>
@@ -704,47 +704,6 @@
                 <button type="button" class="auth-button auth-button--secondary" id="vendorProfileEditBtn">Edit Vendor</button>
             </div>
 
-        </div>
-    </div>
-</div>
-
-
-<div class="popup-overlay hidden" id="manageTagsModalOverlay">
-    <div class="popup workbook-preview-popup">
-
-        <div class="wizard-topbar">
-            <button type="button" class="wizard-topbar-link" id="cancelManageTagsBtn">&lsaquo; Cancel</button>
-            <button type="button" class="tag-help-btn" id="manageTagsHelpBtn" aria-label="Show me how to add a tag or category">?</button>
-        </div>
-
-        <div class="workbook-preview-header">
-            <h2>Manage Tags</h2>
-        </div>
-
-        <p class="auth-inline-copy">Add, rename, or remove the tags vendors can be assigned. Deleting a tag removes it from every vendor that has it.</p>
-
-        <div id="manageTagsCategories">
-        </div>
-
-        <div class="tag-admin-add-category">
-            <input type="text" id="newTagCategoryInput" placeholder="New category name (e.g. Region)">
-            <button type="button" class="auth-button auth-button--secondary" id="addTagCategoryBtn">+ Add Category</button>
-        </div>
-
-        <p class="auth-message" id="manageTagsMessage"></p>
-    </div>
-
-    <div class="tag-tour-overlay hidden" id="manageTagsTourOverlay">
-        <div class="tag-tour-highlight" id="manageTagsTourHighlight"></div>
-        <div class="tag-tour-tooltip" id="manageTagsTourTooltip">
-            <p class="tag-tour-tooltip-text" id="manageTagsTourText"></p>
-            <div class="tag-tour-tooltip-footer">
-                <span class="tag-tour-step-count" id="manageTagsTourStepCount"></span>
-                <div class="tag-tour-tooltip-actions">
-                    <button type="button" class="wizard-topbar-link" id="manageTagsTourSkipBtn">Skip</button>
-                    <button type="button" class="auth-button auth-button--sm" id="manageTagsTourNextBtn">Next</button>
-                </div>
-            </div>
         </div>
     </div>
 </div>

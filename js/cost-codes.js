@@ -5,10 +5,14 @@
     const R = window.CostCodeRules;
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const can = k => !!(window.Permissions && window.Permissions.hasPermission(`cost_codes.${k}`));
+    const canTypes = () => !!(window.Permissions && window.Permissions.hasPermission("vendors.manage_tags"));
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
     let cat = null, filter = "all", open = new Set(), draft = null, saved = "", usedToken = 0;
-    let names = null, fresh = { no: "", name: "" }, closing = 0; // Set while the side panel shows the categories.
+    // Set while the side panel shows the categories or the building types. names holds what's typed, by category number or type id.
+    let names = null, side = "", fresh = { no: "", name: "" }, closing = 0;
+    const items = () => side === "types" ? cat.types.map(t => ({ key: t.id, name: t.name })) : cat.categories.map(k => ({ key: k.number, name: k.name }));
+    const freshNames = () => Object.fromEntries(items().map(k => [k.key, k.name]));
 
     const FILTERS = [
         ["all", "All", c => !off(c)],
@@ -25,7 +29,7 @@
         const r = c.rule || {}, ans = cat.answers.find(a => a.id === r.answer_id);
         return { id: c.id, code: c.code, name: c.name, all: !!r.all_types, types: [...(r.building_types || [])], q: ans ? ans.question_key : "", a: ans ? ans.id : "", na: "", part: r.part || "building", misc: !!r.is_misc, off: !!r.turned_off, cat: r.category || null, catNo: "", catName: "" };
     }
-    const dirty = () => (!!draft && JSON.stringify(draft) !== saved) || (!!names && (cat.categories.some(k => names[k.number] !== k.name) || !!fresh.name.trim()));
+    const dirty = () => (!!draft && JSON.stringify(draft) !== saved) || (!!names && (items().some(k => names[k.key] !== k.name) || !!fresh.name.trim()));
     function setDraft(d) { names = null; draft = d; saved = JSON.stringify(d); }
     const leaveOk = () => !dirty() || confirm("You have changes that aren't saved. Leave them?");
 
@@ -60,7 +64,7 @@
     function renderPanel() {
         const p = $("ccPanel");
         p.classList.toggle("is-empty", !draft && !names);
-        if (names) return renderCategories();
+        if (names) return side === "types" ? renderTypes() : renderCategories();
         if (!draft) { p.innerHTML = `<h2>Pick a cost code</h2><p class="cc-soft">Choose one from the list to see what it's linked to.</p>`; return; }
         const d = draft, isNew = !d.id, name = isNew || can("edit"), link = isNew || can("link"), dis = ok => (ok ? "" : "disabled");
         const c = cat.codes.find(x => x.id === d.id);
@@ -129,12 +133,42 @@
     }
     function openCategories(at) {
         draft = null; closing = 0; saved = ""; usedToken++;
-        names = Object.fromEntries(cat.categories.map(k => [k.number, k.name])); fresh = { no: String(nextNo()), name: "" };
+        side = "cats"; names = freshNames(); fresh = { no: String(nextNo()), name: "" };
         renderPanel(); renderList();
         if (window.matchMedia("(max-width: 900px)").matches) toPanel();
         const el = at && $("ccPanel").querySelector(`[data-cat-name="${at}"]`);
         if (el) { el.focus(); el.select(); }
     }
+    function renderTypes() {
+        $("ccPanel").innerHTML = `
+            <h2>Building types</h2>
+            <p class="cc-soft">New projects pick one of these, and cost codes are linked to them. They're also the Asset Specialty tags on your vendors.</p>
+            <h3>Add a building type</h3>
+            <label class="cc-field">Name<input type="text" id="ccFreshName" maxlength="60" value="${esc(fresh.name)}" placeholder="Commercial"></label>
+            <p class="cc-msg" id="ccAddMsg" role="status"></p>
+            <button type="button" class="auth-button auth-button--secondary cc-save" id="ccTypeAdd">Add building type</button>
+            <h3>Your building types</h3>
+            <div class="cc-cats cc-cats--types">${cat.types.map(t => `<div><input type="text" maxlength="60" data-cat-name="${t.id}" value="${esc(names[t.id])}" aria-label="Name of building type ${esc(t.name)}"><button type="button" class="cc-link" data-type-del="${t.id}">Delete<span class="cc-sr"> ${esc(t.name)}</span></button></div>`).join("")}</div>
+            <p class="cc-msg" id="ccMsg" role="status"></p>
+            <button type="button" class="auth-button cc-save" id="ccCatSave">Save names</button>`;
+    }
+    function openTypes() {
+        draft = null; saved = ""; usedToken++; closing = 0;
+        side = "types"; names = freshNames(); fresh = { no: "", name: "" };
+        renderPanel(); renderList();
+        if (window.matchMedia("(max-width: 900px)").matches) toPanel();
+    }
+    function addType() {
+        const name = fresh.name.trim(), el = $("ccAddMsg");
+        if (!name) { el.textContent = "Enter a building type."; el.className = "cc-msg cc-bad"; return; }
+        changeCategory([["building_type_save", { p_id: null, p_name: name }]], `Added ${name}. It gets the codes that are on every job. Link any others on each cost code.`, "ccAddMsg");
+    }
+    function deleteType(id) {
+        const t = cat.types.find(x => x.id === id), n = cat.codes.filter(c => c.rule && (c.rule.building_types || []).includes(id)).length;
+        const off = [t.vendors && plural(t.vendors, "vendor"), n && plural(n, "cost code")].filter(Boolean).join(" and ");
+        if (confirm(`Delete ${t.name}? ${off ? `It comes off ${off} too. ` : ""}This can't be undone.`)) changeCategory([["building_type_delete", { p_id: id }]], `Deleted ${t.name}.`, "ccMsg");
+    }
+
     // Runs one category change, then reloads and keeps any other names being typed.
     async function changeCategory(calls, ok, where) {
         const say = (t, bad) => { const el = $(where); if (el) { el.textContent = t; el.className = `cc-msg ${bad ? "cc-bad" : "cc-good"}`; } };
@@ -146,17 +180,23 @@
         try { cat = await R.load(); } catch (err) { console.error("Cost codes:", err); error = error || err; }
         if (!names) return;
         if (!error) closing = 0;
-        names = Object.fromEntries(cat.categories.map(k => [k.number, typed[k.number] ?? k.name]));
-        if (!error && where === "ccAddMsg") fresh = { no: String(nextNo()), name: "" };
-        renderPanel(); renderList();
-        say(error ? /schema cache/i.test(error.message) ? "This isn't set up yet. Run SQL FILES/supabase-delete-cost-codes.sql in Supabase." : error.message || "Couldn't save. Try again." : ok, !!error);
+        names = Object.fromEntries(items().map(k => [k.key, typed[k.key] ?? k.name]));
+        if (!error && where === "ccAddMsg") fresh = { no: side === "cats" ? String(nextNo()) : "", name: "" };
+        paintTypeFilter(); renderPanel(); renderList();
+        say(error ? /schema cache/i.test(error.message) ? `This isn't set up yet. Run SQL FILES/${side === "types" ? "supabase-building-types" : "supabase-delete-cost-codes"}.sql in Supabase.` : error.message || "Couldn't save. Try again." : ok, !!error);
+    }
+    function paintTypeFilter() {
+        const s = $("ccType"), now = s.value;
+        s.querySelectorAll('option:not([value=""])').forEach(o => o.remove());
+        s.insertAdjacentHTML("beforeend", cat.types.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join(""));
+        s.value = cat.types.some(t => t.id === now) ? now : "";
     }
     function saveNames() {
-        const changed = cat.categories.filter(k => names[k.number].trim() !== k.name);
-        if (!changed.length) { names = Object.fromEntries(cat.categories.map(k => [k.number, k.name])); renderPanel(); return msg("Nothing to save."); }
-        if (changed.some(k => !names[k.number].trim())) return msg("Every category needs a name.", true);
-        changed.forEach(k => { names[k.number] = names[k.number].trim(); });
-        changeCategory(changed.map(k => ["cost_code_category_save", { p_number: k.number, p_name: names[k.number], p_new: false }]), "Saved.", "ccMsg");
+        const changed = items().filter(k => names[k.key].trim() !== k.name), types = side === "types";
+        if (!changed.length) { names = freshNames(); renderPanel(); return msg("Nothing to save."); }
+        if (changed.some(k => !names[k.key].trim())) return msg(`Every ${types ? "building type" : "category"} needs a name.`, true);
+        changed.forEach(k => { names[k.key] = names[k.key].trim(); });
+        changeCategory(changed.map(k => types ? ["building_type_save", { p_id: k.key, p_name: names[k.key] }] : ["cost_code_category_save", { p_number: k.key, p_name: names[k.key], p_new: false }]), "Saved.", "ccMsg");
     }
     const badNew = (no, name) => !/^[1-9]\d?$/.test(no.trim()) ? "Pick a category number from 1 to 99." : hasCat(Number(no)) ? `Number ${Number(no)} is already ${R.categoryName(Number(no), cat)}. Pick another number.` : !name.trim() ? "Enter a category name." : "";
     function addCategory() {
@@ -287,6 +327,9 @@
             if (e.target.id === "ccCatSave") saveNames();
             if (e.target.id === "ccCatAdd") addCategory();
             if (e.target.id === "ccDelete") deleteCode();
+            if (e.target.id === "ccTypeAdd") addType();
+            const kill = e.target.closest("[data-type-del]");
+            if (kill) deleteType(kill.dataset.typeDel);
             const del = e.target.closest("[data-cat-del]"), go = e.target.closest("[data-cat-go]");
             if (del) {
                 const n = Number(del.dataset.catDel);
@@ -300,6 +343,7 @@
                 changeCategory([["cost_code_category_delete", { p_number: n, p_move_to: to }]], `Deleted. Its cost codes are in ${R.categoryName(to, cat)} now.`, "ccMsg");
             }
         });
+        $("ccTypes").addEventListener("click", () => { if (leaveOk()) openTypes(); });
         $("ccCats").addEventListener("click", () => { if (leaveOk()) openCategories(); });
         window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
     }
@@ -317,7 +361,8 @@
             $("ccAdd").hidden = true;
             return;
         }
-        $("ccType").insertAdjacentHTML("beforeend", cat.types.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join(""));
+        paintTypeFilter();
+        $("ccTypes").hidden = !canTypes();
         $("ccCats").hidden = !cat.categories || !can("categories");
         $("ccLoading").hidden = true; $("ccBody").hidden = false;
         wire(); renderPanel(); renderList();
