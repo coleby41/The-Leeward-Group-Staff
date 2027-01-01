@@ -1,7 +1,7 @@
 -- Building types (the Asset Specialty tags) are managed on the Cost Codes page now, in place of Manage Tags.
 -- Run after supabase-cost-codes-and-project-setup.sql. Safe to run again.
 
--- The old "manage tags" switch becomes the building types switch, so the same groups keep it.
+-- Th7e old "manage tags" switch becomes the building types switch, so the same groups keep it.
 insert into public.permissions (key, category, page_label, label, description, governed_by, sort_order) values
   ('vendors.manage_tags', 'Cost Codes', 'Cost Codes', 'Add and Edit Building Types', 'Add, rename or delete a building type, like Flex Space or Multi Family.', 'workgroup', 207)
 on conflict (key) do update set category = excluded.category, page_label = excluded.page_label, label = excluded.label,

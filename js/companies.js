@@ -390,8 +390,12 @@ function portalMemberPillHtml(companyId) {
     return ` <span class="portal-member-pill" title="Vendor Portal logins: ${escapeHtmlCompanies(names.join(", "))}">${label}</span>`;
 }
 
+// Vendor, Utility or Supplier. Off until supabase-vendor-types.sql has been run.
+const hasCompanyTypes = () => allCompanies.some(c => "CompanyType" in c);
+
 function buildCardSearchDataHtml(company, companyTags, companyContacts) {
     const parts = [
+        company.CompanyType || "",
         company["SSN/FID"] || "",
         ...companyTags.map(tag => tag.name || ""),
         ...companyContacts.flatMap(contact => [
@@ -442,8 +446,9 @@ function renderCompanies(companies) {
                     ${(!address.street && !address.line2) ? `<p class="company-card-muted">No address on file</p>` : ""}
                 </div>
 
-                ${companyTags.length ? `
+                ${companyTags.length || company.CompanyType ? `
                 <div class="company-card-tags">
+                    ${company.CompanyType ? `<span class="chip chip--muted">${escapeHtmlCompanies(company.CompanyType)}</span>` : ""}
                     ${companyTags.slice(0, 2).map(tag => `<span class="chip chip--tag">${escapeHtmlCompanies(tag.name)}</span>`).join("")}
                     ${companyTags.length > 2 ? `<span class="chip chip--muted">+${companyTags.length - 2} more</span>` : ""}
                 </div>` : ""}
@@ -780,6 +785,12 @@ function openCompanyModal(company) {
     document.getElementById("companyNameInput").value = company?.Name ?? "";
     const friendlyInput = document.getElementById("companyFriendlyNameInput");
     if (friendlyInput) friendlyInput.value = company?.FriendlyName ?? "";
+    const typeField = document.getElementById("companyTypeField"), typeInput = document.getElementById("companyTypeInput");
+    if (typeField && typeInput) {
+        typeField.hidden = !hasCompanyTypes();
+        typeInput.required = !typeField.hidden && !company?.id;
+        typeInput.value = company?.CompanyType ?? "";
+    }
     document.getElementById("companyStreetInput").value = company?.Street ?? "";
     document.getElementById("companyCityInput").value = company?.City ?? "";
     document.getElementById("companyStateInput").value = company?.State ?? "";
@@ -862,6 +873,8 @@ async function handleCompanyFormSubmit(event) {
         W9Exempt: Boolean(document.getElementById("companyW9ExemptInput")?.checked),
         ContractExempt: Boolean(document.getElementById("companyContractExemptInput")?.checked)
     };
+
+    if (hasCompanyTypes()) payload.CompanyType = document.getElementById("companyTypeInput")?.value || null;
 
     if (!payload.Name) {
         setFormMessage("Company name is required.", "error");

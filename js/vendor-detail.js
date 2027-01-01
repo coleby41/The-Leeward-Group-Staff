@@ -221,6 +221,7 @@
         const rows = [
             ["Legal name", esc(company.Name || "—")],
             ["Friendly name", esc(company.FriendlyName || "—")],
+            ...("CompanyType" in company ? [["Type", esc(company.CompanyType || "Not sorted")]] : []),
             ["Address", address.length ? address.map(esc).join("<br>") : `<span class="vd-muted">No address on file</span>`],
             ["Approval", missing.length
                 ? `<span class="vd-status vd-status--bad">Not Approved</span><span class="vd-sub">Missing: ${esc(missing.join(", "))}</span>`

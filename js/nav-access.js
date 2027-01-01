@@ -24,6 +24,7 @@ const PATH_TO_NAV_KEY = {
     "form-template": "form_templates",
     "timesheet": "personal_finance",
     "vendors": "vendor_contacts",
+    "vendor-types": "vendor_contacts",
     "company-files": "company_files",
     "payroll-tools": "payroll_tools",
     "manage-employees": "manage_employees",

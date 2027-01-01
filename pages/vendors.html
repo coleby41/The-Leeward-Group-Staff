@@ -454,6 +454,7 @@
             </button>
             <div class="vendor-toolbar-menu-dropdown" id="vendorActionsMenuDropdown">
                 <button type="button" class="vendor-toolbar-menu-item" id="addCompanyBtn">+ Add Vendor</button>
+                <a class="vendor-toolbar-menu-item" href="/pages/vendor-types.html">Vendor Types &amp; Emails</a>
                 <a class="vendor-toolbar-menu-item" id="vendorCostCodesLink" href="/pages/cost-codes.html">Cost Codes &amp; Building Types</a>
                 <button type="button" class="vendor-toolbar-menu-item" id="startReportBtn">Generate A Report</button>
                 <button type="button" class="vendor-toolbar-menu-item hidden" id="coiNotificationsBtn">COI Notifications</button>
@@ -548,6 +549,16 @@
             <label class="auth-field">
                 Friendly name
                 <input type="text" id="companyFriendlyNameInput" name="friendlyName" placeholder="What everyone calls them, e.g. Leeward Construction">
+            </label>
+
+            <label class="auth-field" id="companyTypeField" hidden>
+                Type
+                <select id="companyTypeInput" name="companyType">
+                    <option value="">Pick one</option>
+                    <option value="Vendor">Vendor</option>
+                    <option value="Utility">Utility</option>
+                    <option value="Supplier">Supplier</option>
+                </select>
             </label>
 
             <p class="company-form-section-title">Address</p>
