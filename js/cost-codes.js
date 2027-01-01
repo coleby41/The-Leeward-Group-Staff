@@ -43,7 +43,60 @@
 
     function paintRows(table, html) { table.querySelectorAll("tbody").forEach(b => b.remove()); table.insertAdjacentHTML("beforeend", html); }
 
+    // Problems show under the name. What brings a code in is in the side panel.
+    function note(c) {
+        const t = c.twice ? "This number is used twice" : off(c) ? "" : !R.linked(c.rule) ? "Not linked to a building type yet" : "";
+        return t ? `<small class="cc-note cc-bad">${t}</small>` : "";
+    }
+    const vendorsOf = (c, none) => c.vendors ? `<button type="button" class="cc-link cc-vend" data-vend="${c.id}" aria-haspopup="true">${plural(c.vendors, "vendor")}<span class="cc-sr"> tagged with ${esc(c.name)}</span></button>` : `<span class="cc-none">${none}</span>`;
+
+    // ---- Who has this code: opens above the count on hover, tap or Enter ----
+    let pop = null, popFor = null, popTimer = 0;
+    function closePop(back) {
+        clearTimeout(popTimer);
+        if (!pop) return;
+        const from = popFor;
+        pop.remove(); pop = popFor = null;
+        if (back && from && from.isConnected) from.focus();
+    }
+    function openPop(btn) {
+        clearTimeout(popTimer);
+        if (popFor === btn) return;
+        closePop();
+        const c = cat.codes.find(x => x.id === btn.dataset.vend);
+        if (!c) return;
+        const links = window.Permissions.hasPermission("general.view_vendor_contacts"), missing = c.vendors - c.who.length;
+        pop = document.createElement("div");
+        pop.className = "cc-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", `Vendors tagged with ${c.code} ${c.name}`);
+        pop.innerHTML = `<div><b>${esc(c.code)} ${esc(c.name)}</b><ul>${c.who.map(v => `<li>${links ? `<a href="/pages/vendor.html?id=${encodeURIComponent(v.id)}">${esc(v.name)}</a>` : `<span>${esc(v.name)}</span>`}</li>`).join("")}${missing > 0 ? `<li><span>${c.who.length ? `and ${missing} more` : "You can't see the vendor names."}</span></li>` : ""}</ul></div>`;
+        document.body.appendChild(pop);
+        popFor = btn;
+        const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, above = r.top - h >= 8;
+        pop.style.left = `${Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12))}px`;
+        pop.style.top = `${above ? r.top - h : Math.min(r.bottom, window.innerHeight - h - 8)}px`;
+        pop.classList.toggle("is-below", !above);
+        pop.addEventListener("pointerenter", () => clearTimeout(popTimer));
+        pop.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") closeSoon(); });
+        pop.addEventListener("focusout", e => { if (e.relatedTarget && !pop.contains(e.relatedTarget) && e.relatedTarget !== popFor) closePop(); });
+    }
+    const closeSoon = () => { clearTimeout(popTimer); popTimer = setTimeout(() => { if (!pop || !pop.contains(document.activeElement)) closePop(); }, 250); };
+    function wirePop() {
+        const at = e => e.target.closest && e.target.closest("[data-vend]");
+        const body = $("ccBody");
+        body.addEventListener("pointerover", e => { const b = at(e); if (b && e.pointerType === "mouse") { clearTimeout(popTimer); if (popFor !== b) popTimer = setTimeout(() => openPop(b), 120); } });
+        body.addEventListener("pointerout", e => { const b = at(e); if (b && e.pointerType === "mouse" && !b.contains(e.relatedTarget)) closeSoon(); });
+        document.addEventListener("click", e => {
+            const b = at(e);
+            if (b) { openPop(b); if (!e.detail && pop) { const a = pop.querySelector("a"); if (a) a.focus(); } }
+            else if (pop && !pop.contains(e.target)) closePop();
+        });
+        document.addEventListener("keydown", e => { if (e.key === "Escape" && pop) closePop(true); });
+        document.addEventListener("scroll", e => { if (pop && !pop.contains(e.target)) closePop(); }, true);
+        window.addEventListener("resize", () => closePop());
+    }
+
     function renderList() {
+        closePop();
         $("ccFilters").innerHTML = FILTERS.map(([k, l, f]) => [k, l, cat.codes.filter(f).length]).filter(([k, , n]) => k !== "twice" || n)
             .map(([k, l, n]) => `<button type="button" class="cc-pill" data-filter="${k}" aria-pressed="${filter === k}">${l} ${n}</button>`).join("");
         const find = $("ccSearch").value.trim().toLowerCase(), type = $("ccType").value;
@@ -54,8 +107,8 @@
         paintRows($("ccRows"), R.groups(rows, cat).map(({ key: d, name: title, rows: list }) => {
             const on = showAll || open.has(d);
             return `<tbody><tr class="cc-div"><th scope="rowgroup" colspan="3">${esc(title)} <span>${plural(list.length, "code")}</span>${d && cat.categories && can("categories") ? `<button type="button" class="cc-link cc-catedit" data-cat-edit="${d}">Edit<span class="cc-sr"> category ${esc(title)}</span></button>` : ""}</th><td><button type="button" class="cc-link" data-div="${d}" aria-expanded="${on}" ${showAll ? "hidden" : ""}>${on ? "Hide" : "Show"}<span class="cc-sr"> ${esc(title)}</span></button></td></tr>${on ? list.map(c => `
-                <tr class="${draft && draft.id === c.id ? "is-on" : ""}"><td><b>${esc(c.code)}</b></td><td>${esc(c.name)}</td>
-                <td class="${c.twice || !R.linked(c.rule) ? "cc-bad" : ""}">${c.twice ? "This number is used twice" : esc(R.describe(c.rule, cat))}</td>
+                <tr class="${draft && draft.id === c.id ? "is-on" : ""}"><td><b>${esc(c.code)}</b></td><td>${esc(c.name)}${note(c)}</td>
+                <td>${vendorsOf(c, "No vendors are tagged with this")}</td>
                 <td><button type="button" class="cc-link" data-edit="${c.id}">${can("edit") || can("link") || can("turn_off") ? "Edit" : "View"}<span class="cc-sr"> ${esc(c.name)}</span></button></td></tr>`).join("") : ""}</tbody>`;
         }).join(""));
         $("ccNone").hidden = rows.length > 0;
@@ -94,7 +147,7 @@
             <label class="cc-check"><input type="checkbox" id="ccMisc" ${d.misc ? "checked" : ""} ${dis(link)}>This is a Miscellaneous code</label>
             <div class="cc-facts"><h3>Where it's linked</h3>
                 <p><span>Comes in when</span><b id="ccWhen"></b></p>
-                <p><span>Vendors with this tag</span><b>${c && c.vendors ? plural(c.vendors, "vendor") : "No vendors yet"}</b></p>
+                <p><span>Vendors with this tag</span><b>${c ? vendorsOf(c, "No vendors yet") : "No vendors yet"}</b></p>
                 <p><span>Projects using it</span><b id="ccUsed">${isNew ? "None yet" : "Checking…"}</b></p>
             </div>
             <p class="cc-msg" id="ccMsg" role="status"></p>
@@ -277,6 +330,7 @@
     }
 
     function wire() {
+        wirePop();
         $("ccFilters").addEventListener("click", e => { const b = e.target.closest("[data-filter]"); if (b) { filter = b.dataset.filter; renderList(); } });
         $("ccSearch").addEventListener("input", renderList);
         $("ccType").addEventListener("change", renderList);

@@ -38,7 +38,7 @@
     }
 
     async function load() {
-        const [cats, tags, links, rules, questions, answers, categories] = await Promise.all([
+        const [cats, tags, links, rules, questions, answers, categories, companies] = await Promise.all([
             all(() => db().from("vendor_tag_categories").select("id, name").order("id")),
             all(() => db().from("vendor_tags").select("id, name, category_id, created_at").order("id")),
             all(() => db().from("company_tags").select("company_id, tag_id").order("tag_id").order("company_id")),
@@ -46,15 +46,17 @@
             all(() => db().from("new_project_questions").select("*").order("sort_order")),
             all(() => db().from("new_project_answers").select("*").order("sort_order").order("id")),
             loadCategories(),
+            all(() => db().from("Companies").select("id, Name, FriendlyName").order("id")).catch(err => { console.warn("Vendor names:", err); return []; }),
         ]);
         const cat = test => (cats.find(c => test(String(c.name || "").trim().toLowerCase())) || {}).id;
         const trade = cat(n => n === "trade"), kind = cat(n => n.startsWith("asset special"));
         const vendors = new Map();
         links.forEach(l => { if (!vendors.has(l.tag_id)) vendors.set(l.tag_id, new Set()); vendors.get(l.tag_id).add(l.company_id); });
+        const nameBy = new Map(companies.map(c => [String(c.id), String(c.FriendlyName || c.Name || "").trim() || "Unnamed vendor"]));
         const ruleBy = new Map(rules.map(r => [r.vendor_tag_id, r]));
         const codes = tags.filter(t => t.category_id === trade).map(t => {
             const p = parseTag(t.name);
-            return p && { id: t.id, code: p.code, name: p.name, vendors: (vendors.get(t.id) || new Set()).size, rule: ruleBy.get(t.id) || null };
+            return p && { id: t.id, code: p.code, name: p.name, vendors: (vendors.get(t.id) || new Set()).size, who: [...(vendors.get(t.id) || [])].filter(id => nameBy.has(String(id))).map(id => ({ id, name: nameBy.get(String(id)) })).sort((a, b) => a.name.localeCompare(b.name)), rule: ruleBy.get(t.id) || null };
         }).filter(Boolean).sort((a, b) => Number(a.code) - Number(b.code) || a.name.localeCompare(b.name));
         const seen = {};
         codes.forEach(c => { seen[c.code] = (seen[c.code] || 0) + 1; });
