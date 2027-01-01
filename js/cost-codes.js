@@ -8,7 +8,7 @@
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
     let cat = null, filter = "all", open = new Set(), draft = null, saved = "", usedToken = 0;
-    let names = null, fresh = { no: "", name: "" }; // Set while the side panel shows the categories.
+    let names = null, fresh = { no: "", name: "" }, closing = 0; // Set while the side panel shows the categories.
 
     const FILTERS = [
         ["all", "All", c => !off(c)],
@@ -49,7 +49,7 @@
         const showAll = !!find || !!type || filter !== "all";
         paintRows($("ccRows"), R.groups(rows, cat).map(({ key: d, name: title, rows: list }) => {
             const on = showAll || open.has(d);
-            return `<tbody><tr class="cc-div"><th scope="rowgroup" colspan="3">${esc(title)} <span>${plural(list.length, "code")}</span></th><td><button type="button" class="cc-link" data-div="${d}" aria-expanded="${on}" ${showAll ? "hidden" : ""}>${on ? "Hide" : "Show"}<span class="cc-sr"> ${esc(title)}</span></button></td></tr>${on ? list.map(c => `
+            return `<tbody><tr class="cc-div"><th scope="rowgroup" colspan="3">${esc(title)} <span>${plural(list.length, "code")}</span>${d && cat.categories && can("categories") ? `<button type="button" class="cc-link cc-catedit" data-cat-edit="${d}">Edit<span class="cc-sr"> category ${esc(title)}</span></button>` : ""}</th><td><button type="button" class="cc-link" data-div="${d}" aria-expanded="${on}" ${showAll ? "hidden" : ""}>${on ? "Hide" : "Show"}<span class="cc-sr"> ${esc(title)}</span></button></td></tr>${on ? list.map(c => `
                 <tr class="${draft && draft.id === c.id ? "is-on" : ""}"><td><b>${esc(c.code)}</b></td><td>${esc(c.name)}</td>
                 <td class="${c.twice || !R.linked(c.rule) ? "cc-bad" : ""}">${c.twice ? "This number is used twice" : esc(R.describe(c.rule, cat))}</td>
                 <td><button type="button" class="cc-link" data-edit="${c.id}">${can("edit") || can("link") || can("turn_off") ? "Edit" : "View"}<span class="cc-sr"> ${esc(c.name)}</span></button></td></tr>`).join("") : ""}</tbody>`;
@@ -95,7 +95,8 @@
             </div>
             <p class="cc-msg" id="ccMsg" role="status"></p>
             ${name || link ? `<button type="button" class="auth-button cc-save" id="ccSave">Save</button>` : ""}
-            ${!isNew && can("turn_off") ? `<button type="button" class="cc-link" id="ccOff">${d.off ? "Turn it back on" : "Turn off this code"}</button>` : ""}`;
+            ${!isNew && can("turn_off") ? `<button type="button" class="cc-link" id="ccOff">${d.off ? "Turn it back on" : "Turn off this code"}</button>` : ""}
+            ${!isNew && can("delete") ? `<button type="button" class="cc-link cc-bad" id="ccDelete">Delete this code</button>` : ""}`;
         paintWhen();
     }
     const hasCat = n => cat.categories.some(k => k.number === n);
@@ -120,15 +121,19 @@
             <p class="cc-msg" id="ccAddMsg" role="status"></p>
             <button type="button" class="auth-button auth-button--secondary cc-save" id="ccCatAdd">Add category</button>
             <h3>Your categories</h3>
-            <div class="cc-cats">${cat.categories.map(k => `<div><b>${String(k.number).padStart(2, "0")}</b><input type="text" maxlength="60" data-cat-name="${k.number}" value="${esc(names[k.number])}" aria-label="Name of category ${k.number}">${size.get(k.number) ? `<span>${plural(size.get(k.number), "code")}</span>` : `<button type="button" class="cc-link" data-cat-del="${k.number}">Delete<span class="cc-sr"> ${esc(k.name)}</span></button>`}</div>`).join("")}</div>
+            <div class="cc-cats">${cat.categories.map(k => `<div><b>${String(k.number).padStart(2, "0")}</b><input type="text" maxlength="60" data-cat-name="${k.number}" value="${esc(names[k.number])}" aria-label="Name of category ${k.number}"><button type="button" class="cc-link" data-cat-del="${k.number}">Delete<span class="cc-sr"> ${esc(k.name)}</span></button>${closing === k.number ? `
+                <div class="cc-move"><label class="cc-field">Move its ${plural(size.get(k.number), "code")} to<select id="ccMoveTo"><option value="">Pick a category</option>${cat.categories.filter(x => x.number !== k.number).map(x => `<option value="${x.number}">${esc(catLabel(x))}</option>`).join("")}</select></label>
+                <button type="button" class="auth-button auth-button--secondary" data-cat-go="${k.number}">Move and delete</button><button type="button" class="cc-link" data-cat-cancel>Cancel</button></div>` : ""}</div>`).join("")}</div>
             <p class="cc-msg" id="ccMsg" role="status"></p>
             <button type="button" class="auth-button cc-save" id="ccCatSave">Save names</button>`;
     }
-    function openCategories() {
-        draft = null; saved = ""; usedToken++;
+    function openCategories(at) {
+        draft = null; closing = 0; saved = ""; usedToken++;
         names = Object.fromEntries(cat.categories.map(k => [k.number, k.name])); fresh = { no: String(nextNo()), name: "" };
         renderPanel(); renderList();
         if (window.matchMedia("(max-width: 900px)").matches) toPanel();
+        const el = at && $("ccPanel").querySelector(`[data-cat-name="${at}"]`);
+        if (el) { el.focus(); el.select(); }
     }
     // Runs one category change, then reloads and keeps any other names being typed.
     async function changeCategory(calls, ok, where) {
@@ -140,10 +145,11 @@
         const typed = names;
         try { cat = await R.load(); } catch (err) { console.error("Cost codes:", err); error = error || err; }
         if (!names) return;
+        if (!error) closing = 0;
         names = Object.fromEntries(cat.categories.map(k => [k.number, typed[k.number] ?? k.name]));
         if (!error && where === "ccAddMsg") fresh = { no: String(nextNo()), name: "" };
         renderPanel(); renderList();
-        say(error ? error.message || "Couldn't save. Try again." : ok, !!error);
+        say(error ? /schema cache/i.test(error.message) ? "This isn't set up yet. Run SQL FILES/supabase-delete-cost-codes.sql in Supabase." : error.message || "Couldn't save. Try again." : ok, !!error);
     }
     function saveNames() {
         const changed = cat.categories.filter(k => names[k.number].trim() !== k.name);
@@ -210,6 +216,20 @@
         msg(next ? "Turned off. New projects won't get it, and old projects keep it." : "Back on.");
     }
 
+    async function deleteCode() {
+        const c = cat.codes.find(x => x.id === draft.id);
+        if (!c || !confirm(`Delete ${c.code} ${c.name}? ${c.vendors ? `It comes off ${plural(c.vendors, "vendor")} too. ` : ""}This can't be undone.`)) return;
+        $("ccDelete").disabled = true;
+        msg("Deleting…");
+        const { error } = await window.supabaseClient.rpc("cost_code_delete", { p_tag: c.id });
+        if (error) { if ($("ccDelete")) $("ccDelete").disabled = false; return msg(error.message || "Couldn't delete it. Try again.", true); }
+        draft = null; saved = ""; usedToken++;
+        cat = await R.load();
+        renderPanel(); renderList();
+        $("ccPanel").classList.remove("is-empty");
+        $("ccPanel").insertAdjacentHTML("beforeend", `<p class="cc-msg cc-good" role="status">Deleted ${esc(c.code)} ${esc(c.name)}.</p>`);
+    }
+
     async function reload(id) {
         cat = await R.load();
         const c = cat.codes.find(x => x.id === id);
@@ -223,6 +243,8 @@
         $("ccRows").addEventListener("click", e => {
             const v = e.target.closest("[data-div]"), b = e.target.closest("[data-edit]");
             if (v) { const d = Number(v.dataset.div); if (open.has(d)) open.delete(d); else open.add(d); renderList(); const n = $("ccRows").querySelector(`[data-div="${d}"]`); if (n) n.focus(); }
+            const k = e.target.closest("[data-cat-edit]");
+            if (k && leaveOk()) openCategories(Number(k.dataset.catEdit));
             if (b && leaveOk()) pick(toDraft(cat.codes.find(c => c.id === b.dataset.edit)));
         });
         $("ccAdd").addEventListener("click", () => { if (leaveOk()) { pick(blank()); $("ccCode").focus(); } });
@@ -264,8 +286,19 @@
         p.addEventListener("click", e => { if (e.target.id === "ccSave") save(); if (e.target.id === "ccOff") turnOff();
             if (e.target.id === "ccCatSave") saveNames();
             if (e.target.id === "ccCatAdd") addCategory();
-            const del = e.target.closest("[data-cat-del]");
-            if (del && confirm(`Delete ${R.categoryName(Number(del.dataset.catDel), cat)}?`)) changeCategory([["cost_code_category_delete", { p_number: Number(del.dataset.catDel) }]], "Deleted.", "ccMsg");
+            if (e.target.id === "ccDelete") deleteCode();
+            const del = e.target.closest("[data-cat-del]"), go = e.target.closest("[data-cat-go]");
+            if (del) {
+                const n = Number(del.dataset.catDel);
+                if (cat.codes.some(c => R.categoryNumber(c, cat) === n)) { closing = n; renderPanel(); $("ccMoveTo").focus(); }
+                else if (confirm(`Delete ${R.categoryName(n, cat)}?`)) changeCategory([["cost_code_category_delete", { p_number: n, p_move_to: null }]], "Deleted.", "ccMsg");
+            }
+            if (e.target.closest("[data-cat-cancel]")) { const n = closing; closing = 0; renderPanel(); $("ccPanel").querySelector(`[data-cat-del="${n}"]`).focus(); }
+            if (go) {
+                const n = Number(go.dataset.catGo), to = Number($("ccMoveTo").value);
+                if (!to) { $("ccMoveTo").focus(); return msg("Pick where its cost codes should go.", true); }
+                changeCategory([["cost_code_category_delete", { p_number: n, p_move_to: to }]], `Deleted. Its cost codes are in ${R.categoryName(to, cat)} now.`, "ccMsg");
+            }
         });
         $("ccCats").addEventListener("click", () => { if (leaveOk()) openCategories(); });
         window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
