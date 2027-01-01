@@ -33,6 +33,7 @@
     let sheetReady = true;
     let paperwork = null;
     let setupType = null;
+    let jobSetup = null;
     let draftRow = null;
     let partBy = new Map();
     let reviewing = false;
@@ -219,7 +220,7 @@
         sheetReady = !hid.error;
         hiddenCodes = new Set((hid.data || []).map(r => r.cost_code));
         const [setupRes, draftRes, partRes, ruleRes] = await Promise.all([
-            client().from("project_setups").select("building_type_id, building_type, status").eq("project_id", project.id).maybeSingle(),
+            client().from("project_setups").select("building_type_id, building_type, status, answers").eq("project_id", project.id).maybeSingle(),
             client().from("bid_invite_drafts").select("data, updated_at, updated_by_name").eq("project_id", project.id).maybeSingle(),
             client().from("project_cost_codes").select("cost_code, part").eq("project_id", project.id).eq("included", true),
             client().from("cost_code_rules").select("vendor_tag_id, part"),
@@ -229,6 +230,8 @@
         partBy = new Map(codes.filter(c => c.vendor_tag_id && byTag.has(String(c.vendor_tag_id))).map(c => [c.code, byTag.get(String(c.vendor_tag_id))]));
         (partRes.data || []).forEach(r => partBy.set(r.cost_code, r.part));
         setupType = setupRes.data && setupRes.data.status === "done" && setupRes.data.building_type_id ? { id: String(setupRes.data.building_type_id), name: setupRes.data.building_type || "this building type" } : null;
+        // null = the New Project questions aren't installed, so the older buildings popup is used.
+        jobSetup = setupRes.error ? null : setupRes.data || { status: "none" };
         draftRow = draftRes.data || null;
         $("bdLoading").style.display = "none";
         render();
@@ -818,15 +821,30 @@
     let setupRows = [];
     let afterSetup = null;
 
+    // The New Project questions are the one place the building types get entered, until bids start.
+    const hasBuildings = () => areas.some(a => a.kind === "building");
+    function askQuestions() {
+        return !!jobSetup && !hasBuildings() && !packages.length && !lines.length && !!window.Permissions
+            && (window.Permissions.hasPermission("projects.create") || window.Permissions.hasPermission("projects.edit"));
+    }
+    const questionsUrl = () => `/pages/project-setup.html?id=${encodeURIComponent(project.id)}`;
+    // Building types already typed into the questions but not finished.
+    function draftBuildings() {
+        const list = jobSetup && jobSetup.answers && Array.isArray(jobSetup.answers.buildings) ? jobSetup.answers.buildings : [];
+        return list.map(b => ({ name: String(b.name || "").trim(), nums: String(b.numbers || "").match(/[A-Za-z0-9]+/g) || [] })).filter(b => b.name && b.nums.length);
+    }
+
     function blankBuilding() { return { name: "", building_count: "1", building_numbers: "", units: "", gbsf: "", leasable_sf: "" }; }
 
     function openSetup(then) {
+        if (askQuestions()) { window.location.href = questionsUrl(); return; }
         if (!canManage) { toast("Ask someone with Manage Bid Invites to set up the buildings.", "error"); return; }
         afterSetup = then || null;
         setupRows = areas.filter(a => a.kind === "building").map(a => ({
             id: a.id, name: a.name, building_count: String(a.building_count ?? 1), building_numbers: a.building_numbers || "",
             units: fmtCount(a.units), gbsf: fmtCount(a.gbsf), leasable_sf: fmtCount(a.leasable_sf),
         }));
+        if (!setupRows.length) setupRows = draftBuildings().map(b => ({ ...blankBuilding(), name: b.name, building_count: String(b.nums.length), building_numbers: b.nums.join(", ") }));
         if (!setupRows.length) setupRows.push(blankBuilding());
         SECTIONS.forEach(s => {
             const row = areas.find(a => a.kind === s.kind);
@@ -1205,9 +1223,8 @@
 
     function renderSetupSteps() {
         const first = String(staffName()).split(/\s+/)[0] || "there";
-        const hasBuildings = shownAreas().length > 0;
         const hasCoi = !!coiTemplate;
-        const step = !hasBuildings ? 1 : !hasCoi ? 2 : 3;
+        const step = !shownAreas().length ? 1 : !hasCoi ? 2 : 3;
         const h = new Date().getHours();
         const hello = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
         const where = project.site_city ? ` in ${project.site_city}` : "";
@@ -1216,7 +1233,7 @@
         const bText = bCount === 1 ? "one building" : `${bCount} buildings`;
         const nCodes = codes.filter(c => !hiddenCodes.has(c.code)).length;
         const say = {
-            1: `${hello}, ${first}! Let's get ${pname}${where} ready for bids. First up: the buildings.`,
+            1: `${hello}, ${first}! Let's get ${pname}${where} ready for bids. First up: ${step === 1 && askQuestions() ? "a few questions about the job" : "the buildings"}.`,
             2: `Nice, ${first}. ${pname} has ${bText} set up. Last thing: the COI template.`,
             3: `${pname} is ready, ${first}! All ${nCodes} cost codes are lined up with their vendors.`,
         }[step];
@@ -1226,8 +1243,13 @@
         $("bdSetupDots").innerHTML = [1, 2, 3].map(n => `<span class="${n <= step ? "is-on" : ""}"></span>`).join("") + `<em>Step ${step} of 3</em>`;
         $("bdSetupTheo").innerHTML = `<span class="hc-buddy bd-setup-buddy" data-buddy="${step === 3 ? "wave" : step === 2 ? "clipboard" : "search"}" data-say="Hi, I'm Theo!"></span><p class="bd-setup-say">${esc(say)}</p>`;
         if (window.HelpBuddies) window.HelpBuddies.refresh();
+        const ask = step === 1 && askQuestions(), typed = draftBuildings();
         const body = {
-            1: `<h2>Set up the buildings</h2>
+            1: ask ? `<h2>${jobSetup.status === "none" ? "Answer the job questions" : "Finish the job questions"}</h2>
+                <p>${jobSetup.status === "none" ? "What you're building, how many buildings, and what's on the site. Your answers fill in the buildings and the cost codes here, so you only enter them once." : "You started these. Finish them and the buildings and cost codes fill in here, so you only enter them once."}</p>
+                ${typed.length || jobSetup.building_type ? `<p class="bd-setup-back">So far: ${esc([jobSetup.building_type, ...typed.map(b => `${b.name}, ${b.nums.length} building${b.nums.length === 1 ? "" : "s"}`)].filter(Boolean).join(" · "))}</p>` : ""}
+                <a class="hm-btn hm-btn--primary" href="${esc(questionsUrl())}">${jobSetup.status === "none" ? "Answer the questions" : "Finish the questions"}</a>`
+                : `<h2>Set up the buildings</h2>
                 <p>Add each building type and how many there are, plus Site Work, Hardscape or Amenities if the job has them. Vendors price one building of each type. Just one building, like a church? Add one type and set Buildings to 1.</p>
                 ${canManage ? `<button type="button" class="hm-btn hm-btn--primary" data-setup-act="buildings">Set up buildings</button>` : noAccess}`,
             2: `<h2>Post the COI template</h2>
@@ -2034,6 +2056,12 @@
 
         $("bdSetupForm").addEventListener("submit", saveSetup);
         $("bdSetupCancelBtn").addEventListener("click", () => { afterSetup = null; closeOverlay("bdSetupOverlay"); });
+        // Typing the building numbers fills in how many.
+        $("bdSetupRows").addEventListener("input", e => {
+            if (e.target.dataset.field !== "building_numbers" || /[-–]/.test(e.target.value)) return;
+            const n = (e.target.value.match(/[A-Za-z0-9]+/g) || []).length;
+            if (n) e.target.closest("[data-setup-row]").querySelector('[data-field="building_count"]').value = String(n);
+        });
         $("bdSetupAddBtn").addEventListener("click", () => { readSetupRows(); setupRows.push(blankBuilding()); renderSetupRows(); });
 
         $("bdNewBtn").addEventListener("click", () => openNew(null));
