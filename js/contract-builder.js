@@ -235,13 +235,13 @@
                         ${exhibitRow("A", "Leeward scopes of work", "Optional · on hold", chip("na", "Not used"), "", true)}
                         ${d.sov_po
                             ? exhibitRow("B", "Schedule of Values",
-                                `Generated from ${esc(d.sov_po.po_number)} · ${d.sov_po.accepted ? "accepted by the vendor" : "waiting for the vendor to accept it"}`,
-                                d.sov_po.accepted ? chip(true, "Ready") : chip(false, "Waiting on vendor"),
-                                `<a class="pav-link-btn" href="/pages/project-accounting.html?id=${encodeURIComponent(ctx.projectId || "")}#po">Open PO</a>`)
+                                `${esc(d.sov_po.po_number)} · ${d.sov_po.total != null ? `${money(d.sov_po.total)} · ` : ""}${d.sov_po.accepted ? "accepted by the vendor" : d.sov_po.status === "sov_sent" ? "waiting for the vendor to accept it" : "made from their bid. Split it into draws, then send it to the vendor"}`,
+                                d.sov_po.accepted ? chip(true, "Ready") : chip(false, d.sov_po.status === "sov_sent" ? "With the vendor" : "Not sent yet"),
+                                `<a class="pav-link-btn" href="/pages/project-accounting.html?id=${encodeURIComponent(ctx.projectId || "")}&po=${encodeURIComponent(d.sov_po.id)}#po">${d.sov_po.accepted ? "Open" : d.sov_po.status === "sov_sent" ? "Open" : "Open and split into draws"}</a>`)
                             : exhibitRow("B", "Schedule of Values",
-                            f.sov_file_id ? esc(f.sov_file_name || "Schedule of Values PDF") : "Upload the schedule of values PDF",
+                            f.sov_file_id ? esc(f.sov_file_name || "Schedule of Values PDF") : d.award ? "Generate it from their awarded bid, or upload a PDF" : "Upload the PDF. Generate needs an awarded bid",
                             f.sov_file_id ? chip(true, "Ready") : chip(false, "Missing"),
-                            `<button type="button" class="pav-link-btn" data-upload="sov_file_id">${f.sov_file_id ? "Replace" : "Upload PDF"}</button>${f.sov_file_id ? ` <button type="button" class="pav-link-btn" data-view-file="${esc(f.sov_file_id)}">View</button>` : ""}`)}
+                            `${d.award && window.SovFromBids ? `<button type="button" class="pav-link-btn" data-generate-sov>Generate</button> ` : ""}<button type="button" class="pav-link-btn" data-upload="sov_file_id">${f.sov_file_id ? "Replace" : "Upload PDF"}</button>${f.sov_file_id ? ` <button type="button" class="pav-link-btn" data-view-file="${esc(f.sov_file_id)}">View</button>` : ""}`)}
                         ${exhibitRow("C", "Plans and Specifications", f.plans_file_id ? `Page 1 of ${esc(planName || "the plans PDF")}` : "Pick the plans PDF from Project Files — page 1 (cover sheet) is used",
                             f.plans_file_id ? chip(true, "Ready") : chip(false, "Missing"), plansSelect)}
                         ${exhibitRow("D1", "Monthly Lien Waiver", [p.county ? `${esc(p.county)} County` : "<strong>No county</strong>", p.owner_entity ? `Owner ${esc(p.owner_entity)}` : "<strong>No owner entity</strong>", p.lender ? `Lender ${esc(p.lender)}` : "<strong>No lender</strong>"].join(" · "),
@@ -315,10 +315,33 @@
 
     function onBodyClick(e) {
         if (e.target.closest("[data-request-proposal]")) { requestProposal(); return; }
+        if (e.target.closest("[data-generate-sov]")) { generateSov(); return; }
         const up = e.target.closest("[data-upload]");
         if (up) { pickFile(up.dataset.upload); return; }
         const vf = e.target.closest("[data-view-file]");
         if (vf) viewProjectFile(vf.dataset.viewFile);
+    }
+
+    async function generateSov() {
+        if (!ctx || ctx.busy) return;
+        if (ctx.fields.sov_file_id && !confirm("This contract already has an uploaded schedule of values. The generated one replaces it once the vendor accepts. Keep going?")) return;
+        if (ctx.dirty && !(await save({ quiet: true }))) return;
+        if (!ctx) return;
+        const at = ctx;
+        setBusy(true, "Making the schedule of values…");
+        let made = null, problem = "";
+        try { made = await window.SovFromBids.create({ projectId: at.projectId, companyId: at.vendor.company_id, retainage: at.fields.retainage }); }
+        catch (err) { console.error("Schedule of values:", err); problem = err.message || "Couldn't make the schedule of values."; }
+        if (ctx !== at) return;
+        setBusy(false);
+        if (!made) { setMessage(problem, "error"); return; }
+        ctx.changed = true;
+        const res = await call("prefill", { project_id: at.projectId, company_id: at.vendor.company_id });
+        if (ctx !== at) return;
+        if (res.ok) { ctx.data = res; ctx.fields = { ...res.fields }; ctx.status = res.status; ctx.missing = res.missing || []; render(); }
+        setMessage(made.off.length
+            ? `${made.po.po_number} is made, but check it: ${made.off.map(o => `${o.name} adds to ${money(o.sov)} and was awarded at ${money(o.awarded)}`).join("; ")}.`
+            : `${made.po.po_number} is made for ${money(made.total)}. Nothing went to the vendor. Open it to split it into draws and send it.`, made.off.length ? "error" : "success");
     }
 
     async function requestProposal() {

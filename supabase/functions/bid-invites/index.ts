@@ -1,7 +1,8 @@
 import {
   CORS_HEADERS, isValidEmail, json, pause, requireStaffPermission, sendEmail, serviceClient,
 } from "../_shared/bid-common.ts";
-import { formatDay, packageForEmail, renderBidEmail, renderPaperworkEmail, renderScheduleChangedEmail } from "../_shared/bid-email.ts";
+import { formatDay, packageForEmail, renderBidEmail, renderGroupEmail, renderPaperworkEmail, renderScheduleChangedEmail } from "../_shared/bid-email.ts";
+import { type InviteGroup, groupForEmail, groupInvites, loadGroupContext, loadPackages, sendGroups } from "../_shared/bid-group.ts";
 import { accessOf, type Lang, TEAM_INVITE_LINK_HOURS, createLoginLink, lang, normalizeEmail } from "../_shared/vendor-common.ts";
 import { COI_DATE_COLUMNS, coversDay, pickDates, readDates } from "../_shared/coi-lines.ts";
 import { ITEMS, ITEM_LABELS, type ItemKey, paperworkState } from "../_shared/paperwork.ts";
@@ -22,12 +23,6 @@ async function languagesFor(admin: any, emails: string[]): Promise<Map<string, L
   return map;
 }
 
-// deno-lint-ignore no-explicit-any
-async function fileCount(admin: any, packageId: string): Promise<number> {
-  const { count } = await admin.from("bid_package_files").select("id", { count: "exact", head: true }).eq("package_id", packageId);
-  return count || 0;
-}
-
 async function loadPackage(packageId: string) {
   const admin = serviceClient();
   const { data: pkg, error } = await admin.from("bid_packages").select("*").eq("id", packageId).maybeSingle();
@@ -41,77 +36,60 @@ async function loadPackage(packageId: string) {
   return { pkg, project };
 }
 
+// Draft of one vendor's email: { project_id, lang, scopes: [{ name, cost_codes, due_at }], ... }, or the older single-package draft.
 async function handlePreview(body: Row) {
-  const draft = body.draft || {};
+  const d = body.draft || {};
   const admin = serviceClient();
-  const { data: project } = draft.project_id
-    ? await admin.from("projects").select("id, name, site_address, site_city, site_state, site_zip").eq("id", draft.project_id).maybeSingle()
-    : { data: null };
-  const pkg = packageForEmail({
-    name: draft.name || "Bid package",
-    scope: draft.scope,
-    location: draft.location,
-    due_at: draft.due_at || new Date().toISOString(),
-    walkthrough_at: draft.walkthrough_at,
-    walkthrough_location: draft.walkthrough_location,
-    questions_due_at: draft.questions_due_at,
-    contact_name: draft.contact_name || "",
-    contact_email: draft.contact_email || "",
-    contact_phone: draft.contact_phone,
-  }, project);
-  const rendered = renderBidEmail("invite", pkg, {
-    token: "preview",
-    company_name: draft.sample_company_name || "Vendor Name",
-    contact_name: draft.sample_contact_name || null,
-  }, { lang: body.lang === "es" ? "es" : "en", fileCount: Array.isArray(draft.file_names) ? draft.file_names.length : 0 });
-  return json({ ok: true, subject: rendered.subject, html: rendered.html });
+  const due = d.due_at || new Date().toISOString();
+  const scopes: Row[] = Array.isArray(d.scopes) && d.scopes.length ? d.scopes.slice(0, 200) : [{ name: d.name || "Bid package", cost_codes: d.cost_codes || null }];
+  const packages = scopes.map((c, i) => ({
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, project_id: d.project_id, name: String(c.name || "Bid package"), cost_codes: Array.isArray(c.cost_codes) ? c.cost_codes : null, due_at: c.due_at || due,
+    project_description: d.project_description || null, location: d.location || null, walkthrough_at: d.walkthrough_at || null, walkthrough_location: d.walkthrough_location || null,
+    questions_due_at: d.questions_due_at || null, contact_name: d.contact_name || "", contact_email: d.contact_email || "", contact_phone: d.contact_phone || null,
+  }));
+  const invite = { token: "preview", company_name: d.sample_company_name || "Vendor Name", contact_name: d.sample_contact_name || null, contact_email: "" };
+  const group: InviteGroup = { key: "preview", project_id: d.project_id, invites: [invite], packages };
+  const ctx = await loadGroupContext(admin, d.project_id ? [group] : []);
+  const mail = renderGroupEmail("invite", groupForEmail(group, ctx), body.lang === "es" ? "es" : "en");
+  return json({ ok: true, subject: mail.subject, html: mail.html });
 }
 
+const describe = (g: InviteGroup, error?: string) => g.invites.map((i) => ({ invite_id: i.id, company_name: i.company_name, error: error || "Unknown error" }));
+
+// Sends to every pending or failed invite asked for: by id, by package, or both. Same vendor + project = one email.
 async function handleSend(body: Row) {
   const packageId = String(body.package_id || "");
-  if (!packageId) return json({ ok: false, error: "package_id is required" }, 400);
-
-  const loaded = await loadPackage(packageId);
-  if (!loaded) return json({ ok: false, error: "That bid invite doesn't exist anymore." }, 404);
-  const { pkg, project } = loaded;
-  if (pkg.status !== "open") return json({ ok: false, error: "This bid invite is closed." }, 400);
+  const ids: string[] = Array.isArray(body.invite_ids) ? [...new Set<string>(body.invite_ids.map(String))] : [];
+  if (!packageId && !ids.length) return json({ ok: false, error: "package_id or invite_ids is required" }, 400);
+  if (ids.length > 400) return json({ ok: false, error: "Too many invites at once." }, 400);
 
   const admin = serviceClient();
+  const invites: Row[] = [];
+  const parts = ids.length ? Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100)) : [null];
+  for (const part of parts) {
+    let q = admin.from("bid_invites").select("*").in("status", ["pending", "failed"]);
+    if (packageId) q = q.eq("package_id", packageId);
+    if (part) q = q.in("id", part);
+    const { data, error } = await q.order("company_name");
+    if (error) throw error;
+    invites.push(...(data || []));
+  }
+  if (!invites.length) return json({ ok: true, sent: 0, emails: 0, failed: [] });
 
-  let query = admin.from("bid_invites").select("*").eq("package_id", pkg.id).in("status", ["pending", "failed"]);
-  if (Array.isArray(body.invite_ids) && body.invite_ids.length) query = query.in("id", body.invite_ids.map(String));
-  const { data: invites, error } = await query.order("company_name");
-  if (error) throw error;
-  if (!invites?.length) return json({ ok: true, sent: 0, failed: [] });
+  const packages = await loadPackages(admin, invites.map((i) => i.package_id));
+  const open = invites.filter((i) => packages.get(i.package_id)?.status === "open");
+  if (!open.length) return json({ ok: false, error: "This bid invite is closed." }, 400);
 
-  const files = await fileCount(admin, pkg.id);
-  const langs = await languagesFor(admin, invites.map((i: Row) => i.contact_email));
-
-  const emailPkg = packageForEmail(pkg, project);
   let sent = 0;
   const failed: { invite_id: string; company_name: string; error: string }[] = [];
-
-  for (let i = 0; i < invites.length; i++) {
-    const invite = invites[i];
-    if (i > 0) await pause();
-    if (!isValidEmail(invite.contact_email)) {
-      const message = `"${invite.contact_email}" isn't a valid email address.`;
-      await admin.from("bid_invites").update({ status: "failed", send_error: message }).eq("id", invite.id);
-      failed.push({ invite_id: invite.id, company_name: invite.company_name, error: message });
-      continue;
-    }
-    const email = renderBidEmail("invite", emailPkg, invite, { lang: langs.get(normalizeEmail(invite.contact_email)) || "en", fileCount: files });
-    const result = await sendEmail({ to: invite.contact_email, subject: email.subject, html: email.html, text: email.text, replyTo: pkg.contact_email });
-    if (result.ok) {
-      await admin.from("bid_invites").update({ status: "sent", sent_at: new Date().toISOString(), send_error: null }).eq("id", invite.id);
-      sent++;
-    } else {
-      await admin.from("bid_invites").update({ status: "failed", send_error: result.error }).eq("id", invite.id);
-      failed.push({ invite_id: invite.id, company_name: invite.company_name, error: result.error || "Unknown error" });
-    }
-  }
-
-  return json({ ok: true, sent, failed });
+  const results = await sendGroups(admin, groupInvites(open, packages).map((group) => ({ group, kind: "invite" as const })), async (r) => {
+    const mine = r.group.invites.map((i) => i.id);
+    const patch = r.ok ? { status: "sent", sent_at: new Date().toISOString(), send_error: null } : { status: "failed", send_error: r.error };
+    const { error } = await admin.from("bid_invites").update(patch).in("id", mine);
+    if (error) throw error;
+    if (r.ok) sent += mine.length; else failed.push(...describe(r.group, r.error));
+  });
+  return json({ ok: true, sent, emails: results.filter((r) => r.ok).length, failed });
 }
 
 async function handleRemind(body: Row) {
@@ -122,32 +100,18 @@ async function handleRemind(body: Row) {
   const { data: invites, error } = await admin.from("bid_invites").select("*").in("id", ids).in("status", ["sent", "viewed", "bidding"]);
   if (error) throw error;
   if (!invites?.length) return json({ ok: true, sent: 0, failed: [] });
+  const packages = await loadPackages(admin, invites.map((i: Row) => i.package_id));
+  const open = invites.filter((i: Row) => packages.get(i.package_id)?.status === "open");
 
-  const packages = new Map<string, Row>();
-  const langs = await languagesFor(admin, invites.map((i: Row) => i.contact_email));
   let sent = 0;
   const failed: { invite_id: string; company_name: string; error: string }[] = [];
-
-  for (let i = 0; i < invites.length; i++) {
-    const invite = invites[i];
-    if (!packages.has(invite.package_id)) {
-      const loaded = await loadPackage(invite.package_id);
-      const files = loaded ? await fileCount(admin, loaded.pkg.id) : 0;
-      packages.set(invite.package_id, loaded ? { ...loaded, files } : null);
-    }
-    const loaded = packages.get(invite.package_id);
-    if (!loaded || loaded.pkg.status !== "open") continue;
-    if (i > 0) await pause();
-    const kind = invite.status === "bidding" ? "reminder_due" : "reminder_no_response";
-    const email = renderBidEmail(kind, packageForEmail(loaded.pkg, loaded.project), invite, { lang: langs.get(normalizeEmail(invite.contact_email)) || "en", fileCount: loaded.files });
-    const result = await sendEmail({ to: invite.contact_email, subject: email.subject, html: email.html, text: email.text, replyTo: loaded.pkg.contact_email });
-    if (result.ok) {
-      await admin.from("bid_invites").update({ reminder_count: (invite.reminder_count || 0) + 1, last_reminded_at: new Date().toISOString() }).eq("id", invite.id);
-      sent++;
-    } else {
-      failed.push({ invite_id: invite.id, company_name: invite.company_name, error: result.error || "Unknown error" });
-    }
-  }
+  const list = groupInvites(open, packages).map((group) => ({ group, kind: group.invites.every((i) => i.status === "bidding") ? "reminder_due" as const : "reminder_no_response" as const }));
+  await sendGroups(admin, list, async (r) => {
+    if (!r.ok) { failed.push(...describe(r.group, r.error)); return; }
+    sent++;
+    const now = new Date().toISOString();
+    for (const i of r.group.invites) await admin.from("bid_invites").update({ reminder_count: (i.reminder_count || 0) + 1, last_reminded_at: now }).eq("id", i.id);
+  });
   return json({ ok: true, sent, failed });
 }
 

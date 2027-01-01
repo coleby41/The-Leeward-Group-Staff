@@ -22,11 +22,12 @@
         draws = null;
         if (drawsCan.view) { try { draws = await window.Draws.load(pid); } catch (e) { draws = null; } }
         try {
-            const { data: pkgs } = await sb().from("bid_packages").select("id, name").eq("project_id", pid);
+            const { data: pkgs } = await sb().from("bid_packages").select("id, name, cost_codes").eq("project_id", pid);
             const ids = (pkgs || []).map(p => p.id);
-            const { data: inv2 } = ids.length ? await sb().from("bid_invites").select("id, package_id, company_name, awarded_amount, bid_amount").in("package_id", ids).eq("status", "awarded") : { data: [] };
+            const { data: inv2 } = ids.length ? await sb().from("bid_invites").select("id, package_id, company_id, company_name, awarded_amount, bid_amount").in("package_id", ids).eq("status", "awarded") : { data: [] };
             const name = new Map((pkgs || []).map(p => [p.id, p.name]));
-            awards = (inv2 || []).map(a => ({ ...a, package_name: name.get(a.package_id) || "" }));
+            const pkgOf = new Map((pkgs || []).map(p => [p.id, p]));
+            awards = (inv2 || []).map(a => ({ ...a, pkg: pkgOf.get(a.package_id), package_name: name.get(a.package_id) || "" }));
         } catch (e) { awards = []; }
     }
 
@@ -101,7 +102,7 @@
         pos.filter(p => p.status === "active" && p.current && p.billed / p.current >= 0.95).forEach(p => watch.push({ tone: "amber", tag: "Near 100%", title: `${p.vendor_name} is ${pct(p.billed / p.current)} billed`, sub: `${p.po_number} · ${money(p.current - p.billed)} left` }));
         if (hasPo) {
             const withPo = new Set(S.pos.filter(p => p.status !== "void").map(p => p.bid_invite_id).filter(Boolean));
-            awards.filter(a => !withPo.has(a.id)).forEach(a => watch.push({ tone: "amber", tag: "Needs PO", title: `${a.company_name} has no PO yet`, sub: `${a.package_name} · awarded ${money(a.awarded_amount ?? a.bid_amount)}` }));
+            awards.filter(a => !withPo.has(a.id) && !(window.SovFromBids && window.SovFromBids.covered(a, a.pkg, pos))).forEach(a => watch.push({ tone: "amber", tag: "Needs PO", title: `${a.company_name} has no PO yet`, sub: `${a.package_name} · awarded ${money(a.awarded_amount ?? a.bid_amount)}` }));
         }
         const untaggedPo = hasPo ? S.lines.filter(l => !(draws ? window.Draws.poLineTargets(draws, l).length : l.budget_line_id) && !l.is_retention && !l.is_misc && S.pos.some(p => p.id === l.po_id && p.status !== "void")).length : 0;
         if (untaggedPo && draws && draws.lines.length) watch.push({ tone: "amber", tag: "Draws", title: `${untaggedPo} PO line${untaggedPo === 1 ? " has" : "s have"} no budget line`, sub: "Their billing won't feed the draws until a budget line is set" });

@@ -390,6 +390,95 @@ export function renderBidEmail(
   return { subject, html, text: lines.join("\n") };
 }
 
+// One email per vendor per project (2026-12-31).
+export type GroupEmailKind = "invite" | "reminder_no_response" | "reminder_due" | "thanks";
+export interface GroupScope { label: string; due_at: string }
+export interface GroupForEmail {
+  token: string; company_name: string; contact: string | null; project_name: string; description: string | null; location: string | null;
+  scopes: GroupScope[]; due_at: string; walkthrough_at: string | null; walkthrough_location: string | null; questions_due_at: string | null;
+  leeward_name: string; leeward_email: string; leeward_phone: string | null; files: number;
+}
+
+const COUNT = { en: ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], es: ["", "una", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"] };
+const G = {
+  en: {
+    subject: (x: string) => `Invitation to bid: ${x}`,
+    subjectNo: (x: string) => `Reminder: are you bidding on ${x}?`,
+    subjectDue: (x: string, when: string) => `Reminder: bids for ${x} are due ${when}`,
+    subjectThanks: "Thanks for letting us know",
+    intro: (c: string, n: string, many: boolean) => `We're bidding a new project and would like ${many ? "prices" : "a price"} from <b>${c}</b> on ${n} ${many ? "scopes" : "scope"}.`,
+    introNo: (c: string, x: string, many: boolean) => `We haven't heard yet if <b>${c}</b> is bidding on <b>${x}</b>. A quick Yes or No on ${many ? "the scopes" : "the scope"} below helps us plan.`,
+    introDue: (x: string, when: string) => `Just a reminder that your bid for <b>${x}</b> is due <b>${when}</b>. We don't have it yet.`,
+    project: "Project", scopes: "Your scopes", scope: "Your scope", due: "Bids due",
+    many: "<b>Bidding more than one scope?</b> You can send one proposal, but it must list each cost code with its own price.",
+    ask: "Would you like to bid?", yes: "Yes, send me the plans", noAll: "No to all of them", noOne: "No, not this one", open: "Open my invite",
+    only: "Only want one of these? Choose Yes, then answer each scope in your Vendor Portal.",
+    signs: "The buttons sign you in to the Leeward Vendor Portal. No password needed.",
+    thanks: (x: string) => `Thanks for getting back to us on <b>${x}</b>. We understand this one isn't a fit.`,
+    list: (s: string) => `You're still on our list for ${s}, and we'll reach out when the next project comes up.`,
+    change: (when: string) => `Changed your mind? You can switch any scope to Yes in the Vendor Portal until ${when}.`,
+    and: " and ",
+  },
+  es: {
+    subject: (x: string) => `Invitación a cotizar: ${x}`,
+    subjectNo: (x: string) => `Recordatorio: ¿va a cotizar ${x}?`,
+    subjectDue: (x: string, when: string) => `Recordatorio: las cotizaciones de ${x} vencen ${when}`,
+    subjectThanks: "Gracias por avisarnos",
+    intro: (c: string, n: string, many: boolean) => `Estamos cotizando un proyecto nuevo y nos gustaría recibir ${many ? "precios" : "un precio"} de <b>${c}</b> para ${n} ${many ? "partidas" : "partida"}.`,
+    introNo: (c: string, x: string, many: boolean) => `Todavía no sabemos si <b>${c}</b> va a cotizar <b>${x}</b>. Un Sí o No rápido en ${many ? "las partidas" : "la partida"} de abajo nos ayuda a planear.`,
+    introDue: (x: string, when: string) => `Le recordamos que su cotización para <b>${x}</b> vence <b>${when}</b>. Todavía no la tenemos.`,
+    project: "Proyecto", scopes: "Sus partidas", scope: "Su partida", due: "Cotizaciones hasta",
+    many: "<b>¿Cotiza más de una partida?</b> Puede enviar una sola propuesta, pero debe mostrar cada código de costo con su propio precio.",
+    ask: "¿Le gustaría cotizar?", yes: "Sí, envíenme los planos", noAll: "No a todas", noOne: "No, esta no", open: "Abrir mi invitación",
+    only: "¿Solo quiere una? Elija Sí y luego responda cada partida en su Portal de Proveedores.",
+    signs: "Los botones inician su sesión en el Portal de Proveedores de Leeward. No necesita contraseña.",
+    thanks: (x: string) => `Gracias por respondernos sobre <b>${x}</b>. Entendemos que este proyecto no es para usted.`,
+    list: (s: string) => `Sigue en nuestra lista para ${s}, y le escribiremos cuando tengamos el próximo proyecto.`,
+    change: (when: string) => `¿Cambió de opinión? Puede cambiar cualquier partida a Sí en el Portal de Proveedores hasta ${when}.`,
+    and: " y ",
+  },
+};
+
+export function renderGroupEmail(kind: GroupEmailKind, g: GroupForEmail, lng: Lang = "en"): Rendered {
+  const s = strings(lng), x = G[lng] || G.en;
+  const project = escapeHtml(g.project_name), company = escapeHtml(g.company_name), many = g.scopes.length > 1;
+  const who = (g.contact || "").trim() || g.company_name, when = formatWhen(g.due_at, lng), link = inviteLink(g.token);
+
+  if (kind === "thanks") {
+    const names = [...new Set(g.scopes.map((c) => c.label.replace(/^\d{3,6}\s*[-–—:.]?\s*/, "")))];
+    const shown = names.length > 4 ? [...names.slice(0, 3), lng === "es" ? "sus otras partidas" : "your other scopes"] : names;
+    const text = shown.length > 1 ? shown.slice(0, -1).join(", ") + x.and + shown[shown.length - 1] : shown[0];
+    const parts = [x.thanks(project), escapeHtml(x.list(text)), escapeHtml(x.change(when))];
+    const html = shell(lng, { kicker: stripTags(s.bannerInvite), title: x.subjectThanks, sub: g.project_name }, greeting(who, lng) + parts.map((t) => p(t)).join(""), s.footerBid);
+    return { subject: x.subjectThanks, html, text: textOf(who, lng, [x.thanks(g.project_name), x.list(text), x.change(when)], null, null) };
+  }
+
+  const n = COUNT[lng][g.scopes.length] || String(g.scopes.length);
+  const intro = kind === "invite" ? x.intro(company, n, many) : kind === "reminder_due" ? x.introDue(project, escapeHtml(when)) : x.introNo(company, project, many);
+  const mixed = new Set(g.scopes.map((c) => c.due_at)).size > 1;
+  const scopeList = g.scopes.map((c) => escapeHtml(c.label) + (mixed ? ` <span style="color:${C.muted};">(${escapeHtml(formatWhen(c.due_at, lng))})</span>` : "")).join("<br>");
+  const rows: { label: string; value: string; bold?: boolean }[] = [{ label: x.project, value: escapeHtml(g.description || g.project_name) }];
+  if (g.location) rows.push({ label: lng === "es" ? "Ubicación" : "Location", value: escapeHtml(g.location) });
+  rows.push({ label: many ? x.scopes : x.scope, value: scopeList });
+  if (g.walkthrough_at) rows.push({ label: s.rowWalk, value: escapeHtml(formatWhen(g.walkthrough_at, lng)) + (g.walkthrough_location ? `<br><span style="color:${C.muted};">${escapeHtml(g.walkthrough_location)}</span>` : "") });
+  if (g.questions_due_at) rows.push({ label: s.rowQuestions, value: escapeHtml(formatWhen(g.questions_due_at, lng)) });
+  rows.push({ label: x.due, value: escapeHtml(when), bold: true });
+  const answering = kind !== "reminder_due", no = `${link}&a=no`;
+  const quiet = `<a href="${escapeHtml(no)}" target="_blank" style="display:inline-block;background:#ffffff;color:${C.navy};text-decoration:none;${F};font-size:15px;font-weight:700;padding:13px 24px;border:1px solid #9aa7b4;border-radius:3px;">${many ? x.noAll : x.noOne}</a>`;
+  const buttons = answering
+    ? `<p style="margin:20px 0 12px;${F};font-size:17px;font-weight:700;color:${C.ink};">${x.ask}</p><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:0 10px 10px 0;">${button(link, x.yes)}</td><td style="padding:0 0 10px;">${quiet}</td></tr></table>`
+    : `<div style="padding:16px 0 8px;">${button(link, x.open)}</div>`;
+  const small = (t: string) => p(t, `font-size:13px;color:${C.muted};`);
+  const inner = greeting(who, lng) + p(intro) + detailsTable(rows) + `<div style="height:12px;line-height:12px;font-size:0;">&nbsp;</div>`
+    + (many ? p(x.many) : "") + buttons + small((many && answering ? `${x.only} ` : "") + x.signs)
+    + (kind === "invite" ? small(s.newToPortal(`${PORTAL_URL}/faq.html`)) : "") + p(s.questionsReply(escapeHtml(g.leeward_name)));
+  const html = shell(lng, { kicker: stripTags(kind === "invite" ? s.bannerInvite : s.bannerReminder), title: g.project_name, sub: s.dueBy(when) }, inner, s.footerBid);
+  const subject = kind === "invite" ? x.subject(g.project_name) : kind === "reminder_due" ? x.subjectDue(g.project_name, when) : x.subjectNo(g.project_name);
+  const text = [s.hello(who), "", stripTags(intro), "", ...rows.map((r) => `${r.label}: ${stripTags(r.value)}`), "", ...(many ? [stripTags(x.many), ""] : []),
+    ...(answering ? [x.ask, `${x.yes}: ${link}`, `${many ? x.noAll : x.noOne}: ${no}`] : [`${x.open}: ${link}`]), "", stripTags(s.questionsReply(g.leeward_name)), "", "The Leeward Group LLC", OFFICE_ADDRESS].join("\n");
+  return { subject, html, text };
+}
+
 // deno-lint-ignore no-explicit-any
 export function packageForEmail(pkg: any, project: any): BidPackageForEmail {
   const siteAddress = project

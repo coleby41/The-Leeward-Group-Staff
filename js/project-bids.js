@@ -32,6 +32,10 @@
     let hiddenCodes = new Set();
     let sheetReady = true;
     let paperwork = null;
+    let setupType = null;
+    let draftRow = null;
+    let partBy = new Map();
+    let reviewing = false;
     const busy = new Set();
 
     function esc(str) {
@@ -111,6 +115,16 @@
     const lineKey = (areaId, code) => `${areaId}|${code}`;
     const hasLines = pkg => Array.isArray(pkg.cost_codes) && pkg.cost_codes.length && Array.isArray(pkg.area_ids) && pkg.area_ids.length;
     const pkgInvites = pkg => invites.filter(i => i.package_id === pkg.id);
+    // What a vendor prices for this code: each building type, one site section, or (empty) one total for the whole job.
+    function pricedAreas(code) {
+        const all = shownAreas(), part = partBy.get(code);
+        if (!part) return all;
+        if (part === "building") { const b = all.filter(a => a.kind === "building"); return b.length ? b : all; }
+        if (part === "general") return [];
+        const mine = all.filter(a => a.kind === part);
+        return mine.length || setupType ? mine : all;
+    }
+    const budgetAreas = code => { const a = pricedAreas(code); return a.length ? a : shownAreas(); };
     const areaFacts = a => {
         if (isSection(a)) return a.name;
         const nums = String(a.building_numbers || "").split(/\s*,\s*/).filter(Boolean);
@@ -204,6 +218,18 @@
         const hid = await client().from("bid_project_hidden_codes").select("cost_code").eq("project_id", project.id);
         sheetReady = !hid.error;
         hiddenCodes = new Set((hid.data || []).map(r => r.cost_code));
+        const [setupRes, draftRes, partRes, ruleRes] = await Promise.all([
+            client().from("project_setups").select("building_type_id, building_type, status").eq("project_id", project.id).maybeSingle(),
+            client().from("bid_invite_drafts").select("data, updated_at, updated_by_name").eq("project_id", project.id).maybeSingle(),
+            client().from("project_cost_codes").select("cost_code, part").eq("project_id", project.id).eq("included", true),
+            client().from("cost_code_rules").select("vendor_tag_id, part"),
+        ]);
+        // Where each cost code's money goes: this project's own list first, then the Cost Codes page.
+        const byTag = new Map((ruleRes.data || []).map(r => [String(r.vendor_tag_id), r.part]));
+        partBy = new Map(codes.filter(c => c.vendor_tag_id && byTag.has(String(c.vendor_tag_id))).map(c => [c.code, byTag.get(String(c.vendor_tag_id))]));
+        (partRes.data || []).forEach(r => partBy.set(r.cost_code, r.part));
+        setupType = setupRes.data && setupRes.data.status === "done" && setupRes.data.building_type_id ? { id: String(setupRes.data.building_type_id), name: setupRes.data.building_type || "this building type" } : null;
+        draftRow = draftRes.data || null;
         $("bdLoading").style.display = "none";
         render();
     }
@@ -266,12 +292,14 @@
         const sheet = !pkg && canSend && !setup;
         $("bdListView").classList.toggle("hidden", !!pkg || sheet || setup);
         $("bdPackageView").classList.toggle("hidden", !pkg);
-        $("bdSheetView").classList.toggle("hidden", !sheet);
+        if (!sheet) reviewing = false;
+        $("bdSheetView").classList.toggle("hidden", !sheet || reviewing);
+        $("bdReviewView").classList.toggle("hidden", !sheet || !reviewing);
         $("bdSetupView").classList.toggle("hidden", !setup);
-        $("bdCards").classList.toggle("hidden", !!pkg || setup);
+        $("bdCards").classList.toggle("hidden", !!pkg || setup || reviewing);
         if (pkg) renderPackage(pkg);
         else if (setup) renderSetupSteps();
-        else if (sheet) renderSheet();
+        else if (sheet) { if (reviewing) renderReview(); else renderSheet(); }
         else renderList();
     }
 
@@ -620,7 +648,10 @@
     async function retry(inv) {
         busy.add(inv.id);
         render();
-        const { data, error } = await callBidFunction({ action: "send", package_id: inv.package_id, invite_ids: [inv.id] });
+        // Everything still unsent for this vendor goes in the same email.
+        const open = new Set(packages.filter(p => p.status === "open").map(p => p.id));
+        const mine = invites.filter(i => i.id === inv.id || (open.has(i.package_id) && ["pending", "failed"].includes(i.status) && i.company_id != null && String(i.company_id) === String(inv.company_id) && i.contact_email === inv.contact_email));
+        const { data, error } = await callBidFunction({ action: "send", invite_ids: mine.map(i => i.id) });
         busy.delete(inv.id);
         if (error || (data && data.failed && data.failed.length)) toast(`Didn't send: ${error || data.failed[0].error}`, "error");
         else toast(`Invite sent to ${inv.company_name}`);
@@ -640,12 +671,22 @@
     let vendorCache = null;
     async function loadVendorData() {
         if (vendorCache) return vendorCache;
+        // Supabase returns 1,000 rows at a time, so ask for every page.
+        const every = async build => {
+            const out = [];
+            for (let from = 0; ; from += 1000) {
+                const { data, error } = await build().range(from, from + 999);
+                if (error) throw error;
+                out.push(...(data || []));
+                if (!data || data.length < 1000) return { data: out };
+            }
+        };
         const [cos, contacts, cats, tags, ctags] = await Promise.all([
-            client().from("Companies").select("*").order("Name"),
-            client().from("Contacts").select("*"),
+            every(() => client().from("Companies").select("*").order("Name").order("id")),
+            every(() => client().from("Contacts").select("*").order("id")),
             client().from("vendor_tag_categories").select("*").order("sort_order"),
-            client().from("vendor_tags").select("*").order("name"),
-            client().from("company_tags").select("*"),
+            every(() => client().from("vendor_tags").select("*").order("name").order("id")),
+            every(() => client().from("company_tags").select("*").order("company_id").order("tag_id")),
         ]);
         const byCo = new Map();
         (contacts.data || []).forEach(c => {
@@ -1194,7 +1235,7 @@
                 <div id="bdSetupCoi"></div>${noAccess}
                 <p class="bd-setup-back">Buildings: ${esc(shownAreas().map(areaFacts).join(" · "))}${canManage ? ` · <button type="button" class="bl-link-btn" data-setup-act="buildings">Edit</button>` : ""}</p>`,
             3: `<h2>Open the Invite Sheet</h2>
-                <p>Every cost code with the vendors tagged for it. Check who should bid, add your budgets and details, then send them all at once.</p>
+                <p>Every cost code with the vendors tagged for it. Check who should bid, then review and send. Each vendor gets one email with all their cost codes.</p>
                 <button type="button" class="hm-btn hm-btn--primary" data-setup-act="open">Open the Invite Sheet</button>`,
         }[step];
         $("bdSetupSteps").innerHTML = body;
@@ -1226,20 +1267,46 @@
         if (sheet && sheet.projectId === project.id) return sheet;
         let saved = null;
         try { saved = JSON.parse(localStorage.getItem(SHEET_KEY()) || "null"); } catch (e) { saved = null; }
+        // "Save for later" puts it in the database, so the newest copy wins.
+        if (draftRow && draftRow.data && (!saved || String(draftRow.data.saved_at || "") > String(saved.saved_at || ""))) saved = draftRow.data;
+        saved = saved || {};
         const toMap = o => new Map(Object.entries(o || {}).map(([k, v]) => [k, new Set((v || []).map(String))]));
         sheet = {
             projectId: project.id,
-            sel: toMap(saved && saved.sel),
-            extra: toMap(saved && saved.extra),
-            rows: new Map(Object.entries((saved && saved.rows) || {})),
-            open: new Set(), showHidden: false, needOnly: false, sending: false,
+            sel: toMap(saved.sel),
+            extra: toMap(saved.extra),
+            rows: new Map(Object.entries(saved.rows || {})),
+            touched: new Set([...(saved.touched || []), ...Object.keys(saved.sel || {})]),
+            desc: saved.desc || "", contacts: new Map(Object.entries(saved.contacts || {})), skip: new Set((saved.skip || []).map(String)), files: new Set((saved.files || []).map(String)), fileFind: "",
+            open: new Set(), showHidden: false, needOnly: false, sending: false, showAll: false,
         };
+        const bar = saved.bar || {};
+        [["bdSheetDueDate", "due"], ["bdSheetDueTime", "time"], ["bdSheetContactName", "cname"], ["bdSheetContactEmail", "cemail"]].forEach(([id, k]) => { if (bar[k]) $(id).value = bar[k]; });
         return sheet;
     }
-    function sheetSave() {
-        const toObj = m => Object.fromEntries(Array.from(m.entries()).filter(([, v]) => v.size).map(([k, v]) => [k, Array.from(v)]));
+    function sheetData() {
+        const toObj = (m, keep) => Object.fromEntries(Array.from(m.entries()).filter(([k, v]) => v.size || keep(k)).map(([k, v]) => [k, Array.from(v)]));
         const rows = Object.fromEntries(Array.from(sheet.rows.entries()).filter(([, r]) => r && Object.values(r).some(x => x && (!Array.isArray(x) || x.length))));
-        try { localStorage.setItem(SHEET_KEY(), JSON.stringify({ sel: toObj(sheet.sel), extra: toObj(sheet.extra), rows })); } catch (e) {  }
+        const picked = new Map(Array.from(sheet.sel.entries()).filter(([k]) => sheet.touched.has(k)));
+        return { sel: toObj(picked, () => true), extra: toObj(sheet.extra, () => false), rows, touched: Array.from(sheet.touched), desc: sheet.desc, contacts: Object.fromEntries(sheet.contacts), skip: Array.from(sheet.skip), files: Array.from(sheet.files), bar: sheetDefaults(), saved_at: new Date().toISOString() };
+    }
+    function sheetSave() {
+        try { localStorage.setItem(SHEET_KEY(), JSON.stringify(sheetData())); } catch (e) {  }
+    }
+
+    // A vendor is checked for you when it has the cost code and the project's building type.
+    function vendorsWith(v, code) {
+        const ids = new Set(v.tags.filter(t => tagCodeOf(t.name) === code).map(t => String(t.id)));
+        return new Set(v.companyTags.filter(t => ids.has(String(t.tag_id))).map(t => String(t.company_id)));
+    }
+    function sheetPreselect(v) {
+        if (!setupType) return;
+        const typed = new Set(v.companyTags.filter(t => String(t.tag_id) === setupType.id).map(t => String(t.company_id)));
+        const ok = new Set(v.companies.filter(co => typed.has(String(co.id)) && !missingRequirements(v, co).length && emailContacts(v, co.id).length).map(co => String(co.id)));
+        codes.forEach(c => {
+            if (sheet.touched.has(c.code) || packageForCode(c.code)) return;
+            sheet.sel.set(c.code, new Set([...vendorsWith(v, c.code)].filter(id => ok.has(id))));
+        });
     }
     function rowData(code) {
         if (!sheet.rows.has(code)) sheet.rows.set(code, {});
@@ -1282,11 +1349,8 @@
     function rowMissing(code) {
         if (packageForCode(code)) return [];
         const miss = [];
-        const picked = (sheet.sel.get(code) || new Set()).size;
-        if (!picked) miss.push("vendors");
-        if (!shownAreas().length || shownAreas().some(a => budgetFor(a.id, code) == null)) miss.push("budget");
+        if (!(sheet.sel.get(code) || new Set()).size) miss.push("vendors");
         const v = rowValues(code);
-        if (!v.scope) miss.push("scope");
         const due = dueIsoFor(v);
         if (!due) miss.push("due date"); else if (new Date(due) <= new Date()) miss.push("due date (in the past)");
         if (!v.cname || !isEmail(v.cemail)) miss.push("contact");
@@ -1315,6 +1379,7 @@
         }
         if (!sheetVendors) $("bdSheetTable").innerHTML = `<p class="bl-soft" style="padding:18px">Loading vendors…</p>`;
         const v = sheetVendors || (sheetVendors = await loadVendorData());
+        sheetPreselect(v);
         if (!sheetFiles) {
             const { data } = await client().from("project_files").select("id, file_name, bucket, storage_path, category, created_at").eq("project_id", project.id).order("created_at", { ascending: false });
             sheetFiles = data || [];
@@ -1387,7 +1452,7 @@
         const warn3 = !hidden && count > 0 && count < 3 ? `<span class="bd-sheet-warn" title="Three bids per cost code is the goal">Only ${count} vendor${count === 1 ? "" : "s"}, 3 recommended</span>` : "";
 
         const budget = shownAreas().length
-            ? `<div class="bd-sheet-budgets">${shownAreas().map(a => {
+            ? `<div class="bd-sheet-budgets">${budgetAreas(code).map(a => {
                 const b = budgetFor(a.id, code);
                 return `<label class="bd-sheet-budget" title="${esc(a.name)}${isSection(a) ? " (whole site)" : " (per building)"}"><span>${esc(a.name)}${isSection(a) ? "" : ` <em>/bldg</em>`}</span><span class="bid-money-input"><span>$</span><input type="text" inputmode="decimal" data-sheet-budget="${esc(code)}" data-area="${esc(a.id)}" value="${esc(b == null ? "" : plainAmount(b))}" placeholder="0" ${hidden || !canManage ? "disabled" : ""}></span></label>`;
             }).join("")}</div>`
@@ -1419,14 +1484,13 @@
         const fq = (r._fileSearch || "").toLowerCase();
         const fileList = sheetFiles.filter(f => files.has(String(f.id)) || !fq || String(f.file_name).toLowerCase().includes(fq)).slice(0, fq ? 30 : 6);
         const picked = Array.from(sheet.sel.get(code) || []).map(id => sheetVendors.companies.find(co => String(co.id) === id)).filter(Boolean);
-        const name = `${code} ${codeLabel(code)}`;
         const field = (key, label, input) => `<label class="bd-sd-field"><span>${label}</span>${input}</label>`;
         const inp = (key, type, value, ph, extra) => `<input type="${type}" data-sheet-field="${esc(code)}" data-key="${key}" value="${esc(value || "")}" placeholder="${esc(ph || "")}" ${extra || ""}>`;
         return `<div class="bd-sheet-details" data-details="${esc(code)}">
             <div class="bd-sd-grid">
                 <div class="bd-sd-col">
                     <h4>1 · Bid details</h4>
-                    ${field("scope", "Scope of work <b>*</b>", `<textarea rows="4" data-sheet-field="${esc(code)}" data-key="scope" placeholder="What this cost code covers: sheets, inclusions, exclusions">${esc(r.scope || "")}</textarea>`)}
+                    ${field("scope", "Scope of work (optional)", `<textarea rows="4" data-sheet-field="${esc(code)}" data-key="scope" placeholder="What this cost code covers: sheets, inclusions, exclusions">${esc(r.scope || "")}</textarea>`)}
                     <div class="bd-sd-two">
                         ${field("due", "Bids due <b>*</b>", inp("due", "date", r.due || "", "", `data-default="${esc(d.due)}"`))}
                         ${field("time", "Time", inp("time", "time", r.time || d.time))}
@@ -1446,14 +1510,14 @@
                     <h4>2 · Plans &amp; specs <em>(optional)</em></h4>
                     <label class="bl-search"><span class="bl-search-icon" aria-hidden="true"></span><input type="search" data-sheet-filesearch="${esc(code)}" value="${esc(r._fileSearch || "")}" placeholder="Search project files" aria-label="Search project files"></label>
                     <div class="bd-files">${fileList.length ? fileList.map(f => `<label class="bd-file-pick"><input type="checkbox" data-sheet-file="${esc(code)}" value="${esc(f.id)}" ${files.has(String(f.id)) ? "checked" : ""}><span>${esc(f.file_name)}</span></label>`).join("") : `<p class="bl-soft bl-small">${sheetFiles.length ? "No files match." : "No files in this project yet."}</p>`}</div>
-                    <h4>3 · Review &amp; send</h4>
+                    <h4>3 · Who gets it</h4>
                     <div class="bd-sd-email">
                         <p><span>From</span>The Leeward Group</p>
                         <p><span>Reply-to</span>${esc(vals.cemail || "—")}</p>
-                        <p><span>Subject</span>Invitation to Bid – ${esc(project.name || "")} – ${esc(name)}</p>
+                        <p><span>Subject</span>Invitation to bid: ${esc(project.name || "")}</p>
                         <p><span>Sending to</span>${picked.length ? esc(picked.map(co => co.Name).join(", ")) : "<em>No vendors checked yet</em>"}</p>
                     </div>
-                    <p class="bid-field-hint">Each vendor gets their own email and can't see the others. They price one building of each type in the Vendor Portal.</p>
+                    <p class="bid-field-hint">Each vendor gets one email with all their cost codes, and can't see the others. They price one building of each type in the Vendor Portal.</p>
                     <label class="form-toggle-row"><input type="checkbox" data-sheet-field="${esc(code)}" data-key="remindNo" ${vals.remindNo ? "checked" : ""}><span>Remind if no response in 3 days</span></label>
                     <label class="form-toggle-row"><input type="checkbox" data-sheet-field="${esc(code)}" data-key="remindDue" ${vals.remindDue ? "checked" : ""}><span>Remind 1 day before bids are due</span></label>
                 </div>
@@ -1462,24 +1526,17 @@
     }
 
     function sheetCounts() {
-        const st = sheet;
         const vis = visibleCodes();
         const todo = vis.filter(code => !packageForCode(code));
         const notReady = todo.filter(code => rowMissing(code).length);
-        const ready = todo.length - notReady.length;
-        const adds = vis.filter(code => packageForCode(code) && (st.sel.get(code) || new Set()).size).length;
-        let invitesN = 0;
-        vis.forEach(code => { invitesN += (st.sel.get(code) || new Set()).size; });
-        $("bdSheetCount").innerHTML = !todo.length && !adds
+        const r = reviewGroups();
+        $("bdSheetCount").innerHTML = !todo.length && !r.length
             ? `Everything showing has been sent.`
-            : notReady.length
-                ? `<strong>${ready} of ${todo.length}</strong> cost codes ready · <button type="button" class="bl-link-btn" data-sheet-needonly>${st.needOnly ? "Show all" : `Show the ${notReady.length} that need work`}</button>`
-                : `<strong>All ${todo.length} cost codes ready</strong> · ${invitesN} invite${invitesN === 1 ? "" : "s"}`;
-        const canSendAll = !st.sending && !notReady.length && (todo.length + adds) > 0 && invitesN > 0;
-        $("bdSheetSendBtn").disabled = !canSendAll;
-        $("bdSheetSendBtn").classList.toggle("is-ready", canSendAll);
-        $("bdSheetSendBtn").textContent = st.sending ? "Sending…" : canSendAll ? `Send all ${invitesN} invites` : "Send all";
-        $("bdSheetSendBtn").title = canSendAll ? "" : "Every cost code still showing needs vendors, a budget, a scope, a due date and a contact. Hide the ones you're not bidding.";
+            : `<strong>${r.length} vendor${r.length === 1 ? "" : "s"}</strong> picked, one email each${notReady.length ? ` · <button type="button" class="bl-link-btn" data-sheet-needonly>${sheet.needOnly ? "Show all" : `Show the ${notReady.length} codes that need work`}</button>` : ""}`;
+        const ok = !sheet.sending && r.length > 0;
+        $("bdSheetSendBtn").disabled = !ok;
+        $("bdSheetSendBtn").classList.toggle("is-ready", ok);
+        $("bdSheetSendBtn").textContent = "Review the invites";
     }
 
     async function sheetToggleHidden(code) {
@@ -1489,7 +1546,7 @@
             ? await client().from("bid_project_hidden_codes").insert({ project_id: project.id, cost_code: code, hidden_by_name: staffName() })
             : await client().from("bid_project_hidden_codes").delete().eq("project_id", project.id).eq("cost_code", code);
         if (res.error) { toast(`Couldn't ${hide ? "hide" : "show"} ${code}: ${res.error.message}`, "error"); return; }
-        if (hide) { hiddenCodes.add(code); sheet.sel.delete(code); sheet.open.delete(code); sheetSave(); } else hiddenCodes.delete(code);
+        if (hide) { hiddenCodes.add(code); sheet.sel.delete(code); sheet.touched.delete(code); sheet.open.delete(code); sheetSave(); } else hiddenCodes.delete(code);
         toast(hide ? `${code} hidden on this project` : `${code} is back on this project`);
         renderSheet();
     }
@@ -1516,75 +1573,283 @@
         sheetCounts();
     }
 
-    async function sheetSend() {
-        const st = sheet;
-        const msg = (text, type) => formMsg("bdSheetMessage", text, type);
+    /* ---------- review the invites: one email per vendor ---------- */
+    const UNSENT = ["pending", "failed"];
+    const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    const openDue = pkg => pkg && pkg.status === "open" && new Date(pkg.due_at) > new Date();
+
+    // [{ id, name, co, codes: [cost codes to add], waiting: [invites saved but not sent] }]
+    function reviewGroups() {
+        const v = sheetVendors;
+        if (!v || !sheet) return [];
+        const map = new Map();
+        const add = (id, name) => { if (!map.has(id)) map.set(id, { id, name, co: v.companies.find(c => String(c.id) === id) || null, codes: [], waiting: [] }); return map.get(id); };
+        visibleCodes().forEach(code => {
+            const pkg = packageForCode(code);
+            if (pkg && !openDue(pkg)) return;
+            const already = new Set(pkg ? pkgInvites(pkg).map(i => String(i.company_id)) : []);
+            (sheet.sel.get(code) || new Set()).forEach(id => {
+                const co = v.companies.find(c => String(c.id) === id);
+                if (co && !already.has(id) && emailContacts(v, id).length) add(id, co.Name).codes.push(code);
+            });
+        });
+        invites.filter(i => UNSENT.includes(i.status) && i.company_id != null && openDue(packages.find(p => p.id === i.package_id)))
+            .forEach(i => add(String(i.company_id), i.company_name).waiting.push(i));
+        return Array.from(map.values()).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    }
+    function reviewScopes(g) {
+        return [...g.codes.slice().sort(codeSort).map(c => `${c} ${codeLabel(c)}`), ...g.waiting.map(i => (packages.find(p => p.id === i.package_id) || {}).name || "Bid")];
+    }
+    function reviewContact(g) {
+        const list = emailContacts(sheetVendors, g.id);
+        const was = g.waiting[0] ? String(g.waiting[0].contact_email || "").toLowerCase() : null;
+        return list.find(c => String(c.id) === sheet.contacts.get(g.id)) || list.find(c => was && String(c.Email).trim().toLowerCase() === was) || list[0] || null;
+    }
+    // Problems that would stop a send, for the codes someone is being invited to.
+    function reviewProblems(groups) {
+        const need = new Set(groups.flatMap(g => g.codes).filter(code => !packageForCode(code)));
+        const out = new Set();
+        need.forEach(code => rowMissing(code).filter(m => m !== "vendors").forEach(m => out.add(m)));
+        if (groups.some(g => !reviewContact(g))) out.add("a contact email for every vendor");
+        return Array.from(out);
+    }
+    function defaultDescription() {
+        const n = areas.filter(a => a.kind === "building" && a.enabled !== false).reduce((t, a) => t + (Number(a.building_count) || 0), 0);
+        const type = setupType ? setupType.name.toLowerCase() : "";
+        return [n > 1 ? `${n}-building` : n === 1 ? "One-building" : "", type, "project"].filter(Boolean).join(" ").replace(/^./, c => c.toUpperCase());
+    }
+
+    async function openReview() {
         if (!shownAreas().length) { openSetup(() => renderSheet()); return; }
-        const vis = visibleCodes();
-        if (vis.some(code => rowMissing(code).length)) { sheetCounts(); return; }
-        const jobs = vis.filter(code => (st.sel.get(code) || new Set()).size);
-        const total = jobs.reduce((n, code) => n + st.sel.get(code).size, 0);
-        if (!total) return;
-        if (!confirm(`Send ${total} invite${total === 1 ? "" : "s"} for ${jobs.length} cost code${jobs.length === 1 ? "" : "s"}? Each vendor gets an email right away.`)) return;
+        if (!sheetVendors) sheetVendors = await loadVendorData();
+        reviewing = true;
+        if (!sheet.desc) sheet.desc = defaultDescription();
+        render();
+        window.scrollTo(0, 0);
+        const main = document.querySelector(".main-content");
+        if (main) main.scrollTop = 0;
+    }
+
+    function renderReview() {
+        const v = sheetVendors, st = sheet, all = reviewGroups(), going = all.filter(g => !st.skip.has(g.id));
+        const d = sheetDefaults();
+        $("bdRevKicker").textContent = [project.name || "Project", setupType ? setupType.name : ""].filter(Boolean).join(", ");
+        $("bdRevCount").textContent = plural(going.length, "email") + " ready";
+        if (document.activeElement !== $("bdRevDue")) $("bdRevDue").value = d.due;
+        if (document.activeElement !== $("bdRevTime")) $("bdRevTime").value = d.time;
+        if (document.activeElement !== $("bdRevName")) $("bdRevName").value = d.cname;
+        if (document.activeElement !== $("bdRevEmail")) $("bdRevEmail").value = d.cemail;
+        if (document.activeElement !== $("bdRevDesc")) $("bdRevDesc").value = st.desc;
+        const own = [...new Set(going.flatMap(g => g.codes))].filter(c => !packageForCode(c) && (rowData(c).due || rowData(c).cemail));
+        $("bdRevOwn").textContent = own.length ? `${plural(own.length, "cost code")} ${own.length === 1 ? "has its" : "have their"} own due date or contact in Details: ${own.slice(0, 5).join(", ")}${own.length > 5 ? "…" : ""}` : "";
+
+        const shown = st.showAll ? all : all.slice(0, 12);
+        $("bdRevRows").innerHTML = shown.map(g => {
+            const list = emailContacts(v, g.id), pick = reviewContact(g), on = !st.skip.has(g.id), failed = g.waiting.find(i => i.status === "failed");
+            return `<div class="bd-rev-row ${on ? "" : "is-off"}">
+                <label class="bd-rev-vendor"><input type="checkbox" data-rev-skip="${esc(g.id)}" ${on ? "checked" : ""} ${st.sending ? "disabled" : ""}><strong>${esc(g.name)}</strong></label>
+                <div><span>${esc(reviewScopes(g).join(", "))}</span>${failed ? `<em class="bd-rev-bad">Didn't send last time: ${esc(failed.send_error || "unknown error")}</em>` : ""}</div>
+                <div>${list.length > 1 ? `<select data-rev-contact="${esc(g.id)}" aria-label="Contact for ${esc(g.name)}" ${st.sending ? "disabled" : ""}>${list.map(c => `<option value="${esc(c.id)}" ${pick && c.id === pick.id ? "selected" : ""}>${esc(c.Name || c.Email)}</option>`).join("")}</select>` : `<span>${esc(pick ? pick.Name || pick.Email : "No email on file")}</span>`}</div>
+                <div><button type="button" class="bl-link-btn" data-rev-see="${esc(g.id)}">See email</button></div></div>`;
+        }).join("") || `<div class="bl-empty"><p>No vendors picked yet. Go back and check the vendors you want.</p></div>`;
+        $("bdRevMore").classList.toggle("hidden", all.length <= 12 || st.showAll);
+        $("bdRevMore").textContent = `${all.length - 12} more vendors. Show all`;
+
+        const find = st.fileFind.trim().toLowerCase(), plans = (sheetFiles || []).filter(f => st.files.has(String(f.id)) || !find || String(f.file_name).toLowerCase().includes(find)).sort((a, b) => st.files.has(String(b.id)) - st.files.has(String(a.id)));
+        $("bdRevFileFind").parentElement.classList.toggle("hidden", (sheetFiles || []).length < 9);
+        $("bdRevFiles").innerHTML = plans.slice(0, 40).map(f => `<label class="bd-rev-other"><input type="checkbox" data-rev-file="${esc(f.id)}" ${st.files.has(String(f.id)) ? "checked" : ""} ${st.sending ? "disabled" : ""}><span>${esc(f.file_name)}</span></label>`).join("")
+            + (plans.length > 40 ? `<p class="bl-soft">${plans.length - 40} more. Search to find them.</p>` : "") || `<p class="bl-soft">${(sheetFiles || []).length ? "No files match." : "No files in this project yet. Add the plans in Project Files first."}</p>`;
+
+        const todo = visibleCodes().filter(c => !packageForCode(c));
+        const ready = co => !missingRequirements(v, co).length && emailContacts(v, co.id).length > 0;
+        const typed = new Set(setupType ? v.companyTags.filter(t => String(t.tag_id) === setupType.id).map(t => String(t.company_id)) : []);
+        const other = new Map(), blocked = new Map();
+        todo.forEach(code => vendorsWith(v, code).forEach(id => {
+            const co = v.companies.find(c => String(c.id) === id);
+            if (!co || (st.sel.get(code) || new Set()).has(id)) return;
+            if (!ready(co)) { blocked.set(id, co.Name); return; }
+            if (!setupType || typed.has(id)) return;
+            if (!other.has(id)) other.set(id, { co, codes: [] });
+            other.get(id).codes.push(code);
+        }));
+        $("bdRevOther").classList.toggle("hidden", !other.size);
+        if (other.size) {
+            $("bdRevOtherTitle").textContent = `Has the cost code, but not tagged ${setupType.name}`;
+            $("bdRevOtherRows").innerHTML = Array.from(other.values()).sort((a, b) => String(a.co.Name).localeCompare(String(b.co.Name))).map(o => `<label class="bd-rev-other"><input type="checkbox" data-rev-add="${esc(o.co.id)}" data-codes="${esc(o.codes.join(","))}" ${st.sending ? "disabled" : ""}><span><strong>${esc(o.co.Name)}</strong>, ${esc(o.codes.sort(codeSort).map(c => `${c} ${codeLabel(c)}`).join(", "))}</span></label>`).join("");
+        }
+        const none = todo.filter(c => !(st.sel.get(c) || new Set()).size);
+        const noScope = [...new Set(going.flatMap(g => g.codes))].filter(c => !packageForCode(c) && !rowValues(c).scope);
+        const say = (list, n = 6) => `${list.slice(0, n).join(", ")}${list.length > n ? ` and ${list.length - n} more` : ""}`;
+        const noPlans = [...new Set(going.flatMap(g => g.codes))].filter(c => !packageForCode(c) && !st.files.size && !rowValues(c).files.length);
+        $("bdRevNotes").innerHTML = [
+            noPlans.length ? `<p><strong>${noPlans.length === 1 ? "1 cost code goes" : `${noPlans.length} cost codes go`} out with no plans.</strong> Check the plans above so vendors can open them.</p>` : "",
+            none.length ? `<p><strong>${esc(say(none.map(codeLabel)))} ${none.length === 1 ? "has" : "have"} no vendors.</strong> Go back to add one, or leave ${none.length === 1 ? "it" : "them"} and use your own number.</p>` : "",
+            blocked.size ? `<p><strong>${plural(blocked.size, "vendor")} can't be invited yet.</strong> ${esc(say(Array.from(blocked.values())))}. They aren't approved, or have no email.</p>` : "",
+            noScope.length ? `<p><strong>${plural(noScope.length, "cost code")} ${noScope.length === 1 ? "has" : "have"} no scope of work written.</strong> That's okay if the plans cover it. You can add one in Details.</p>` : "",
+        ].join("");
+
+        const problems = reviewProblems(going);
+        const btn = $("bdRevSend");
+        btn.disabled = st.sending || !going.length || problems.length > 0;
+        btn.textContent = st.sending ? "Sending…" : `Send ${plural(going.length, "email")}`;
+        $("bdRevSave").disabled = $("bdRevBack").disabled = st.sending;
+        if (!st.sending && !$("bdRevMessage").classList.contains("error")) formMsg("bdRevMessage", going.length && problems.length ? `Still needs ${problems.join(", ")}.` : "", "error-soft");
+    }
+
+    async function reviewSaveDraft() {
+        sheetSave();
+        $("bdRevSave").disabled = true;
+        const { error } = await client().from("bid_invite_drafts").upsert({ project_id: project.id, data: sheetData(), updated_by_name: staffName(), updated_at: new Date().toISOString() });
+        $("bdRevSave").disabled = false;
+        if (error) { toast(/bid_invite_drafts/.test(error.message) ? "Saved on this computer only. Run supabase-one-email-invites.sql to save it for everyone." : `Saved on this computer only: ${error.message}`, "error"); return; }
+        toast("Saved. Anyone who sends invites can pick this up.");
+    }
+
+    async function reviewSee(id) {
+        const g = reviewGroups().find(x => x.id === id);
+        if (!g) return;
+        const c = reviewContact(g), d = sheetDefaults();
+        $("bdMailTo").textContent = c ? `To ${c.Name || g.name}, ${c.Email}` : g.name;
+        $("bdMailSubject").textContent = "Loading…";
+        $("bdMailFrame").srcdoc = "";
+        openOverlay("bdMailOverlay");
+        const scopes = [...g.codes.map(code => { const p = packageForCode(code); return { name: `${code} ${codeLabel(code)}`, due_at: p ? p.due_at : dueIsoFor(rowValues(code)) }; }),
+            ...g.waiting.map(i => { const p = packages.find(x => x.id === i.package_id) || {}; return { name: p.name, cost_codes: p.cost_codes, due_at: p.due_at }; })];
+        const first = g.codes[0] ? rowValues(g.codes[0]) : {};
+        const { data, error } = await callBidFunction({ action: "preview", draft: {
+            project_id: project.id, scopes, due_at: dueIsoFor({ due: d.due, time: d.time }), project_description: sheet.desc.trim() || null,
+            walkthrough_at: first.walk ? new Date(first.walk).toISOString() : null, walkthrough_location: first.walk ? first.walkWhere || "Project site" : null, questions_due_at: first.questions ? new Date(first.questions).toISOString() : null,
+            contact_name: d.cname, contact_email: d.cemail, sample_company_name: g.name, sample_contact_name: c ? c.Name : null,
+        } });
+        $("bdMailSubject").textContent = error ? `Couldn't load the email: ${error}` : data.subject;
+        $("bdMailFrame").srcdoc = error ? "" : data.html;
+    }
+
+    async function reviewSend() {
+        const st = sheet, going = reviewGroups().filter(g => !st.skip.has(g.id));
+        if (st.sending || !going.length || reviewProblems(going).length) return;
+        if (!confirm(`Send ${plural(going.length, "email")}? They go out right away.`)) return;
         const d = sheetDefaults();
         try { localStorage.setItem(CONTACT_STORAGE_KEY, JSON.stringify({ name: d.cname, email: d.cemail, phone: "" })); } catch (e) {  }
-        st.sending = true; st.open.clear(); renderSheet();
-        const v = sheetVendors || await loadVendorData();
-        const areaIds = shownAreas().map(a => a.id);
+        sheetSave();
+        st.sending = true;
+        formMsg("bdRevMessage", "Getting the invites ready…");
+        renderReview();
+        // Someone else may have sent some of these since this page opened.
+        const ours = new Set(packages.map(p => p.id));
+        const now = await client().from("bid_packages").select("id").eq("project_id", project.id);
+        if (now.error || (now.data || []).some(p => !ours.has(p.id))) {
+            st.sending = false;
+            if (!now.error) await load(); else renderReview();
+            formMsg("bdRevMessage", now.error ? `No emails were sent. ${now.error.message}` : "Someone else just sent invites on this project, so nothing was sent. Check the list again, then press Send.", "error");
+            return;
+        }
         const location = [project.site_address, [project.site_city, project.site_state].filter(Boolean).join(", "), project.site_zip].filter(Boolean).join(" ") || null;
         const toIso = x => (x ? new Date(x).toISOString() : null);
-        let sent = 0; const failed = [];
-        for (const [i, code] of jobs.entries()) {
-            msg(`Sending ${i + 1} of ${jobs.length}: ${code} ${codeLabel(code)}…`);
-            try {
+        const ids = new Map(going.map(g => [g.id, g.waiting.map(i => i.id)]));
+        const done = [];
+        // 1. Save everything first. If anything fails here, no email goes out and "Send" picks up where it stopped.
+        try {
+            for (const code of [...new Set(going.flatMap(g => g.codes))].sort(codeSort)) {
                 let pkg = packageForCode(code);
-                if (pkg && pkg.status !== "open") throw new Error("that package is already awarded");
                 if (!pkg) {
                     const vals = rowValues(code);
                     const { data, error } = await client().from("bid_packages").insert({
-                        project_id: project.id, name: `${code} ${codeLabel(code)}`, scope: vals.scope, location,
+                        project_id: project.id, name: `${code} ${codeLabel(code)}`, scope: vals.scope || null, location, project_description: st.desc.trim() || null,
                         due_at: dueIsoFor(vals), walkthrough_at: toIso(vals.walk), walkthrough_location: vals.walk ? (vals.walkWhere || "Project site") : null,
                         questions_due_at: toIso(vals.questions), contact_name: vals.cname, contact_email: vals.cemail,
                         remind_no_response: vals.remindNo, remind_before_due: vals.remindDue,
-                        cost_codes: [code], area_ids: areaIds, status: "open", created_by_name: staffName(),
+                        cost_codes: [code], area_ids: pricedAreas(code).map(a => a.id), status: "open", created_by_name: staffName(),
                     }).select("*").single();
                     if (error) throw error;
                     pkg = data; packages.unshift(pkg);
-                    if (vals.files.length) {
-                        const { error: fErr } = await client().from("bid_package_files").insert(vals.files.map((f, n) => ({ package_id: pkg.id, project_file_id: f, sort_order: n })));
-                        if (fErr) throw fErr;
+                    const known = new Set((sheetFiles || []).map(f => String(f.id)));
+                    const plans = [...new Set([...st.files, ...vals.files.map(String)])].filter(f => known.has(f));
+                    if (plans.length) {
+                        const { error: fErr } = await client().from("bid_package_files").insert(plans.map((f, n) => ({ package_id: pkg.id, project_file_id: f, sort_order: n })));
+                        if (fErr) {
+                            await client().from("bid_packages").delete().eq("id", pkg.id);
+                            packages = packages.filter(p => p.id !== pkg.id);
+                            throw fErr;
+                        }
                     }
                 }
-                const already = new Set(pkgInvites(pkg).map(x => String(x.company_id)));
-                const rows = Array.from(st.sel.get(code)).filter(id => !already.has(id)).map(id => {
-                    const co = v.companies.find(c => String(c.id) === id);
-                    const contact = co ? emailContacts(v, co.id)[0] : null;
-                    return co && contact ? { package_id: pkg.id, company_id: co.id, company_name: String(co.Name || "").trim() || "Vendor", contact_name: contact.Name || null, contact_email: String(contact.Email).trim() } : null;
-                }).filter(Boolean);
-                if (rows.length) {
-                    const { data: ins, error } = await client().from("bid_invites").insert(rows).select("id");
-                    if (error) throw error;
-                    const { data, error: sendErr } = await callBidFunction({ action: "send", package_id: pkg.id, invite_ids: (ins || []).map(r => r.id) });
-                    if (sendErr) throw new Error(sendErr);
-                    sent += (data && data.sent) || rows.length;
-                    if (data && data.failed && data.failed.length) data.failed.forEach(f => failed.push(`${f.company_name} (${code})`));
-                }
-                st.sel.delete(code); st.extra.delete(code); st.rows.delete(code); sheetSave();
-            } catch (err) {
-                failed.push(`${code}: ${err && err.message ? err.message : err}`);
+                const rows = going.filter(g => g.codes.includes(code)).map(g => {
+                    const c = reviewContact(g);
+                    return { package_id: pkg.id, company_id: g.co.id, company_name: String(g.co.Name || "").trim() || "Vendor", contact_name: c.Name || null, contact_email: String(c.Email).trim() };
+                });
+                const { data: ins, error } = await client().from("bid_invites").insert(rows).select("*");
+                if (error) throw error;
+                if (!ins || ins.length !== rows.length) throw new Error("the invites weren't saved");
+                ins.forEach(i => { invites.push(i); ids.get(String(i.company_id)).push(i.id); });
+                done.push(code);
             }
+            for (const g of going) {
+                const c = reviewContact(g), stale = c ? g.waiting.filter(i => String(i.contact_email).trim().toLowerCase() !== String(c.Email).trim().toLowerCase()) : [];
+                if (!stale.length) continue;
+                const { data, error } = await client().from("bid_invites").update({ contact_name: c.Name || null, contact_email: String(c.Email).trim() }).in("id", stale.map(i => i.id)).select("id");
+                if (error || (data || []).length !== stale.length) throw error || new Error(`couldn't change the contact for ${g.name}`);
+            }
+        } catch (err) {
+            st.sending = false;
+            done.forEach(code => { st.sel.delete(code); st.extra.delete(code); st.rows.delete(code); st.touched.delete(code); });
+            sheetSave();
+            await load();
+            formMsg("bdRevMessage", `No emails were sent. ${err && err.message ? err.message : err}. Press Send to try again.`, "error");
+            return;
+        }
+        done.forEach(code => { st.sel.delete(code); st.extra.delete(code); st.rows.delete(code); st.touched.delete(code); });
+        sheetSave();
+
+        // 2. Send, a few vendors at a time.
+        let emails = 0;
+        const failed = new Map();
+        for (let i = 0; i < going.length; i += 10) {
+            const part = going.slice(i, i + 10);
+            formMsg("bdRevMessage", `Sending ${Math.min(i + 10, going.length)} of ${going.length}…`);
+            const { data, error } = await callBidFunction({ action: "send", invite_ids: part.flatMap(g => ids.get(g.id)) });
+            if (error) part.forEach(g => failed.set(g.name, error));
+            else { emails += data.emails != null ? data.emails : part.length; (data.failed || []).forEach(f => failed.set(f.company_name, f.error)); }
         }
         st.sending = false;
-        msg(failed.length ? `Didn't send: ${failed.join("; ")}` : "", failed.length ? "error" : "");
-        toast(failed.length ? `Sent ${sent}; ${failed.length} didn't go out.` : `Sent ${sent} invite${sent === 1 ? "" : "s"}`, failed.length ? "error" : "success");
+        client().from("bid_invite_drafts").delete().eq("project_id", project.id).then(() => {}, () => {});
+        if (!failed.size) { reviewing = false; st.desc = ""; st.files.clear(); st.skip.clear(); st.contacts.clear(); sheetSave(); }
         await load();
+        if (failed.size) formMsg("bdRevMessage", `${plural(emails, "email")} sent. These didn't go out: ${Array.from(failed).map(([n, e]) => `${n} (${e})`).join("; ")}`, "error");
+        else toast(`Sent ${plural(emails, "email")}`);
+    }
+
+    function wireReview() {
+        $("bdRevBack").addEventListener("click", () => { reviewing = false; formMsg("bdRevMessage", ""); render(); });
+        $("bdRevSave").addEventListener("click", reviewSaveDraft);
+        $("bdRevSend").addEventListener("click", reviewSend);
+        $("bdRevMore").addEventListener("click", () => { sheet.showAll = true; renderReview(); });
+        $("bdMailClose").addEventListener("click", () => closeOverlay("bdMailOverlay"));
+        $("bdMailOverlay").addEventListener("click", e => { if (e.target === $("bdMailOverlay")) closeOverlay("bdMailOverlay"); });
+        document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("bdMailOverlay").classList.contains("hidden")) closeOverlay("bdMailOverlay"); });
+        [["bdRevDue", "bdSheetDueDate"], ["bdRevTime", "bdSheetDueTime"], ["bdRevName", "bdSheetContactName"], ["bdRevEmail", "bdSheetContactEmail"]].forEach(([from, to]) => $(from).addEventListener("input", () => { $(to).value = $(from).value; formMsg("bdRevMessage", ""); sheetSave(); renderReview(); }));
+        $("bdRevFileFind").addEventListener("input", () => { sheet.fileFind = $("bdRevFileFind").value; renderReview(); });
+        $("bdRevDesc").addEventListener("input", () => { sheet.desc = $("bdRevDesc").value; sheetSave(); });
+        $("bdReviewView").addEventListener("click", e => { const b = e.target.closest("[data-rev-see]"); if (b) reviewSee(b.dataset.revSee); });
+        $("bdReviewView").addEventListener("change", e => {
+            const t = e.target;
+            if (t.dataset.revSkip) { if (t.checked) sheet.skip.delete(t.dataset.revSkip); else sheet.skip.add(t.dataset.revSkip); }
+            else if (t.dataset.revFile) { if (t.checked) sheet.files.add(t.dataset.revFile); else sheet.files.delete(t.dataset.revFile); }
+            else if (t.dataset.revContact) sheet.contacts.set(t.dataset.revContact, t.value);
+            else if (t.dataset.revAdd) {
+                t.dataset.codes.split(",").forEach(code => { if (!sheet.sel.has(code)) sheet.sel.set(code, new Set()); sheet.sel.get(code).add(t.dataset.revAdd); sheet.touched.add(code); });
+                sheet.skip.delete(t.dataset.revAdd);
+            } else return;
+            formMsg("bdRevMessage", "");
+            sheetSave(); renderReview();
+        });
     }
 
     function wireSheet() {
         ["bdSheetSearch", "bdSheetDivision"].forEach(id => $(id).addEventListener(id === "bdSheetSearch" ? "input" : "change", () => renderSheet()));
         $("bdSheetShowHidden").addEventListener("click", () => { sheet.showHidden = !sheet.showHidden; renderSheet(); });
-        $("bdSheetSendBtn").addEventListener("click", sheetSend);
-        ["bdSheetDueDate", "bdSheetDueTime", "bdSheetContactName", "bdSheetContactEmail"].forEach(id => $(id).addEventListener("input", () => { if (sheet) renderSheet(); }));
+        $("bdSheetSendBtn").addEventListener("click", openReview);
+        ["bdSheetDueDate", "bdSheetDueTime", "bdSheetContactName", "bdSheetContactEmail"].forEach(id => $(id).addEventListener("input", () => { if (sheet) { sheetSave(); renderSheet(); } }));
         $("bdSheetView").addEventListener("click", e => {
             if (e.target.closest("[data-sheet-setup]")) { openSetup(() => renderSheet()); return; }
             if (e.target.closest("[data-sheet-needonly]")) { sheet.needOnly = !sheet.needOnly; renderSheet(); return; }
@@ -1598,7 +1863,7 @@
             if (x) {
                 e.preventDefault();
                 const code = x.dataset.sheetUnextra, id = x.dataset.id;
-                sheet.extra.get(code)?.delete(id); sheet.sel.get(code)?.delete(id);
+                sheet.extra.get(code)?.delete(id); sheet.sel.get(code)?.delete(id); sheet.touched.add(code);
                 sheetSave(); renderSheet();
             }
         });
@@ -1608,12 +1873,14 @@
                 const code = t.dataset.sheetPick;
                 if (!sheet.sel.has(code)) sheet.sel.set(code, new Set());
                 if (t.checked) sheet.sel.get(code).add(t.value); else sheet.sel.get(code).delete(t.value);
+                sheet.touched.add(code);
                 sheetSave(); renderSheet();
             } else if (t.dataset.sheetAdd && t.value) {
                 const code = t.dataset.sheetAdd;
                 if (!sheet.extra.has(code)) sheet.extra.set(code, new Set());
                 if (!sheet.sel.has(code)) sheet.sel.set(code, new Set());
                 sheet.extra.get(code).add(t.value); sheet.sel.get(code).add(t.value);
+                sheet.touched.add(code);
                 sheetSave(); renderSheet();
             } else if (t.dataset.sheetBudget) {
                 saveSheetBudget(t.dataset.sheetBudget, t.dataset.area, t.value);
@@ -1804,6 +2071,7 @@
         $("bdExportBtn").addEventListener("click", exportQuickBooks);
         $("bdSheetExportBtn").addEventListener("click", exportQuickBooks);
         wireSheet();
+        wireReview();
         wireSetupSteps();
         document.addEventListener("keydown", e => {
             if (e.key !== "Escape") return;

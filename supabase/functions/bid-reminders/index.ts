@@ -1,6 +1,5 @@
-import { BUSINESS_TZ, SERVICE_ROLE_KEY, businessDate, json, pause, sendEmail, serviceClient } from "../_shared/bid-common.ts";
-import { packageForEmail, renderBidEmail } from "../_shared/bid-email.ts";
-import { normalizeEmail } from "../_shared/vendor-common.ts";
+import { BUSINESS_TZ, SERVICE_ROLE_KEY, businessDate, json, serviceClient } from "../_shared/bid-common.ts";
+import { groupInvites, sendGroups } from "../_shared/bid-group.ts";
 
 const NO_RESPONSE_AFTER_DAYS = 3;
 
@@ -35,58 +34,42 @@ Deno.serve(async (req: Request) => {
   const tomorrow = addDays(today, 1);
   const noResponseCutoff = new Date(Date.now() - NO_RESPONSE_AFTER_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
-  const { data: packages, error } = await admin
+  const { data: open, error } = await admin
     .from("bid_packages")
     .select("*")
     .eq("status", "open")
     .gt("due_at", new Date().toISOString());
   if (error) return json({ ok: false, error: error.message }, 500);
 
-  let sent = 0;
-  const failed: { company_name: string; error: string }[] = [];
-  let first = true;
-
-  for (const pkg of packages || []) {
-    const dueDate = businessDate(new Date(pkg.due_at));
-    const dueTomorrow = pkg.remind_before_due && dueDate === tomorrow;
-
-    const { data: invites } = await admin.from("bid_invites").select("*").eq("package_id", pkg.id).in("status", ["sent", "viewed", "bidding"]);
-    const due: { invite: Row; kind: "reminder_due" | "reminder_no_response" }[] = [];
+  const packages = new Map<string, Row>((open || []).map((p: Row) => [p.id, p]));
+  const dueSoon: Row[] = [], noAnswer: Row[] = [];
+  for (const pkg of packages.values()) {
+    const dueTomorrow = pkg.remind_before_due && businessDate(new Date(pkg.due_at)) === tomorrow;
+    const { data: invites, error: iErr } = await admin.from("bid_invites").select("*").eq("package_id", pkg.id).in("status", ["sent", "viewed", "bidding"]);
+    if (iErr) return json({ ok: false, error: iErr.message }, 500);
     for (const invite of invites || []) {
-      if (dueTomorrow && !invite.due_reminder_sent_at) {
-        due.push({ invite, kind: "reminder_due" });
-      } else if (pkg.remind_no_response && (invite.status === "sent" || invite.status === "viewed") && (invite.reminder_count || 0) === 0
-        && invite.sent_at && invite.sent_at <= noResponseCutoff) {
-        due.push({ invite, kind: "reminder_no_response" });
-      }
-    }
-    if (!due.length) continue;
-
-    const { data: project } = await admin.from("projects").select("id, name, site_address, site_city, site_state, site_zip").eq("id", pkg.project_id).maybeSingle();
-    const { count: files } = await admin.from("bid_package_files").select("id", { count: "exact", head: true }).eq("package_id", pkg.id);
-    const { data: users } = await admin.from("vendor_users").select("email, language").in("email", due.map((d) => normalizeEmail(d.invite.contact_email)));
-    const langs = new Map((users || []).map((u: Row) => [normalizeEmail(u.email), u.language === "es" ? "es" : "en"]));
-    const emailPkg = packageForEmail(pkg, project);
-
-    for (const { invite, kind } of due) {
-      if (!first) await pause();
-      first = false;
-      // deno-lint-ignore no-explicit-any
-      const email = renderBidEmail(kind, emailPkg, invite, { lang: (langs.get(normalizeEmail(invite.contact_email)) as any) || "en", fileCount: files || 0 });
-      const result = await sendEmail({ to: invite.contact_email, subject: email.subject, html: email.html, text: email.text, replyTo: pkg.contact_email });
-      if (!result.ok) {
-        failed.push({ company_name: invite.company_name, error: result.error || "Unknown error" });
-        continue;
-      }
-      sent++;
-      const now = new Date().toISOString();
-      await admin.from("bid_invites").update(
-        kind === "reminder_due"
-          ? { due_reminder_sent_at: now, reminder_count: (invite.reminder_count || 0) + 1, last_reminded_at: now }
-          : { reminder_count: (invite.reminder_count || 0) + 1, last_reminded_at: now },
-      ).eq("id", invite.id);
+      if (dueTomorrow && !invite.due_reminder_sent_at) dueSoon.push(invite);
+      else if (pkg.remind_no_response && (invite.status === "sent" || invite.status === "viewed") && (invite.reminder_count || 0) === 0
+        && invite.sent_at && invite.sent_at <= noResponseCutoff) noAnswer.push(invite);
     }
   }
+
+  let sent = 0;
+  const failed: { company_name: string; error: string }[] = [];
+  // One reminder per vendor per project. If something is due tomorrow, that email covers the rest today.
+  const soon = groupInvites(dueSoon, packages), soonKeys = new Set(soon.map((g) => g.key));
+  const list = [
+    ...soon.map((group) => ({ group, kind: "reminder_due" as const })),
+    ...groupInvites(noAnswer, packages).filter((g) => !soonKeys.has(g.key)).map((group) => ({ group, kind: "reminder_no_response" as const })),
+  ];
+  await sendGroups(admin, list, async (r) => {
+    if (!r.ok) { failed.push({ company_name: r.group.invites[0].company_name, error: r.error || "Unknown error" }); return; }
+    sent++;
+    const now = new Date().toISOString(), due = soonKeys.has(r.group.key);
+    for (const i of r.group.invites) {
+      await admin.from("bid_invites").update({ reminder_count: (i.reminder_count || 0) + 1, last_reminded_at: now, ...(due ? { due_reminder_sent_at: now } : {}) }).eq("id", i.id);
+    }
+  });
 
   console.log(`bid-reminders ${today} (${BUSINESS_TZ}): sent ${sent}, failed ${failed.length}`);
   return json({ ok: true, sent, failed });

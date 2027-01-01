@@ -200,7 +200,7 @@
             </div>
         </div>
         <p class="bl-facts" id="bdSheetBuildings"></p>
-        <p class="bl-facts">Every cost code, with the vendors tagged for it on the Vendors page. For each one, check who should bid (3 is the goal), add the budget, and fill in the Details. Hide the codes this job doesn't need. When every row still showing is ready, <strong>Send all</strong> emails every vendor at once.</p>
+        <p class="bl-facts">Every cost code, with the vendors tagged for it. Check who should bid (3 is the goal), then press <strong>Review the invites</strong>. Each vendor gets one email with all their cost codes. Budgets, scopes and Details are optional.</p>
         <p class="workbook-page-message error hidden" id="bdSheetSetupNote">Hiding cost codes needs sql/supabase-bid-invite-sheet-setup.sql (run it in Supabase › SQL Editor).</p>
         <div class="bd-sheet-tools">
             <label class="bl-search"><span class="bl-search-icon" aria-hidden="true"></span><input type="search" id="bdSheetSearch" placeholder="Search codes or vendors" aria-label="Search codes or vendors"></label>
@@ -208,7 +208,7 @@
             <button type="button" class="bl-link-btn hidden" id="bdSheetShowHidden">Show hidden codes</button>
         </div>
         <div class="bl-table bd-sheet" id="bdSheetTable"></div>
-        <section class="hm-glass bl-strip bd-sheet-bar" aria-label="Send all">
+        <section class="hm-glass bl-strip bd-sheet-bar" aria-label="Review and send">
             <span class="hm-sheen" aria-hidden="true"></span>
             <div class="bd-sheet-bar-inner">
                 <div class="bd-sheet-bar-fields">
@@ -220,11 +220,50 @@
                 </div>
                 <div class="bd-sheet-bar-send">
                     <span id="bdSheetCount"></span>
-                    <button type="button" class="hm-btn hm-btn--primary" id="bdSheetSendBtn" disabled>Send all</button>
+                    <button type="button" class="hm-btn hm-btn--primary" id="bdSheetSendBtn" disabled>Review the invites</button>
                 </div>
             </div>
             <p class="auth-message" id="bdSheetMessage" role="status"></p>
         </section>
+    </div>
+
+    <div id="bdReviewView" class="hidden">
+        <div class="hm-head">
+            <div>
+                <p class="hm-date" id="bdRevKicker">Bids</p>
+                <h1 class="hm-greeting">Review the invites</h1>
+            </div>
+            <div class="hm-actions"><strong class="bd-rev-count" id="bdRevCount" aria-live="polite"></strong></div>
+        </div>
+        <section class="bd-rev-card bd-rev-fields" aria-label="What every email says">
+            <div class="bd-rev-pair"><label>Bids due<input type="date" id="bdRevDue"></label><label>Time<input type="time" id="bdRevTime"></label></div>
+            <div class="bd-rev-pair"><label>Questions go to<input type="text" id="bdRevName" maxlength="120"></label><label>Their email<input type="email" id="bdRevEmail" maxlength="200"></label></div>
+            <label>Project description<input type="text" id="bdRevDesc" maxlength="200" placeholder="12-building multifamily community"></label>
+            <p class="bd-rev-own" id="bdRevOwn"></p>
+        </section>
+        <section class="bd-rev-card" aria-label="Vendors getting an email">
+            <div class="bd-rev-row bd-rev-head" aria-hidden="true"><div>Vendor</div><div>Cost codes in their one email</div><div>Contact</div><div></div></div>
+            <div id="bdRevRows"></div>
+            <button type="button" class="bl-link-btn bd-rev-more hidden" id="bdRevMore"></button>
+        </section>
+        <section class="bd-rev-card" aria-labelledby="bdRevFilesTitle">
+            <h2 id="bdRevFilesTitle">Plans and documents</h2>
+            <p class="bl-soft">Every vendor here can open these after they say Yes. For a file only one cost code needs, use that code's Details.</p>
+            <label class="bl-search hidden"><span class="bl-search-icon" aria-hidden="true"></span><input type="search" id="bdRevFileFind" placeholder="Search project files" aria-label="Search project files"></label>
+            <div class="bd-rev-files" id="bdRevFiles"></div>
+        </section>
+        <section class="bd-rev-card hidden" id="bdRevOther">
+            <h2 id="bdRevOtherTitle"></h2>
+            <p class="bl-soft">These vendors won't get an email unless you check them.</p>
+            <div id="bdRevOtherRows"></div>
+        </section>
+        <div class="bd-rev-notes" id="bdRevNotes"></div>
+        <p class="auth-message" id="bdRevMessage" role="status"></p>
+        <div class="bd-rev-end">
+            <button type="button" class="hm-btn hm-glass" id="bdRevBack">Go back</button>
+            <button type="button" class="hm-btn hm-glass" id="bdRevSave">Save for later</button>
+            <button type="button" class="hm-btn hm-btn--primary" id="bdRevSend" disabled>Send</button>
+        </div>
     </div>
 
     <div id="bdCards">
@@ -259,6 +298,18 @@
     </div>
 
 </main>
+
+<div class="popup-overlay hidden" id="bdMailOverlay">
+    <div class="popup bd-mail" role="dialog" aria-modal="true" aria-labelledby="bdMailSubject">
+        <div class="workbook-preview-header">
+            <div><h2 id="bdMailSubject"></h2><p class="auth-inline-copy" id="bdMailTo"></p></div>
+            <button type="button" class="menu-btn" id="bdMailClose" aria-label="Close">✕</button>
+        </div>
+        <iframe id="bdMailFrame" title="Email preview" sandbox=""></iframe>
+    </div>
+</div>
+
+
 
 
 <div class="popup-overlay hidden" id="bdNewOverlay">

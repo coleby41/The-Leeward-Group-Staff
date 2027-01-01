@@ -62,7 +62,7 @@ export function formatDateTime(iso: string | null | undefined): string {
 export function formatMoney(value: unknown): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return "";
-  return n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2, minimumFractionDigits: 0 });
+  return n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(n) ? 0 : 2 });
 }
 
 export function businessDate(d: Date = new Date()): string {

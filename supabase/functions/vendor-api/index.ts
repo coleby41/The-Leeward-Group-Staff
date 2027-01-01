@@ -1,6 +1,7 @@
 import { CORS_HEADERS, escapeHtml, formatMoney, json, sendEmail, serviceClient } from "../_shared/bid-common.ts";
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 import { renderAddedToCompanyEmail, renderStaffEmail, renderTeamInviteEmail } from "../_shared/bid-email.ts";
+import { type InviteGroup, groupInvites, loadPackages, sendGroups, siteOf } from "../_shared/bid-group.ts";
 import { paperworkState } from "../_shared/paperwork.ts";
 import { COI_DATE_COLUMNS, describeDates, pickDates, readDates } from "../_shared/coi-lines.ts";
 import { type ContractLayout, stampVendor } from "../_shared/contract-pdf.ts";
@@ -245,6 +246,8 @@ async function fileUrl(ctx: VendorContext, body: Row) {
   if (!loaded) return fail("not_found", 404);
   const fileId = String(body.file_id || "");
   let allowed = loaded.invite.proposal_file_id === fileId;
+  // Plans open once they say Yes to the scope (2026-12-31).
+  if (!allowed && !["bidding", "bid_received", "awarded", "not_selected"].includes(loaded.invite.status)) return fail("answer_first", 403);
   if (!allowed) {
     const { data } = await ctx.admin.from("bid_package_files").select("id").eq("package_id", loaded.pkg.id).eq("project_file_id", fileId).maybeSingle();
     allowed = Boolean(data);
@@ -404,6 +407,249 @@ async function submitBid(ctx: VendorContext, body: Row) {
     if (!sent.ok) console.error("vendor-api: bid notification email failed:", sent.error);
   }
 
+  return json({ ok: true });
+}
+
+// ---------- every scope on a project, on one page (2026-12-31) ----------
+const SAID_YES = ["bidding", "bid_received"];
+const DECIDED = ["awarded", "not_selected"];
+
+async function loadInviteGroup(ctx: VendorContext, id: unknown): Promise<{ anchor: Row; project_id: string; scopes: { invite: Row; pkg: Row }[] } | null> {
+  const loaded = await loadInvite(ctx, id);
+  if (!loaded) return null;
+  const pkgs = must(await ctx.admin.from("bid_packages").select("*").eq("project_id", loaded.pkg.project_id).neq("status", "draft"));
+  const byId = new Map<string, Row>(pkgs.map((p: Row) => [p.id, p]));
+  const ids = [...byId.keys()], invites: Row[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    invites.push(...must(await ctx.admin.from("bid_invites").select("*").eq("company_id", ctx.company!.id).in("package_id", ids.slice(i, i + 100))));
+  }
+  const scopes = invites.filter((i) => i.status !== "pending" && i.status !== "failed").map((invite) => ({ invite, pkg: byId.get(invite.package_id) }))
+    .sort((a, b) => String(a.pkg.name).localeCompare(String(b.pkg.name), "en", { numeric: true }));
+  return { anchor: loaded.invite, project_id: loaded.pkg.project_id, scopes };
+}
+
+async function inviteGroup(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const g = await loadInviteGroup(ctx, body.id);
+  if (!g) return fail("not_found", 404);
+
+  if (!ctx.readOnly) {
+    const now = new Date().toISOString();
+    for (const { invite: inv } of g.scopes) {
+      if (inv.viewed_at) continue;
+      const patch: Row = { viewed_at: now, ...(inv.status === "sent" ? { status: "viewed" } : {}) };
+      await ctx.admin.from("bid_invites").update(patch).eq("id", inv.id).eq("status", inv.status);
+      Object.assign(inv, patch);
+    }
+  }
+
+  const ids = g.scopes.map((s) => s.invite.id), pkgIds = g.scopes.map((s) => s.pkg.id);
+  const [{ data: project }, prices, links] = await Promise.all([
+    ctx.admin.from("projects").select("name, project_code, site_address, site_city, site_state, site_zip").eq("id", g.project_id).maybeSingle(),
+    ctx.admin.from("bid_invite_prices").select("invite_id, area_id, cost_code, amount").in("invite_id", ids).then(must),
+    ctx.admin.from("bid_package_files").select("package_id, project_file_id, sort_order").in("package_id", pkgIds).order("sort_order").then(must),
+  ]);
+  const wanted = [...new Set([...links.map((l) => l.project_file_id), ...g.scopes.map((s) => s.invite.proposal_file_id)].filter(Boolean))];
+  const names = new Map<string, string>();
+  for (let i = 0; i < wanted.length; i += 100) {
+    must(await ctx.admin.from("project_files").select("id, file_name").in("id", wanted.slice(i, i + 100))).forEach((f) => names.set(String(f.id), f.file_name));
+  }
+
+  const seen = new Set<string>(), files: Row[] = [];
+  const scopes: Row[] = [];
+  for (const { invite: inv, pkg } of g.scopes) {
+    const lines = (await packageLines(ctx, pkg)).map((l: Row) => {
+      const mine = prices.find((x) => x.invite_id === inv.id && x.area_id === l.area_id && x.cost_code === l.cost_code);
+      return { ...l, amount: mine ? Number(mine.amount) : null };
+    });
+    if (SAID_YES.includes(inv.status) || DECIDED.includes(inv.status)) {
+      for (const l of links) {
+        const fid = String(l.project_file_id);
+        if (l.package_id !== pkg.id || seen.has(fid) || !names.has(fid)) continue;
+        seen.add(fid);
+        files.push({ id: fid, name: names.get(fid), invite_id: inv.id });
+      }
+    }
+    scopes.push({
+      id: inv.id, name: pkg.name, scope: pkg.scope || null, status: inv.status, bid_amount: inv.bid_amount, bid_notes: inv.bid_notes, bid_source: inv.bid_source,
+      responded_at: inv.responded_at, due_at: pkg.due_at, can_bid: canStillBid(pkg) && !DECIDED.includes(inv.status), lines,
+      proposal: inv.proposal_file_id && names.has(String(inv.proposal_file_id)) ? { id: inv.proposal_file_id, file_name: names.get(String(inv.proposal_file_id)) } : null,
+      coi: inv.status === "awarded" && inv.coi_requested_at ? { requested_at: inv.coi_requested_at, received_at: inv.coi_received_at || null } : null,
+    });
+  }
+
+  const byDue = g.scopes.map((s) => s.pkg).sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)));
+  const live = byDue.filter(canStillBid), from = live.length ? live : byDue;
+  const pick = (k: string) => from.find((p) => p[k])?.[k] || byDue.find((p) => p[k])?.[k] || null;
+  return json({
+    ok: true, id: g.anchor.id,
+    project: { id: g.project_id, name: project?.name || "", code: project?.project_code || "", description: pick("project_description"), location: pick("location") || siteOf(project) },
+    due_at: from[0].due_at, walkthrough_at: pick("walkthrough_at"), walkthrough_location: pick("walkthrough_location"), questions_due_at: pick("questions_due_at"),
+    contact: { name: pick("contact_name"), email: pick("contact_email"), phone: pick("contact_phone") },
+    scopes, files, files_waiting: new Set(links.map((l) => String(l.project_file_id))).size - files.length,
+  });
+}
+
+// Said No to everything still open: one thank-you email, once.
+async function thankIfAllNo(ctx: VendorContext, id: unknown): Promise<boolean> {
+  const g = await loadInviteGroup(ctx, id);
+  if (!g) return false;
+  const open = g.scopes.filter((s) => canStillBid(s.pkg) && !DECIDED.includes(s.invite.status));
+  if (!open.length || open.some((s) => s.invite.status !== "not_bidding")) return false;
+  const { data: claimed, error } = await ctx.admin.from("bid_invites").update({ thanked_at: new Date().toISOString() })
+    .in("id", open.map((s) => s.invite.id)).is("thanked_at", null).select("id");
+  if (error) { console.error("vendor-api: thank-you not recorded, so not sent:", error.message); return false; }
+  if (!claimed?.length) return false;
+  const packages = await loadPackages(ctx.admin, open.map((s) => s.pkg.id));
+  // To whoever answered, all scopes in one email.
+  const mine = open.map((s) => ({ ...s.invite, contact_email: ctx.user.email, contact_name: ctx.user.name || s.invite.contact_name }));
+  const groups: InviteGroup[] = groupInvites(mine, packages);
+  const [r] = await sendGroups(ctx.admin, groups.map((group) => ({ group, kind: "thanks" as const })), async () => {});
+  if (r?.ok) return true;
+  console.error("vendor-api: thank-you email failed:", r?.error);
+  await ctx.admin.from("bid_invites").update({ thanked_at: null }).in("id", claimed.map((c: Row) => c.id));
+  return false;
+}
+
+async function respondGroup(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const g = await loadInviteGroup(ctx, body.id);
+  if (!g) return fail("not_found", 404);
+  const answers: Row[] = Array.isArray(body.answers) ? body.answers.slice(0, 200) : [];
+  if (!answers.length) return fail("bad_choice");
+  const work: { invite: Row; choice: string }[] = [];
+  for (const a of answers) {
+    const s = g.scopes.find((x) => x.invite.id === String(a.invite_id));
+    if (!s) return fail("not_found", 404);
+    if (a.choice !== "bidding" && a.choice !== "not_bidding") return fail("bad_choice");
+    if (!canStillBid(s.pkg) || DECIDED.includes(s.invite.status)) return fail("closed", 409);
+    work.push({ invite: s.invite, choice: a.choice });
+  }
+  const now = new Date().toISOString();
+  for (const { invite: inv, choice } of work) {
+    if (choice === "bidding") {
+      if (SAID_YES.includes(inv.status)) continue;
+      const { error } = await ctx.admin.from("bid_invites").update({ status: "bidding", responded_at: now, decline_reason: null, decline_note: null }).eq("id", inv.id);
+      if (error) throw error;
+    } else if (inv.status !== "not_bidding") {
+      const { error } = await ctx.admin.from("bid_invites").update({
+        status: "not_bidding", responded_at: now, decline_reason: null, decline_note: null,
+        bid_amount: null, bid_notes: null, bid_received_on: null, bid_source: null, proposal_file_id: null,
+      }).eq("id", inv.id);
+      if (error) throw error;
+      const del = await ctx.admin.from("bid_invite_prices").delete().eq("invite_id", inv.id);
+      if (del.error) throw del.error;
+    }
+  }
+  const thanked = work.some((w) => w.choice === "not_bidding") ? await thankIfAllNo(ctx, body.id) : false;
+  return json({ ok: true, thanked });
+}
+
+// One proposal, and a price for every scope they said Yes to.
+async function submitBids(ctx: VendorContext, body: Row) {
+  const gate = needsCompany(ctx); if (gate) return gate;
+  const g = await loadInviteGroup(ctx, body.id);
+  if (!g) return fail("not_found", 404);
+  const given: Row[] = Array.isArray(body.bids) ? body.bids.slice(0, 200) : [];
+  if (!given.length || new Set(given.map((b) => String(b.invite_id))).size !== given.length) return fail("bad_amount", 400, { fields: ["prices"] });
+  if (body.itemized !== true) return fail("not_itemized", 400, { fields: ["itemized"] });
+  const yes = g.scopes.filter((s) => canStillBid(s.pkg) && SAID_YES.includes(s.invite.status));
+  if (yes.some((s) => !given.some((b) => String(b.invite_id) === s.invite.id))) return fail("missing_scope", 400);
+
+  // Check everything before saving anything.
+  const bids: { invite: Row; pkg: Row; amount: number; prices: Row[] }[] = [];
+  for (const b of given) {
+    const s = g.scopes.find((x) => x.invite.id === String(b.invite_id));
+    if (!s) return fail("not_found", 404);
+    if (!canStillBid(s.pkg) || DECIDED.includes(s.invite.status)) return fail("closed", 409);
+    if (!SAID_YES.includes(s.invite.status)) return fail("answer_first", 409);
+    const money = (v: unknown) => {
+      const raw = String(v ?? "").replace(/[$,\s]/g, "");
+      if (raw === "") return null;
+      const n = /^\d+(\.\d{1,2})?$/.test(raw) ? Number(raw) : NaN;
+      return Number.isFinite(n) && n <= 999999999999 ? n : NaN;
+    };
+    const lines = await packageLines(ctx, s.pkg);
+    let amount = 0;
+    const prices: Row[] = [];
+    if (lines.length) {
+      const list: Row[] = Array.isArray(b.prices) ? b.prices : [];
+      const used = new Set<string>();
+      for (const x of list) {
+        const line = lines.find((l: Row) => l.area_id === String(x.area_id) && l.cost_code === String(x.cost_code));
+        const key = `${x.area_id}|${x.cost_code}`;
+        if (!line || used.has(key)) return fail("bad_line", 400);
+        used.add(key);
+        const n = money(x.amount);
+        if (n === null) continue;
+        if (Number.isNaN(n)) return fail("bad_price", 400, { fields: [`${s.invite.id}|${key}`] });
+        prices.push({ invite_id: s.invite.id, area_id: line.area_id, cost_code: line.cost_code, amount: n });
+        amount += Math.round(n * 100) * line.building_count;
+      }
+      amount = amount / 100;
+    } else {
+      amount = money(b.amount) ?? 0;
+    }
+    if (!(amount > 0)) return fail("scope_price", 400, { fields: [s.invite.id], scope: s.pkg.name });
+    bids.push({ invite: s.invite, pkg: s.pkg, amount, prices });
+  }
+  const path = String(body.path || "");
+  if (!path.startsWith(bidsPrefix(g.project_id)) || path.includes("..") || !g.scopes.some((s) => path.includes(`-vendor-${s.invite.id.slice(0, 8)}-`))) return fail("missing_file", 400, { fields: ["file"] });
+  if (!(await fileExists(ctx, DOCS_BUCKET, path))) return fail("missing_file", 400, { fields: ["file"] });
+
+  const { data: project } = await ctx.admin.from("projects").select("name").eq("id", g.project_id).maybeSingle();
+  const projectName = project?.name || "a project";
+  const label = bids.length === 1 ? bids[0].pkg.name : `${bids.length} cost codes`;
+  const { data: fileRow, error: fileError } = await ctx.admin.from("project_files").insert({
+    project_id: g.project_id, category: BIDS_CATEGORY, subfolder: BIDS_SUBFOLDER, sub_subfolder: null,
+    bucket: DOCS_BUCKET, storage_path: path, source: "bid",
+    file_name: `${companyName(ctx)} - Bid - ${label} - ${safeFileName(body.file_name || path.split("/").pop())}`.replace(/[\\/]/g, "-").slice(0, 200),
+    uploaded_by_name: `${ctx.user.name || ctx.user.email} (${companyName(ctx)}, Vendor Portal)`,
+  }).select("id").single();
+  if (fileError) throw fileError;
+
+  const now = new Date(), notes = clean(body.notes, 2000);
+  for (const b of bids) {
+    const del = await ctx.admin.from("bid_invite_prices").delete().eq("invite_id", b.invite.id);
+    if (del.error) throw del.error;
+    if (b.prices.length) { const ins = await ctx.admin.from("bid_invite_prices").insert(b.prices); if (ins.error) throw ins.error; }
+    const { error } = await ctx.admin.from("bid_invites").update({
+      status: "bid_received", bid_amount: b.amount, bid_notes: notes,
+      bid_received_on: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(now),
+      bid_source: "portal", proposal_file_id: fileRow.id, submitted_by_vendor_user: ctx.user.id,
+      responded_at: now.toISOString(), decline_reason: null, decline_note: null,
+    }).eq("id", b.invite.id);
+    if (error) throw error;
+  }
+
+  // The bids are saved. A failed notice shouldn't tell the vendor otherwise.
+  try {
+    const total = formatMoney(bids.reduce((t, b) => t + b.amount, 0));
+    const staffLink = `${STAFF_PORTAL_URL}/pages/project-bids.html?id=${g.project_id}`;
+    const makers = [...new Set(bids.map((b) => b.pkg.created_by).filter(Boolean))] as string[];
+    if (makers.length) {
+      await notifyStaff(ctx.admin, makers, {
+        title: "Bid submitted", message: `${companyName(ctx)} submitted ${bids.length === 1 ? `a bid of ${total} for ${label}` : `bids on ${label}, ${total} total,`} on ${projectName}.`,
+        type: "bid_submitted", link_url: staffLink, link_label: "View bids",
+      });
+    }
+    for (const to of [...new Set(bids.map((b) => b.pkg.contact_email).filter(Boolean))] as string[]) {
+      const mail = renderStaffEmail({
+        subject: `Bid submitted – ${companyName(ctx)} – ${projectName}`, title: "Bid submitted", sub: `${projectName} · ${label}`,
+        paragraphs: [`<b>${escapeHtml(companyName(ctx))}</b> submitted ${bids.length === 1 ? "a bid" : `bids on ${bids.length} cost codes`} for <b>${escapeHtml(projectName)}</b> through the Vendor Portal.`],
+        rows: [
+          ...bids.map((b) => ({ label: b.pkg.name, value: formatMoney(b.amount) })),
+          ...(bids.length > 1 ? [{ label: "Total", value: total }] : []),
+          { label: "Submitted by", value: `${ctx.user.name || ""} <${ctx.user.email}>`.trim() },
+          ...(notes ? [{ label: "Notes", value: notes }] : []),
+          { label: "Proposal", value: "Project Files › Contracts & Procurement › Bids" },
+        ],
+        link: STAFF_PORTAL_URL ? staffLink : null, buttonLabel: "View Bids", footer: "Sent from the Leeward Group Vendor Portal to the bid package contact.",
+      });
+      const sent = await sendEmail({ to, subject: mail.subject, html: mail.html, text: mail.text });
+      if (!sent.ok) console.error("vendor-api: bid notification email failed:", sent.error);
+    }
+  } catch (e) { console.error("vendor-api: bid notice failed:", e); }
   return json({ ok: true });
 }
 
@@ -1654,7 +1900,7 @@ async function addCompany(ctx: VendorContext, body: Row) {
 
 const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Response>> = {
   me, set_language: setLanguage, update_me: updateMe, invites, invite, file_url: fileUrl, respond,
-  bid_upload_url: bidUploadUrl, submit_bid: submitBid, profile, update_company: updateCompany,
+  bid_upload_url: bidUploadUrl, submit_bid: submitBid, invite_group: inviteGroup, respond_group: respondGroup, submit_bids: submitBids, profile, update_company: updateCompany,
   doc_upload_url: docUploadUrl, save_doc: saveDoc,
   projects: projectsList, project: projectOne, project_coi_upload_url: projectCoiUploadUrl,
   save_project_coi: saveProjectCoi, project_file_url: projectFileUrl, sign_contract: signContract, doc_url: docUrl, team_add: teamAdd, team_remove: teamRemove, team_update: teamUpdate, team_resend: teamResend, setup_save: setupSave, notes_seen: notesSeen,
@@ -1668,7 +1914,7 @@ const ACTIONS: Record<string, (ctx: VendorContext, body: Row) => Promise<Respons
 };
 
 const WRITE_ACTIONS = new Set([
-  "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "update_company",
+  "set_language", "update_me", "respond", "bid_upload_url", "submit_bid", "respond_group", "submit_bids", "update_company",
   "doc_upload_url", "save_doc", "project_coi_upload_url", "save_project_coi",
   "sign_contract", "team_add", "team_remove", "team_update", "team_resend", "setup_save", "notes_seen", "request_update", "schedule_seen",
   "proposal_upload_url", "save_proposal", "save_layout", "welcome_seen", "add_company",
@@ -1688,6 +1934,7 @@ const ROLE_ACTIONS: Record<string, string[]> = {
   update_company: ["company"], doc_upload_url: ["company"], save_doc: ["company"], doc_url: ["company"],
   project_coi_upload_url: ["company"], save_project_coi: ["company"],
   invites: ["bidding"], invite: ["bidding"], file_url: ["bidding"], respond: ["bidding"], bid_upload_url: ["bidding"], submit_bid: ["bidding"],
+  invite_group: ["bidding"], respond_group: ["bidding"], submit_bids: ["bidding"],
   sign_contract: ["bidding"], proposal_upload_url: ["bidding"], save_proposal: ["bidding"],
   request_update: ["bidding", "company"],
   ...Object.fromEntries(Object.keys(PO_ACTIONS).map((a) => [a, ["accounting"]])),

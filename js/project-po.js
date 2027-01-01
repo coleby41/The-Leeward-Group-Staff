@@ -314,7 +314,8 @@
             const { data: invs, error: e2 } = await client().from("bid_invites").select("id, package_id, company_id, company_name, bid_amount, awarded_amount, status").in("package_id", pkgIds).eq("status", "awarded");
             if (e2) throw e2;
             const used = new Set(S.pos.filter(p => p.status !== "void").map(p => p.bid_invite_id).filter(Boolean));
-            const list = (invs || []).filter(i => !used.has(i.id));
+            const pkgOf = new Map(pkgs.map(p => [p.id, p]));
+            const list = (invs || []).filter(i => !used.has(i.id) && !(window.SovFromBids && window.SovFromBids.covered(i, pkgOf.get(i.package_id), S.pos)));
             if (!list.length) { pop.body.innerHTML = `<p class="pov-empty">Every awarded bid on this project already has a PO.</p>`; return; }
             const pkgById = new Map(pkgs.map(p => [p.id, p]));
             pop.body.innerHTML = `<p class="auth-inline-copy">Pick the award. The schedule of values starts with one group per cost code and building type, priced per building from the vendor's bid. Then split each group into its draw steps.</p>
@@ -985,6 +986,15 @@
         document.querySelectorAll('[data-acct-tab="po"], [data-acct-tab="payreq"]').forEach(b => { b.hidden = false; });
         if (window.AccountingTabs) window.AccountingTabs.refreshFromHash();
         await reload();
+        // A link from the contract popup opens one PO.
+        const url = new URL(window.location.href), want = url.searchParams.get("po");
+        if (want && S && S.pos.some(x => x.id === want)) {
+            openPoId = want;
+            if (window.AccountingTabs) window.AccountingTabs.show("po");
+            renderPOs();
+            url.searchParams.delete("po");
+            window.history.replaceState({}, "", url);
+        }
     }
 
     window.ProjectPO = { reload: () => project && reload(), data: () => S, access: () => can };

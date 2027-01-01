@@ -52,10 +52,18 @@ async function loadAll(admin: Row, projectId: string, companyId: number) {
       .eq("company_id", companyId).eq("status", "awarded").in("package_id", pkgIds)
       .order("responded_at", { ascending: false, nullsFirst: false });
     if (error) throw error;
-    const inv = (invs || [])[0];
-    if (inv) {
-      const pkg = (pkgsRes.data || []).find((p: Row) => p.id === inv.package_id) || {};
-      award = { invite_id: inv.id, amount: inv.awarded_amount != null ? Number(inv.awarded_amount) : inv.bid_amount != null ? Number(inv.bid_amount) : null, scope: pkg.scope || pkg.name || "", package_name: pkg.name || "", proposal_file_id: inv.proposal_file_id || null };
+    // One award per cost code since 2026-12-31, so the contract covers all of them.
+    const wins = (invs || []).map((inv: Row) => ({ inv, pkg: (pkgsRes.data || []).find((p: Row) => p.id === inv.package_id) || {} }))
+      .sort((a: Row, b: Row) => String(a.pkg.name || "").localeCompare(String(b.pkg.name || ""), "en", { numeric: true }));
+    if (wins.length) {
+      const amounts = wins.map(({ inv }: Row) => inv.awarded_amount ?? inv.bid_amount);
+      const scope = ({ pkg }: Row) => pkg.scope && wins.length > 1 ? `${pkg.name}: ${pkg.scope}` : pkg.scope || pkg.name || "";
+      award = {
+        invite_id: (invs || [])[0].id, count: wins.length,
+        amount: amounts.some((v: unknown) => v == null) ? null : Math.round(amounts.reduce((t: number, v: unknown) => t + Number(v), 0) * 100) / 100,
+        scope: wins.map(scope).filter(Boolean).join("\n"), package_name: wins.map(({ pkg }: Row) => pkg.name).filter(Boolean).join(", "),
+        proposal_file_id: (invs || []).find((i: Row) => i.proposal_file_id)?.proposal_file_id || null,
+      };
     }
   }
 
