@@ -980,11 +980,7 @@ async function wizardSaveAndFinishLater() {
 }
 
 async function finishProjectWizard() {
-    const isNew = !projectWizardState.id;
-    const savedId = await saveProjectFromWizard(isNew ? "Project created." : "Project updated.");
-    if (!isNew || !savedId) return;
-    const { error } = await window.supabaseClient.from("project_setups").select("project_id").limit(1);
-    if (!error) window.location.href = `/pages/project-setup.html?id=${encodeURIComponent(savedId)}`;
+    await saveProjectFromWizard("Project updated.");
 }
 
 async function uploadProjectFile(projectId, file, existingValue, options = {}) {
@@ -1206,7 +1202,7 @@ document.addEventListener("DOMContentLoaded", () => {
     applyProjectPermissionsToUI();
 
     const addBtn = document.getElementById("addProjectBtn");
-    if (addBtn) addBtn.addEventListener("click", () => openProjectWizard(null));
+    if (addBtn) addBtn.addEventListener("click", () => { window.location.href = "/pages/project-setup.html"; });
 
     const searchInput = document.getElementById("projectSearchInput");
     if (searchInput) searchInput.addEventListener("input", () => {

@@ -10,8 +10,9 @@
 
     async function facts(project) {
         const id = project.id;
-        const [setup, full, areas, coi, pkgs, codes, hidden, tasks, budget, vendors, contracts] = await Promise.all([
+        const [setup, started, full, areas, coi, pkgs, codes, hidden, tasks, budget, vendors, contracts] = await Promise.all([
             safe(db().from("project_setups").select("status").eq("project_id", id)),
+            safe(db().rpc("project_bids_started", { p_project: id })),
             safe(db().from("projects").select("*").eq("id", id).maybeSingle()),
             safe(db().from("bid_areas").select("id, enabled").eq("project_id", id)),
             safe(db().from("project_coi_templates").select("project_id").eq("project_id", id)),
@@ -54,7 +55,7 @@
         return {
             p,
             setupMissing: [["project code", p.project_code], ["address", p.site_address], ["owner entity", p.owner_entity]].filter(([, v]) => !v || !String(v).trim()).map(([k]) => k),
-            hasSetup: setup !== null,
+            hasSetup: setup !== null, started: started === true,
             hasAreas: (areas || []).some(a => a.enabled !== false),
             hasCoi: (coi || []).length > 0,
             sent: sentPkgs.length,
@@ -68,14 +69,15 @@
 
     function steps(f) {
         const q = `?id=${encodeURIComponent(f.p.id)}`;
+        const need = [...f.setupMissing, ...(f.hasAreas ? [] : ["buildings"])];
+        const onePage = f.hasSetup && !f.started; // Once bids start, buildings are changed on the Bids page.
         return [
-            { group: "Setup & bidding", title: "Finish the project setup",
-              done: !f.setupMissing.length,
-              sub: f.setupMissing.length ? `Still needs: ${f.setupMissing.join(", ")}.` : "Code, address and owner are in.",
-              go: `/pages/project-home.html?openWizard=${encodeURIComponent(f.p.id)}`, cta: "Edit project" },
-            { group: "Setup & bidding", title: "Set up the buildings",
-              done: f.hasAreas, sub: f.hasSetup && !f.hasAreas ? "Answer a few questions and the cost codes fill in." : "Building types and how many, so vendors can price per building.",
-              go: f.hasSetup && !f.hasAreas && !f.sent ? `/pages/project-setup.html${q}` : `/pages/project-bids.html${q}`, cta: f.hasSetup && !f.hasAreas && !f.sent ? "Answer the questions" : "Go to Bids" },
+            { group: "Setup & bidding", title: "Finish the new project questions",
+              done: !need.length,
+              sub: need.length ? `Still needs: ${need.join(", ")}.` : "The project details and buildings are in.",
+              ...(onePage ? { go: `/pages/project-setup.html${q}`, cta: "Answer the questions" }
+                  : f.setupMissing.length ? { go: `/pages/project-home.html?openWizard=${encodeURIComponent(f.p.id)}`, cta: "Edit project" }
+                  : { go: `/pages/project-bids.html${q}`, cta: "Go to Bids" }) },
             { group: "Setup & bidding", title: "Post the COI template",
               done: f.hasCoi, sub: "The insurance this job needs. Award emails can't go out without it.",
               go: `/pages/project-bids.html${q}`, cta: "Go to Bids" },

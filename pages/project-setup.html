@@ -315,7 +315,7 @@
 
     <section class="hm-head hcb-head">
         <div>
-            <p class="hm-date">New project: <span id="psProject"></span></p>
+            <p class="hm-date" id="psProject">New project</p>
             <h1 class="hm-greeting" id="psTitle">Tell us about the job</h1>
         </div>
     </section>
@@ -325,13 +325,14 @@
 
     <div id="psBody" hidden>
         <div class="ps-layout" id="psStepQ">
-            <section class="ps-card" id="psQuestions" aria-label="Questions"></section>
+            <section class="ps-card" aria-label="Questions"><div id="psDetails"></div><div id="psQuestions"></div></section>
             <aside class="ps-rail">
                 <span class="cc-soft">Your answers bring in</span>
                 <strong id="psCount" aria-live="polite"></strong>
                 <div id="psParts"></div>
                 <span class="cc-soft" id="psLeft"></span>
-                <button type="button" class="auth-button" id="psNext">See the cost codes</button>
+                <nav class="ps-jump" id="psJump" aria-label="Jump to"></nav>
+                <button type="button" class="auth-button" id="psNext" data-save>See the cost codes</button>
                 <button type="button" class="auth-button auth-button--secondary" data-later data-save>Save and finish later</button>
                 <p class="cc-msg" id="psRailMsg" role="status"></p>
             </aside>
@@ -414,6 +415,8 @@
 <script src="/js/notifications.js"></script>
 <script src="/js/change-password.js"></script>
 <script src="/js/permissions.js"></script>
+<script src="/js/project-fields.js"></script>
+<script src="/js/coi-template.js"></script>
 <script src="/js/cost-code-rules.js"></script>
 <script src="/js/project-setup.js"></script>
 <script src="/js/nav-access.js"></script>

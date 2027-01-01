@@ -119,6 +119,17 @@
         if (!on) syncSend();
     }
 
+    // The job's retainage from the new project questions, until this contract has its own.
+    async function jobRetainage(res, projectId) {
+        if (!res.ok || (res.fields.retainage != null && res.fields.retainage !== "")) return false;
+        const { data } = await db().from("project_setups").select("answers").eq("project_id", projectId).maybeSingle();
+        const pct = data && data.answers ? data.answers.retainage : "";
+        if (pct == null || pct === "") return false;
+        res.fields = { ...res.fields, retainage: Number(pct) };
+        res.missing = (res.missing || []).filter(m => m !== "Retainage %");
+        return true;
+    }
+
     async function open(projectId, vendor, onChange) {
         inject();
         ctx = { projectId, vendor, onChange, data: null, fields: {}, dirty: false, busy: false, status: null, missing: [] };
@@ -129,6 +140,7 @@
         document.body.classList.add("popup-active");
         setBusy(true);
         const res = await call("prefill", { project_id: projectId, company_id: vendor.company_id });
+        const filled = await jobRetainage(res, projectId);
         if (!ctx) return;
         setBusy(false);
         if (!res.ok) { $("cbBody").innerHTML = ""; setMessage(res.error || "Couldn't load the contract.", "error"); return; }
@@ -136,6 +148,7 @@
         ctx.fields = { ...res.fields };
         ctx.status = res.status;
         ctx.missing = res.missing || [];
+        if (filled) ctx.dirty = true; // So it saves with the contract.
         render();
     }
 
@@ -337,7 +350,9 @@
         if (!made) { setMessage(problem, "error"); return; }
         ctx.changed = true;
         const res = await call("prefill", { project_id: at.projectId, company_id: at.vendor.company_id });
+        const filled = await jobRetainage(res, at.projectId);
         if (ctx !== at) return;
+        if (filled) ctx.dirty = true;
         if (res.ok) { ctx.data = res; ctx.fields = { ...res.fields }; ctx.status = res.status; ctx.missing = res.missing || []; render(); }
         setMessage(made.off.length
             ? `${made.po.po_number} is made, but check it: ${made.off.map(o => `${o.name} adds to ${money(o.sov)} and was awarded at ${money(o.awarded)}`).join("; ")}.`
