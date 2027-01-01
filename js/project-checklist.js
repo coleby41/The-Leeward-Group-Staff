@@ -10,8 +10,7 @@
 
     async function facts(project) {
         const id = project.id;
-        const [setup, started, full, areas, coi, pkgs, codes, hidden, tasks, budget, vendors, contracts] = await Promise.all([
-            safe(db().from("project_setups").select("status").eq("project_id", id)),
+        const [started, full, areas, coi, pkgs, codes, hidden, tasks, budget, vendors, contracts] = await Promise.all([
             safe(db().rpc("project_bids_started", { p_project: id })),
             safe(db().from("projects").select("*").eq("id", id).maybeSingle()),
             safe(db().from("bid_areas").select("id, enabled").eq("project_id", id)),
@@ -55,7 +54,7 @@
         return {
             p,
             setupMissing: [["project code", p.project_code], ["address", p.site_address], ["owner entity", p.owner_entity]].filter(([, v]) => !v || !String(v).trim()).map(([k]) => k),
-            hasSetup: setup !== null, started: started === true,
+            started: started === true,
             hasAreas: (areas || []).some(a => a.enabled !== false),
             hasCoi: (coi || []).length > 0,
             sent: sentPkgs.length,
@@ -67,41 +66,36 @@
         };
     }
 
+    // In the order the team does them. A step opens once every step before it is done.
+    // This only locks the list: the pages themselves stay open from the sidebar.
     function steps(f) {
         const q = `?id=${encodeURIComponent(f.p.id)}`;
-        const need = [...f.setupMissing, ...(f.hasAreas ? [] : ["buildings"])];
-        const onePage = f.hasSetup && !f.started; // Once bids start, buildings are changed on the Bids page.
-        return [
-            { group: "Setup & bidding", title: "Finish the new project questions",
-              done: !need.length,
-              sub: need.length ? `Still needs: ${need.join(", ")}.` : "The project details and buildings are in.",
-              ...(onePage ? { go: `/pages/project-setup.html${q}`, cta: "Answer the questions" }
-                  : f.setupMissing.length ? { go: `/pages/project-home.html?openWizard=${encodeURIComponent(f.p.id)}`, cta: "Edit project" }
-                  : { go: `/pages/project-bids.html${q}`, cta: "Go to Bids" }) },
-            { group: "Setup & bidding", title: "Post the COI template",
-              done: f.hasCoi, sub: "The insurance this job needs. Award emails can't go out without it.",
+        const need = [...f.setupMissing, ...(f.hasAreas ? [] : ["buildings"]), ...(f.hasCoi ? [] : ["COI template"])];
+        const onBids = f.started && !f.hasAreas && !f.setupMissing.length; // Once bids start, buildings are changed on the Bids page.
+        const list = [
+            { title: "Answer the project questions",
+              done: !need.length, sub: `Still needs: ${need.join(", ")}.`,
+              ...(onBids ? { go: `/pages/project-bids.html${q}`, cta: "Go to Bids" } : { go: `/pages/project-setup.html${q}`, cta: "Answer the questions" }) },
+            { title: "Send the bid invites",
+              done: f.sent > 0, sub: "Check the vendors on the bid sheet, then send.",
               go: `/pages/project-bids.html${q}`, cta: "Go to Bids" },
-            { group: "Setup & bidding", title: "Send bid invites",
-              done: f.sent > 0, sub: f.sent ? `${f.sent} bid package${f.sent === 1 ? "" : "s"} sent.` : "Check vendors on the Invite Sheet and Send all.",
-              go: `/pages/project-bids.html${q}`, cta: "Open Invite Sheet" },
-            { group: "Setup & bidding", title: "Award every cost code",
+            { title: "Build the timeline",
+              done: f.hasTasks && f.planLocked, sub: f.hasTasks ? "The dates are in. Lock the plan so you can see if the job is ahead or behind." : "Add the phases and dates while the bids come in, then lock the plan.",
+              go: `/pages/project-timeline.html${q}`, cta: "Go to Timeline" },
+            { title: "Award the cost codes",
               done: f.bidsReady && f.codesTotal > 0 && f.codesLeft === 0,
-              sub: f.codesTotal ? `${f.codesTotal - f.codesLeft} of ${f.codesTotal} cost codes awarded. Hide the ones this job doesn't need.` : "Award the winners on each bid package.",
+              sub: f.codesTotal ? `${f.codesTotal - f.codesLeft} of ${f.codesTotal} awarded.` : "Pick the winner for each cost code.",
               go: `/pages/project-bids.html${q}`, cta: "Go to Bids" },
-            { group: "Vendor paperwork", title: "Clear every vendor for site",
+            { title: "Check the budget",
+              done: f.hasBudget, sub: "It builds itself from the budgets on the bid sheet. Open it and make sure the numbers look right.",
+              go: `/pages/project-accounting.html${q}`, cta: "Go to Accounting" },
+            { title: "Clear the vendors for site",
               done: f.working > 0 && f.notCleared === 0,
-              sub: f.working ? (f.notCleared ? `${f.notCleared} of ${f.working} vendors still need a contract, W-9 or COI.` : `All ${f.working} vendors have their contract, W-9 and COI.`) : "Once vendors are awarded, collect their contract, W-9 and COI.",
-              go: `/pages/project-accounts.html${q}`, cta: "Accounts" },
-            { group: "Schedule & budget", title: "Build the timeline",
-              done: f.hasTasks, sub: "Phases, tasks and milestones for the job.",
-              go: `/pages/project-timeline.html${q}`, cta: "Timeline" },
-            { group: "Schedule & budget", title: "Lock the plan",
-              done: f.planLocked, sub: "Locks today's dates as the plan, so you can see if the job is ahead or behind.",
-              go: `/pages/project-timeline.html${q}`, cta: "Timeline" },
-            { group: "Schedule & budget", title: "Import the budget",
-              done: f.hasBudget, sub: "Bring in the AIA budget so invoices and draws have lines to land on.",
-              go: `/pages/project-accounting.html${q}`, cta: "Accounting" },
+              sub: f.working ? `${f.notCleared} of ${f.working} still need a contract, W-9 or COI.` : "Each vendor needs a contract, W-9 and COI.",
+              go: `/pages/project-accounts.html${q}`, cta: "Go to Accounts" },
         ];
+        const next = list.findIndex(s => !s.done);
+        return list.map((s, i) => ({ ...s, state: s.done ? "done" : i === next ? "next" : "locked", waits: next + 1 }));
     }
 
     function theoLine(list, f) {
@@ -129,18 +123,14 @@
         if (!onboarding(f.p.status)) { showDashboard(); return; }
         const list = steps(f);
         const done = list.filter(s => s.done).length;
-        const next = list.findIndex(s => !s.done);
-        let lastGroup = null;
-        const rows = list.map((s, i) => {
-            const head = s.group !== lastGroup ? `<li class="pcl-group">${esc(s.group)}</li>` : "";
-            lastGroup = s.group;
-            const state = s.done ? "is-done" : i === next ? "is-next" : "";
-            return `${head}<li class="pcl-step ${state}">
-                <span class="pcl-check" aria-hidden="true">${s.done ? "✓" : i + 1}</span>
-                <span class="pcl-text"><strong>${esc(s.title)}</strong><span>${esc(s.sub)}</span></span>
-                ${s.done ? `<span class="pcl-done">Done</span>` : `<a class="pcl-go ${i === next ? "pcl-go--next" : ""}" href="${esc(s.go)}">${esc(s.cta)} ›</a>`}
-            </li>`;
-        }).join("");
+        const LOCK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+        const rows = list.map((s, i) => `<li class="pcl-step is-${s.state}">
+                <span class="pcl-check" aria-hidden="true">${s.state === "done" ? "✓" : s.state === "locked" ? LOCK : i + 1}</span>
+                <span class="pcl-text"><strong>${esc(s.title)}</strong>${s.state === "next" ? `<span>${esc(s.sub)}</span>` : ""}</span>
+                ${s.state === "done" ? `<span class="pcl-done">Done</span>`
+                    : s.state === "locked" ? `<span class="pcl-wait">${i === list.findIndex(x => x.state === "locked") ? `Opens after step ${s.waits}` : `<span class="pcl-sr">Locked</span>`}</span>`
+                    : `<a class="pcl-go pcl-go--next" href="${esc(s.go)}">${esc(s.cta)}</a>`}
+            </li>`).join("");
         box.innerHTML = `
             <div class="pov-section-head"><h2>Team checklist</h2><span class="pcl-count">${done} of ${list.length} done</span></div>
             <div class="pcl-theo"><span class="hc-buddy pcl-buddy" data-buddy="${done === list.length ? "wave" : "clipboard"}" data-say="Hi, I'm Theo!"></span><p class="pcl-say">${esc(theoLine(list, f))}</p></div>

@@ -318,6 +318,7 @@
             <p class="hm-date" id="psProject">New project</p>
             <h1 class="hm-greeting" id="psTitle">Tell us about the job</h1>
         </div>
+        <a class="cc-link" id="psBackTo" href="/pages/project-home.html">Back to projects</a>
     </section>
 
     <p class="cc-soft" id="psLoading" role="status">Loading…</p>
@@ -327,14 +328,16 @@
         <div class="ps-layout" id="psStepQ">
             <section class="ps-card" aria-label="Questions"><div id="psDetails"></div><div id="psQuestions"></div></section>
             <aside class="ps-rail">
-                <span class="cc-soft">Your answers bring in</span>
+                <span class="cc-soft" id="psLead">Your answers bring in</span>
                 <strong id="psCount" aria-live="polite"></strong>
                 <div id="psParts"></div>
                 <span class="cc-soft" id="psLeft"></span>
                 <nav class="ps-jump" id="psJump" aria-label="Jump to"></nav>
                 <button type="button" class="auth-button" id="psNext" data-save>See the cost codes</button>
-                <button type="button" class="auth-button auth-button--secondary" data-later data-save>Save and finish later</button>
+                <button type="button" class="auth-button auth-button--secondary" id="psSave" data-later data-save>Save and finish later</button>
                 <p class="cc-msg" id="psRailMsg" role="status"></p>
+                <button type="button" class="auth-button ps-float" id="psFloat" data-later data-save hidden>Save</button>
+                <button type="button" class="cc-link cc-bad" id="psDelete" hidden>Delete project</button>
             </aside>
         </div>
 
@@ -358,6 +361,36 @@
     </div>
 
 </main>
+
+<div class="popup-overlay hidden" id="deleteProjectConfirmOverlay">
+    <div class="popup popup--danger">
+        <div class="delete-confirm-header">
+            <span class="delete-confirm-icon" aria-hidden="true"></span>
+            <h2>Delete this project?</h2>
+        </div>
+
+        <div class="delete-confirm-warning-box">
+            <p>This will <strong>permanently</strong> remove the project record and any uploaded plan files for this project. This action cannot be undone.</p>
+        </div>
+
+        <label class="auth-field delete-confirm-name-field">
+            <span>Type <strong id="deleteProjectConfirmName"></strong> below to confirm</span>
+            <input type="text" id="deleteProjectConfirmNameInput" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+
+        <label class="delete-confirm-checkbox-row">
+            <input type="checkbox" id="deleteProjectConfirmUnderstandCheckbox">
+            <span>I understand this action is permanent and cannot be undone.</span>
+        </label>
+
+        <p class="auth-message" id="deleteProjectConfirmMessage"></p>
+
+        <div class="popup-buttons">
+            <button type="button" class="auth-button auth-button--secondary" id="cancelDeleteProjectBtn">Cancel</button>
+            <button type="button" class="auth-button auth-button--red" id="confirmDeleteProjectBtn" disabled>Delete Project</button>
+        </div>
+    </div>
+</div>
 
 <div class="popup-overlay hidden" id="changePasswordModalOverlay">
     <div class="popup">

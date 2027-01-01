@@ -23,12 +23,12 @@
     // The project's own details. They save on the project itself, so Edit project shows the same thing.
     const DETAILS = ["name", "project_code", "site_address", "site_city", "site_state", "site_zip", "site_county", "owner_entity", "owner_name", "owner_phone", "owner_email", "lender_name", "contract_value", "start_date", "permit_number"];
     const NEEDED = [["name", "project name"], ["project_code", "project code"], ["site_address", "address"], ["owner_entity", "legal owner"]];
-    let D = {}, savedD = {}, files = {}, pm = "", team = { members: [], staff: [], canChange: false }, coi = null, setupStatus = "", madeHere = false, leaving = false;
+    let D = {}, savedD = {}, files = {}, pm = "", team = { members: [], staff: [], canChange: false }, coi = null, setupStatus = "", madeHere = false, leaving = false, locked = false, editing = false;
 
     const answersDirty = () => JSON.stringify([S, kept]) !== clean;
     const changedDetails = () => Object.fromEntries(DETAILS.filter(k => (D[k] ?? "") !== (savedD[k] ?? "")).map(k => [k, D[k] || null]));
     const dirty = () => answersDirty() || Object.keys(changedDetails()).length > 0 || Object.keys(files).length > 0 || !!pm;
-    const canDetails = () => !projectId || madeHere || may("projects.edit");
+    const canDetails = () => !projectId || madeHere || (may("projects.edit") && project.status !== "archived");
     const count = t => { const c = String(t ?? "").replace(/sq\.?\s*ft\.?|sf|units?|[,\s]/gi, ""); return c === "" ? 0 : /^\d+(\.\d+)?$/.test(c) ? Number(c) : NaN; };
     const typeName = () => (cat.types.find(t => t.id === S.type) || {}).name || "";
 
@@ -42,6 +42,14 @@
             if (!r.in && S.add.includes(c.id)) return { ...x, included: true, source: "added", why: "You added it" };
             return x;
         }).filter(x => !x.misc);
+    }
+
+    // A finished project keeps its saved list until an answer that decides the codes is changed.
+    function matchSaved() { S.add = kept.filter(x => x.source === "added").map(x => x.id); S.cut = kept.filter(x => x.source === "removed").map(x => x.id); S.owner = kept.filter(x => x.source === "owner").map(x => x.id); }
+    function rework() {
+        if (!kept) return;
+        matchSaved(); kept = null;
+        $("psRailMsg").textContent = "The cost codes were worked out again. Look them over before you save."; $("psRailMsg").className = "cc-msg cc-warn";
     }
 
     function buildingProblem() {
@@ -78,7 +86,7 @@
         return row(n, q.label, `<div class="ps-chips">${as.map(a => chip(`data-many="${q.key}" data-id="${a.id}"`, a.label, (S.many[q.key] || []).includes(a.id))).join("")}</div>`);
     }
 
-    const box = (k, label, more) => `<label class="cc-field ps-in"><span>${esc(label)}</span><input type="text" data-d="${k}" value="${esc(D[k] ?? "")}" autocomplete="off" data-lpignore="true" data-1p-ignore ${more || ""}></label>`;
+    const box = (k, label, more) => `<label class="cc-field ps-in"><span>${esc(label)}</span><input type="text" data-d="${k}" value="${esc(k === "contract_value" && D[k] && !Number.isNaN(Number(D[k])) ? Number(D[k]).toLocaleString("en-US", { maximumFractionDigits: 2 }) : D[k] ?? "")}" autocomplete="off" data-lpignore="true" data-1p-ignore ${more || ""}></label>`;
     const fields = (...x) => `<div class="ps-fields">${x.join("")}</div>`;
     const fileRow = (k, accept, label, on) => `<label class="cc-field ps-in ps-wide"><span>${esc(label)}</span><input type="file" data-file="${k}" accept="${accept}"></label>${on ? `<p class="cc-soft">On file: ${esc(on)}. Picking a new one replaces it.</p>` : ""}`;
 
@@ -88,13 +96,13 @@
         const rows = [
             ["What's the project called?", fields(box("name", "Project name", `placeholder="Riverfront Flats"`), box("project_code", "Project code", `maxlength="12" class="ps-up" placeholder="RF"`)), "Incident reports, back charges and VPOs are numbered with the code."],
             ["Where is it?", fields(box("site_address", "Street address", `data-wide`), box("site_city", "City"), box("site_state", "State", `maxlength="2" class="ps-up" placeholder="NC"`), box("site_zip", "Zip", `inputmode="numeric"`), box("site_county", "County", `placeholder="New Hanover"`))],
-            ["Who's the project manager?", lead ? `<p class="ps-plain">${esc(who ? who.full_name || who.username : "Already picked")}. Change it from the project team.</p>`
-                : team.canChange ? `<select id="psPm" aria-label="Project manager"><option value="">Pick someone, or leave for later</option>${team.staff.map(s => `<option value="${esc(s.auth_user_id)}">${esc(s.full_name || s.username)}</option>`).join("")}</select>` : `<p class="ps-plain">Not picked yet. A Project Admin can add one from the project team.</p>`, "They sign the contracts."],
+            ["Who's the project manager?", team.canChange && project.status !== "archived" ? `<select id="psPm" aria-label="Project manager">${lead ? "" : `<option value="">Pick someone, or leave for later</option>`}${lead && !who ? `<option value="${esc(lead.user_id)}" selected>${esc(project.project_manager_name || "Former staff")}</option>` : ""}${team.staff.map(s => `<option value="${esc(s.auth_user_id)}" ${lead && s.auth_user_id === lead.user_id ? "selected" : ""}>${esc(s.full_name || s.username)}</option>`).join("")}</select>`
+                : `<p class="ps-plain">${lead ? esc(who ? who.full_name || who.username : project.project_manager_name || "Already picked") : "Not picked yet"}. A Project Admin can change it.</p>`, "They sign the contracts."],
             ["Who owns it?", fields(box("owner_entity", "Legal owner", `data-wide placeholder="6828 Market St., LLC"`), box("owner_name", "Contact name"), box("owner_phone", "Contact phone", `inputmode="tel"`), box("owner_email", "Contact email", `inputmode="email"`)), "Use the exact legal name. It goes on contracts and lien waivers."],
             ["Who's the lender?", fields(box("lender_name", "Lender", `placeholder="Dogwood Bank"`))],
             ["What's the contract?", fields(box("contract_value", "Original contract ($)", `inputmode="decimal" placeholder="4,200,000"`), box("start_date", "Start date", `data-date`), box("permit_number", "Permit number", `placeholder="Optional"`)), "VPOs add to the contract on their own."],
-            ["How much retainage do we hold?", fields(`<label class="cc-field ps-in"><span>Retainage %</span><input type="text" inputmode="decimal" id="psRet" value="${esc(S.retainage ?? "")}" placeholder="10" autocomplete="off"></label>`), "It fills in on each new contract. You can change it there, like for materials only."],
-            ...(may("projects.manage_bid_invites") && window.CoiTemplate ? [["Do you have the COI template?", fields(fileRow("coi", "application/pdf,.pdf", "COI template (PDF)", coi && coi.file && coi.file.file_name)), "The insurance this job needs. Vendors can't send a COI until it's here."]] : []),
+            ["How much retainage do we hold?", fields(`<label class="cc-field ps-in"><span>Retainage %</span><input type="text" inputmode="decimal" id="psRet" value="${esc(S.retainage ?? "")}" placeholder="10" autocomplete="off" ${locked ? "disabled" : ""}></label>`), locked ? "Bids have started. Change it on each contract." : "It fills in on each new contract. You can change it there, like for materials only."],
+            ...(may("projects.manage_bid_invites") && window.CoiTemplate && project.status !== "archived" ? [["Do you have the COI template?", fields(fileRow("coi", "application/pdf,.pdf", "COI template (PDF)", coi && coi.file && coi.file.file_name)), "The insurance this job needs. Vendors can't send a COI until it's here."]] : []),
             ["Do you have a cover photo?", fields(fileRow("cover", "image/*", "Cover photo", D.cover_photo_url ? "a photo" : ""))],
         ];
         $("psDetails").innerHTML = `<h2 id="psSec0" tabindex="-1">The project</h2>` + rows.map(([t, b, sub], i) => row(i + 1, t, b, sub)).join("");
@@ -106,8 +114,19 @@
 
     function paintRows(table, html) { table.querySelectorAll("tbody").forEach(b => b.remove()); table.insertAdjacentHTML("beforeend", html); }
 
-    let firstQ = 1, jumps = [];
+    let firstQ = 1, jumps = [], areaCount = 0;
+    // Once bids start, the buildings and codes belong to the Bids page. They show here, but aren't edited here.
+    function renderLocked() {
+        const size = b => [count(b.units) ? `${b.units} units each` : "", count(b.gbsf) ? `${Number(count(b.gbsf)).toLocaleString("en-US")} gross sq ft each` : ""].filter(Boolean).join(", ");
+        jumps = [["The project", 0], ["The buildings", 1]];
+        $("psQuestions").innerHTML = `<h2 id="psSec1" tabindex="-1">The buildings</h2>`
+            + row(firstQ, "Which buildings?", areaCount ? S.buildings.map(b => `<p class="ps-plain"><b>${esc(b.name)}</b>, ${nums(b.numbers).length ? `building ${esc(nums(b.numbers).join(", "))}` : "no numbers yet"}${size(b) ? `, ${esc(size(b))}` : ""}</p>`).join("") : `<p class="ps-plain">None yet.</p>`, project.status === "archived" ? "This project is archived." : "Bids have started, so these are changed on the Bids page.")
+            + row(firstQ + 1, "Which cost codes?", `${kept ? `<button type="button" class="cc-link" data-codes>See the ${kept.filter(x => x.included).length} cost codes</button>` : ""} <a class="cc-link ps-bids" href="/pages/project-bids.html?id=${encodeURIComponent(projectId)}">Go to Bids</a>`);
+        renderRail();
+    }
+
     function renderQuestions() {
+        if (locked) return renderLocked();
         let n = firstQ, html = "", section = "The buildings";
         html += `<h2 id="psSec1" tabindex="-1">${section}</h2>` + row(n++, "What are we building?", `<div class="ps-chips">${cat.types.map(t => chip(`data-kind="${t.id}"`, t.name, S.type === t.id)).join("")}</div>`);
         html += row(n++, "Which building types and numbers?", `<p class="cc-soft">List the building numbers for each type. We count them for you.</p>${S.buildings.map((b, i) => `<div class="ps-bt"><input type="text" data-bname="${i}" value="${esc(b.name)}" maxlength="80" aria-label="Name of building type ${i + 1}"><input type="text" data-bldg="${i}" value="${esc(b.numbers)}" placeholder="3, 7, 8" aria-label="Building numbers for ${esc(b.name)}"><span data-count="${i}">${plural(nums(b.numbers).length, "building")}</span>${S.buildings.length > 1 ? `<button type="button" class="cc-link" data-drop="${i}" aria-label="Remove ${esc(b.name)}">Remove</button>` : ""}${canSizes() ? `<div class="ps-size">${[["units", "Units in each"], ["gbsf", "Gross sq ft in each"], ["leasable_sf", "Leasable sq ft in each"]].map(([k, l]) => `<label class="cc-field"><span>${l}</span><input type="text" inputmode="numeric" data-size="${k}" data-at="${i}" value="${esc(b[k] ?? "")}" placeholder="Optional"></label>`).join("")}</div>` : ""}</div>`).join("")}
@@ -127,14 +146,20 @@
         renderRail();
     }
 
+    // On phones and tablets the buttons are at the bottom of a long page, so Save follows along once something changes.
+    function paintFloat() { $("psFloat").hidden = view !== "questions" || !dirty() || (!!projectId && project.status === "archived"); }
+
     function renderRail() {
+        paintFloat();
         const list = codes(), got = list.filter(x => x.included);
-        $("psCount").textContent = S.type ? plural(got.length, "cost code") : "Pick a building type";
-        $("psParts").innerHTML = S.type ? R.PARTS.map(([k, l]) => `<p><span>${esc(l)}</span><b>${got.filter(x => x.part === k).length}</b></p>`).join("") : "";
-        $("psLeft").textContent = S.type ? `${plural(list.length - got.length, "code")} left off. You can check them on the next page.` : "Your answers bring in the cost codes.";
+        const bldgs = S.buildings.reduce((n, b) => n + nums(b.numbers).length, 0), list2 = S.type || kept;
+        $("psLead").textContent = locked || editing ? "This project has" : "Your answers bring in";
+        $("psCount").textContent = locked && !kept ? plural(bldgs, "building") : list2 ? plural(got.length, "cost code") : "Pick a building type";
+        $("psParts").innerHTML = list2 && !(locked && !kept) ? R.PARTS.map(([k, l]) => `<p><span>${esc(l)}</span><b>${got.filter(x => x.part === k).length}</b></p>`).join("") : "";
+        $("psLeft").textContent = locked ? "" : list2 ? `${plural(list.length - got.length, "code")} left off. You can check them on the next page.` : "Your answers bring in the cost codes.";
         const m = $("psBldgMsg"), b = buildingProblem();
         if (m) m.textContent = /more than once|^Check/.test(b) ? b : "";
-        const left = { 0: NEEDED.filter(([k]) => !String(D[k] || "").trim()).length, 1: (S.type ? 0 : 1) + (S.buildings.some(x => !nums(x.numbers).length) ? 1 : 0) };
+        const left = { 0: NEEDED.filter(([k]) => !String(D[k] || "").trim()).length, 1: locked ? 0 : (S.type ? 0 : 1) + (S.buildings.some(x => !nums(x.numbers).length) ? 1 : 0) };
         $("psJump").innerHTML = jumps.map(([l, i]) => `<button type="button" class="cc-link" data-jump="${i}"><span>${esc(l)}</span>${left[i] ? `<small>${left[i]} needed</small>` : ""}</button>`).join("");
     }
 
@@ -151,24 +176,25 @@
             const r = rows.filter(x => R.divisionOf(x.code) === d), on = !wide || open.has(d);
             return `<tbody><tr class="cc-div"><th scope="rowgroup" colspan="5">${esc(R.DIVISIONS[d] || "Other")} <span>${plural(r.length, "code")}</span></th><td>${wide ? `<button type="button" class="cc-link" data-div="${d}" aria-expanded="${on}">${on ? "Hide" : "Show"}<span class="cc-sr"> ${esc(R.DIVISIONS[d] || "Other")}</span></button>` : ""}</td></tr>${on ? r.map(x => `
                 <tr><td><b>${esc(x.code)}</b></td><td>${esc(x.name)}</td><td>${esc(goes(x))}</td><td>${esc(x.why)}</td><td class="${x.vendors ? "" : "cc-warn"}">${x.vendors ? plural(x.vendors, "vendor") : "No vendors"}</td>
-                <td>${started ? "" : `<button type="button" class="cc-link" data-swap="${x.id}">${x.included ? "Remove" : "Add"}<span class="cc-sr"> ${esc(x.name)}</span></button>`}</td></tr>`).join("") : ""}</tbody>`;
+                <td>${locked ? "" : `<button type="button" class="cc-link" data-swap="${x.id}">${x.included ? "Remove" : "Add"}<span class="cc-sr"> ${esc(x.name)}</span></button>`}</td></tr>`).join("") : ""}</tbody>`;
         }).join(""));
         $("psNone").hidden = rows.length > 0;
-        const p = started ? "" : problem(list);
+        const p = locked ? "" : problem(list);
         if (!busy) { $("psEndMsg").textContent = p; $("psEndMsg").className = "cc-msg cc-bad"; }
         $("psDone").disabled = !!p || busy;
     }
 
     function render() {
+        paintFloat();
         $("psStepQ").hidden = view !== "questions"; $("psStepS").hidden = view !== "summary";
-        $("psTitle").textContent = view === "questions" ? "Tell us about the job" : started ? "This project's cost codes" : "Check the cost codes";
+        $("psTitle").textContent = view === "questions" ? (editing ? "Edit project" : "Tell us about the job") : locked ? "This project's cost codes" : "Check the cost codes";
         if (view === "questions") renderQuestions(); else renderSummary();
     }
 
     function toggle(list, id) { return list.includes(id) ? list.filter(x => x !== id) : [...list, id]; }
 
     function swap(id) {
-        if (kept) { kept = kept.map(x => x.id !== id ? x : { ...x, included: !x.included, source: x.included ? "removed" : "added", why: x.included ? "You removed it" : "You added it" }); return renderSummary(); }
+        if (kept) { kept = kept.map(x => x.id !== id ? x : { ...x, included: !x.included, source: x.included ? "removed" : "added", why: x.included ? "You removed it" : "You added it" }); matchSaved(); return renderSummary(); }
         const x = codes().find(c => c.id === id);
         if (x.source === "owner") S.owner = S.owner.filter(c => c !== id);
         else if (x.source === "removed") S.cut = S.cut.filter(c => c !== id);
@@ -207,7 +233,7 @@
         }
         Object.assign(savedD, Object.fromEntries(DETAILS.map(k => [k, D[k] ?? ""])));
         project = { ...project, id: projectId, name: D.name };
-        $("psProject").textContent = `New project: ${D.name}`;
+        $("psProject").textContent = editing ? D.name : `New project: ${D.name}`; $("psBackTo").href = `/pages/projects.html?id=${encodeURIComponent(projectId)}`; $("psBackTo").textContent = "Back to the project"; $("psDelete").hidden = !may("projects.delete");
 
         if (pm) {
             const { data: mine } = await sb.from("project_members").select("id, user_id, role").eq("project_id", projectId).eq("user_id", pm);
@@ -215,11 +241,18 @@
             const { data, error } = await (has ? t.update({ role: "project_manager" }).eq("id", has.id) : t.insert({ project_id: projectId, user_id: pm, role: "project_manager", can_view_financials: false, created_by: me.id || null })).select("id");
             if (error || !data || !data.length) { console.error("Project manager:", error); missed.push("the project manager (add them from the project team)"); }
             else {
+                // The new one is in first, then the last one goes back to regular staff on the project.
+                const old = team.members.find(m => m.role === "project_manager");
+                if (old && old.user_id !== pm) {
+                    const moved = await sb.from("project_members").update({ role: "staff" }).eq("id", old.id).select("id");
+                    if (moved.error || !moved.data.length) { console.error("Last project manager:", moved.error); missed.push("taking the last project manager off that role (change it from the project team)"); }
+                }
                 const s = team.staff.find(x => x.auth_user_id === pm), name = s ? s.full_name || s.username : null;
                 const named = await sb.from(PF.PROJECTS_TABLE).update({ project_manager_name: name }).eq("id", projectId);
                 if (named.error) console.warn("Project manager name:", named.error);
-                team.members = [{ user_id: pm, role: "project_manager" }]; pm = "";
-                $("psPm").outerHTML = `<p class="ps-plain">${esc(name)}. Change it from the project team.</p>`;
+                team.members = [...team.members.filter(m => m.user_id !== pm && m !== old), { id: data[0].id, user_id: pm, role: "project_manager" }]; pm = "";
+                const none = $("psPm").querySelector('option[value=""]');
+                if (none) none.remove();
             }
         }
         if (files.cover) {
@@ -255,27 +288,35 @@
     // how: "later" keeps a draft, "next" does too on the way to the cost codes, "done" finishes.
     async function save(how) {
         if (busy) return false;
-        const done = how === "done", out = view === "questions" ? $("psRailMsg") : $("psEndMsg");
-        const say = (t, bad) => { out.textContent = t; out.className = `cc-msg ${bad ? "cc-bad" : "cc-good"}`; };
+        // On a finished project, saving has to finish it again so Bids gets the change.
+        const again = how === "later" && setupStatus === "done", done = how === "done", out = view === "questions" ? $("psRailMsg") : $("psEndMsg");
+        const small = view === "questions" && window.matchMedia("(max-width: 900px)").matches;
+        const say = (t, bad) => {
+            out.textContent = t; out.className = `cc-msg ${bad ? "cc-bad" : "cc-good"}`;
+            if (small && t && t !== "Saving…" && window.showToast) window.showToast(t, { type: bad ? "error" : "success" });
+        };
         busy = true;
         document.querySelectorAll("[data-save]").forEach(b => { b.disabled = true; });
         say("Saving…");
         let missed = [], ok = false;
         try {
             checkDetails();
+            const changed = answersDirty() && !locked;
+            if (again && changed) { const p = problem(codes()); if (p) throw fail(p); }
             missed = await saveDetails();
             // Looking at the codes on a finished setup must not turn it back into a draft.
-            if (done || (answersDirty() && !(how === "next" && setupStatus === "done"))) {
+            const finish = done || (again && changed);
+            if (finish || (changed && !(how === "next" && setupStatus === "done"))) {
                 const list = codes();
                 const { error } = await window.supabaseClient.rpc("project_setup_save", {
-                    p_project: projectId, p_type: S.type || null, p_answers: { ...S, type: undefined }, p_buildings: S.buildings, p_done: done,
-                    p_codes: done ? list.map(x => ({ tag: x.id, included: x.included, source: x.source, why: x.why, both: x.both })) : [],
+                    p_project: projectId, p_type: S.type || null, p_answers: { ...S, type: undefined }, p_buildings: S.buildings, p_done: finish,
+                    p_codes: finish ? list.map(x => ({ tag: x.id, included: x.included, source: x.source, why: x.why, both: x.both })) : [],
                 });
                 if (error) throw fail(error.message);
-                setupStatus = done ? "done" : "draft";
+                setupStatus = finish ? "done" : "draft";
                 clean = JSON.stringify([S, kept]);
             }
-            if (done && !(await saveSizes())) missed.push("the units and square feet (add them on the Bids page)");
+            if (finish && !(await saveSizes())) missed.push("the units and square feet (add them on the Bids page)");
             ok = true;
         } catch (err) {
             if (!err.friendly) console.error("Project setup:", err);
@@ -284,6 +325,7 @@
         }
         busy = false;
         document.querySelectorAll("[data-save]").forEach(b => { b.disabled = false; });
+        paintFloat();
         if (!ok) return false;
         const bids = `/pages/project-bids.html?id=${encodeURIComponent(projectId)}`;
         if (missed.length) {
@@ -292,7 +334,7 @@
             return how !== "next";
         }
         if (done) { leaving = true; location.href = bids; return true; }
-        say(how === "next" ? "" : "Saved. You can come back to this anytime.");
+        say(how === "next" ? "" : editing ? "Saved." : "Saved. You can come back to this anytime.");
         return true;
     }
 
@@ -316,14 +358,17 @@
             renderRail();
         });
         d.addEventListener("change", e => {
-            if (e.target.id === "psPm") pm = e.target.value;
+            if (e.target.id === "psPm") { const now = team.members.find(m => m.role === "project_manager"); pm = now && now.user_id === e.target.value ? "" : e.target.value; }
             const k = e.target.dataset.file;
             if (k) { if (e.target.files[0]) files[k] = e.target.files[0]; else delete files[k]; }
+            paintFloat();
         });
         $("psJump").addEventListener("click", e => { const b = e.target.closest("[data-jump]"); if (b) { const h = $(`psSec${b.dataset.jump}`); goTo(h); h.focus({ preventScroll: true }); } });
         q.addEventListener("click", e => {
             const b = e.target.closest("button");
             if (!b) return;
+            if ("codes" in b.dataset) { view = "summary"; render(); toTop(); return; }
+            if (["kind", "one", "stories", "elevator", "many", "buy", "unown"].some(k => k in b.dataset)) rework();
             const d = b.dataset, sel = [...b.attributes].filter(a => a.name.startsWith("data-")).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
             if (d.kind) S.type = d.kind;
             else if (d.one) S.one = { ...S.one, [d.one]: d.id };
@@ -349,11 +394,9 @@
             q.querySelector(`[data-count="${i}"]`).textContent = plural(nums(e.target.value).length, "building");
             renderRail();
         });
-        q.addEventListener("change", e => { if (e.target.id === "psOwner" && e.target.value) { S.owner = [...S.owner, e.target.value]; renderQuestions(); $("psOwner").focus(); } });
+        q.addEventListener("change", e => { if (e.target.id === "psOwner" && e.target.value) { rework(); S.owner = [...S.owner, e.target.value]; renderQuestions(); $("psOwner").focus(); } });
         $("psNext").addEventListener("click", async () => { if (dirty() || !projectId) { if (!(await save("next"))) return; } view = "summary"; render(); toTop(); });
         $("psBack").addEventListener("click", () => {
-            if (kept && kept.some(x => x.source === "added" || x.source === "removed") && !confirm("Changing an answer works the list out again from the Cost Codes page. Codes you added or removed by hand stay that way. Keep going?")) return;
-            if (kept) { S.add = kept.filter(x => x.source === "added").map(x => x.id); S.cut = kept.filter(x => x.source === "removed").map(x => x.id); S.owner = kept.filter(x => x.source === "owner").map(x => x.id); kept = null; }
             view = "questions"; render(); toTop();
         });
         $("psTabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; find = ""; $("psSearch").value = ""; renderSummary(); $("psTabs").querySelector(`[data-tab="${tab}"]`).focus(); } });
@@ -365,7 +408,61 @@
         });
         document.querySelectorAll("[data-later]").forEach(b => b.addEventListener("click", () => save("later")));
         $("psDone").addEventListener("click", () => save("done"));
-        window.addEventListener("beforeunload", e => { if (!started && !leaving && dirty()) e.preventDefault(); });
+        window.addEventListener("beforeunload", e => { if (!leaving && dirty()) e.preventDefault(); });
+    }
+
+    // ---- Delete ----
+    async function listFolder(bucket, folder) {
+        const out = [], queue = [folder];
+        while (queue.length) {
+            const dir = queue.shift();
+            for (let offset = 0; ; offset += 1000) {
+                const { data, error } = await window.supabaseClient.storage.from(bucket).list(dir, { limit: 1000, offset });
+                if (error) throw error;
+                (data || []).forEach(x => (x.id === null ? queue : out).push(`${dir}/${x.name}`));
+                if (!data || data.length < 1000) break;
+            }
+        }
+        return out;
+    }
+
+    function wireDelete() {
+        const box = $("deleteProjectConfirmOverlay"), name = $("deleteProjectConfirmNameInput"), sure = $("deleteProjectConfirmUnderstandCheckbox"), go = $("confirmDeleteProjectBtn"), msg = $("deleteProjectConfirmMessage");
+        const ready = () => !!savedD.name && name.value.trim() === savedD.name.trim() && sure.checked;
+        const close = () => { box.classList.add("hidden"); document.body.classList.remove("popup-active"); $("psDelete").focus(); };
+        $("psDelete").addEventListener("click", () => {
+            $("deleteProjectConfirmName").textContent = savedD.name; name.value = ""; sure.checked = false; msg.textContent = ""; go.disabled = true;
+            box.classList.remove("hidden"); document.body.classList.add("popup-active"); name.focus();
+        });
+        [name, sure].forEach(x => x.addEventListener("input", () => { go.disabled = !ready(); }));
+        $("cancelDeleteProjectBtn").addEventListener("click", close);
+        go.addEventListener("click", async () => {
+            if (!may("projects.delete") || !ready()) return;
+            go.disabled = true; msg.className = "auth-message"; msg.textContent = "Deleting…";
+            const sb = window.supabaseClient;
+            try {
+                const reports = await sb.from("incident_reports").select("id").eq("project_id", projectId);
+                const { data, error } = await sb.from(PF.PROJECTS_TABLE).delete().eq("id", projectId).select("id");
+                if (error) throw error;
+                if (!data || !data.length) throw fail("This project wasn't deleted. You may not have permission.");
+                for (const [bucket, folder] of [[PF.PROJECT_DOCS_BUCKET, projectId], ["project-covers", projectId], ...(reports.data || []).map(x => ["incident-report-attachments", x.id])]) {
+                    try {
+                        const paths = await listFolder(bucket, folder);
+                        for (let i = 0; i < paths.length; i += 100) {
+                            const gone = await sb.storage.from(bucket).remove(paths.slice(i, i + 100));
+                            if (gone.error) throw gone.error;
+                        }
+                    } catch (err) { console.warn(`Couldn't remove project files from ${bucket}/${folder}:`, err); }
+                }
+                leaving = true; location.href = "/pages/project-home.html";
+            } catch (err) {
+                console.error("Delete project:", err);
+                const table = String(err.details || "").match(/table "([^"]+)"/);
+                msg.className = "auth-message error";
+                msg.textContent = err.friendly ? err.message : table ? `This project can't be deleted. It still has records in "${table[1]}".` : "Couldn't delete this project. Try again.";
+                go.disabled = !ready();
+            }
+        });
     }
 
     function stop(text) { $("psLoading").hidden = false; $("psLoading").textContent = text; $("psLoading").classList.add("cc-bad"); }
@@ -392,7 +489,7 @@
             const bad = [p, set, mine, areas, st].find(r => r.error);
             if (bad) throw bad.error;
             if (had && !p.data) return stop("That project wasn't found.");
-            cat = c; project = p.data || {}; started = !!st.data; coi = tpl; setupStatus = set.data ? set.data.status : "";
+            cat = c; project = p.data || {}; started = !!st.data; locked = started || project.status === "archived"; areaCount = areas.data.length; coi = tpl; setupStatus = set.data ? set.data.status : "";
             DETAILS.forEach(k => { D[k] = project[k] == null ? "" : String(project[k]); });
             D.start_date = D.start_date.slice(0, 10); D.cover_photo_url = project.cover_photo_url || null;
             savedD = { ...D };
@@ -409,23 +506,33 @@
             if (areas.data.length) S.buildings = set.data && set.data.status === "draft" && !mine.data.length
                 ? S.buildings.map(b => ({ ...b, id: (areas.data.find(x => x.name === b.name) || {}).id || null }))
                 : areas.data.map(x => ({ id: x.id, name: x.name, numbers: x.building_numbers || "", ...size(x) }));
+            editing = had && (locked || setupStatus === "done" || (project.status || "onboarding") !== "onboarding");
             if (set.data && set.data.status === "done" && mine.data.length) {
                 const live = new Map(cat.codes.map(x => [x.id, x]));
                 kept = mine.data.filter(x => x.source !== "misc").map(x => ({ id: x.vendor_tag_id, code: x.cost_code, name: x.name, vendors: (live.get(x.vendor_tag_id) || {}).vendors || 0, part: x.part, included: x.included, why: x.why || "", both: x.both_ways, source: x.source }))
                     .sort((x, y) => Number(x.code) - Number(y.code));
-                view = "summary";
+                matchSaved();
             }
         } catch (err) {
             console.error("Project setup:", err);
             return stop(R.missingTables(err) ? "The new project questions aren't set up yet. Run SQL FILES/supabase-cost-codes-and-project-setup.sql in Supabase, then reload." : "Couldn't load this project. Check your connection and reload.");
         }
         clean = JSON.stringify([S, kept]);
-        $("psProject").textContent = project.name ? `New project: ${project.name}` : "New project";
-        if (started && !kept) { stop("Bids have already started on this project. Change its buildings and cost codes on the Bids page."); $("psLoading").classList.remove("cc-bad"); $("psBidsLink").href = `/pages/project-bids.html?id=${encodeURIComponent(projectId)}`; $("psBidsLink").hidden = false; return; }
+        $("psProject").textContent = project.name ? (editing ? project.name : `New project: ${project.name}`) : "New project";
+        if (projectId) { $("psBackTo").href = `/pages/projects.html?id=${encodeURIComponent(projectId)}`; $("psBackTo").textContent = "Back to the project"; $("psDelete").hidden = !may("projects.delete"); }
         $("psLoading").hidden = true; $("psBody").hidden = false;
-        if (started) { ["psBack", "psLater", "psDone"].forEach(id => { $(id).hidden = true; }); $("psStarted").hidden = false; }
+        if (editing) {
+            $("psSave").textContent = $("psLater").textContent = "Save changes";
+            $("psSave").classList.remove("auth-button--secondary"); $("psNext").classList.add("auth-button--secondary");
+            $("psNext").before($("psSave"));
+        }
+        if (locked) {
+            ["psNext", "psLater", "psDone"].forEach(id => { $(id).hidden = true; });
+            $("psBack").textContent = "Go back"; $("psStarted").hidden = false;
+            if (project.status === "archived") { $("psStarted").textContent = "This project is archived, so nothing here can be changed."; $("psSave").hidden = true; $("psRailMsg").textContent = "This project is archived. Reopen it to make changes."; }
+        }
         firstQ = renderDetails() + 1;
-        wire(); render();
+        wire(); wireDelete(); render();
     }
     start(0);
 })();

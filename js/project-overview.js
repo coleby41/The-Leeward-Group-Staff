@@ -56,7 +56,7 @@
                 <p class="pov-title-meta">${bits || "No site address on file"}</p>
             </div>
             <div class="pov-title-actions">
-                <a class="pov-link-muted" href="/pages/project-home.html?openWizard=${encodeURIComponent(project.id)}">Edit</a>
+                <a class="pov-link-muted" href="/pages/project-setup.html?id=${encodeURIComponent(project.id)}">Edit</a>
                 <a class="auth-button pov-btn" href="/pages/project-timeline.html">Open timeline</a>
             </div>`;
     }
