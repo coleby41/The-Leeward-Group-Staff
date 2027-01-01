@@ -1,7 +1,7 @@
-.cc-main { max-width: 1440px; }
+.cc-main { position: relative; }
 .cc-main [hidden] { display: none !important; }
 .cc-intro { margin: 6px 0 0; max-width: 780px; color: var(--text-soft); font-size: 15px; line-height: 1.5; }
-.cc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
+.cc-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(310px, 26vw, 560px); gap: 28px; align-items: start; }
 .cc-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 22px; display: flex; flex-direction: column; gap: 16px; position: sticky; top: 16px; max-height: calc(100vh - var(--header-height) - 32px); overflow: auto; }
 .cc-panel h2, .cc-panel h3 { margin: 0; color: var(--text); }
 .cc-panel h2 { font-size: 20px; } .cc-panel h3 { font-size: 16px; margin-bottom: 6px; }
@@ -14,7 +14,7 @@
 .cc-main input:disabled, .cc-main select:disabled { background: var(--surface-alt); color: var(--text-soft); }
 .cc-main :is(button, input, select, a):focus-visible { outline: 3px solid #7fb2d6; outline-offset: 2px; }
 .cc-scroll { overflow-x: auto; }
-.cc-table { width: 100%; border-collapse: collapse; font-size: 15px; text-align: left; color: var(--text); }
+.cc-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 15px; text-align: left; color: var(--text); }
 .cc-table thead th { padding: 10px 12px; border-bottom: 2px solid var(--text); font-size: 14px; }
 .cc-table td { padding: 4px 12px; height: 46px; border-bottom: 1px solid var(--border); }
 .cc-table td:last-child, .cc-table th:last-child { text-align: right; white-space: nowrap; }
@@ -37,8 +37,12 @@
 .cc-save { margin: 0; min-height: 48px; }
 .cc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.ps-layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 32px; align-items: start; }
-.ps-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 24px 20px; min-width: 0; }
+.ps-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 20vw, 420px); gap: 32px; align-items: start; }
+#ccRows thead th:nth-child(1) { width: 100px; } #ccRows thead th:nth-child(2) { width: 36%; } #ccRows thead th:nth-child(4) { width: 90px; }
+#psRows thead th:nth-child(1) { width: 100px; } #psRows thead th:nth-child(2) { width: 32%; } #psRows thead th:nth-child(3) { width: 18%; } #psRows thead th:nth-child(5) { width: 130px; } #psRows thead th:nth-child(6) { width: 96px; }
+.cc-table td { overflow-wrap: anywhere; }
+
+.ps-card { container-type: inline-size; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 24px 20px; min-width: 0; }
 .ps-card h2 { margin: 20px 0 8px; font-size: 20px; color: var(--text); }
 .ps-q { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; padding: 16px 0; border-top: 1px solid var(--border); margin: 0; border-left: 0; border-right: 0; border-bottom: 0; }
 .ps-q > div:first-child { padding-top: 10px; color: var(--text); font-size: 16px; font-weight: 700; line-height: 1.35; }
@@ -47,7 +51,6 @@
 .ps-chip { min-height: 44px; padding: 0 16px; border: 1.5px solid #b9c5d0; border-radius: 10px; background: #fff; color: var(--text); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; }
 .ps-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; }
 .ps-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; } .ps-wide { grid-column: 1 / -1; } .ps-up:not(:placeholder-shown) { text-transform: uppercase; }
-.cc-main .cc-field :is(input, select) { font-weight: 400; }
 .ps-plain { margin: 10px 0 0; font-size: 15px; color: var(--text); }
 .cc-main input[type="date"], .cc-main input[type="file"] { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #b9c5d0; border-radius: 8px; background: #fff; color: var(--text); font: inherit; font-size: 16px; }
 .cc-main input[type="file"] { padding: 9px 12px; font-size: 15px; }
@@ -61,9 +64,9 @@
 .ps-rail { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 22px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 16px; }
 .ps-rail > strong { font-size: 30px; line-height: 1.1; color: var(--text); }
 .ps-rail p { display: flex; justify-content: space-between; gap: 12px; margin: 0; padding: 10px 0; border-top: 1px solid var(--border); font-size: 15px; color: var(--text); }
-.ps-stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 28px; margin: 14px 0 6px; }
+.ps-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px 28px; margin: 14px 0 6px; }
 .ps-stats div { display: flex; flex-direction: column; gap: 4px; } .ps-stats span { font-size: 14px; color: var(--text-soft); } .ps-stats b { font-size: 21px; color: var(--text); }
-.ps-tabs { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+.ps-tabs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
 .ps-tab { min-height: 48px; padding: 0; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--text-soft); font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .ps-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
 .ps-end { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 18px; }
@@ -86,3 +89,20 @@
 .cc-main .auth-button--secondary:hover { background: var(--surface-alt); }
 .cc-main #psSearch { margin-bottom: 12px; }
 @media (max-width: 640px) { .cc-main .hm-head { flex-direction: column; align-items: flex-start; } .cc-main .hm-head > div { width: 100%; text-align: left; } }
+
+/* Room to spread out: wide screens get more boxes side by side instead of longer ones. */
+.ps-q select { max-width: 640px; }
+@container (min-width: 1050px) {
+  .ps-q { grid-template-columns: 320px minmax(0, 1fr); gap: 40px; }
+  .ps-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); } .ps-wide { grid-column: span 2; }
+  .ps-bt { grid-template-columns: 200px minmax(0, 1fr) 110px 70px; }
+}
+@container (min-width: 1700px) { .ps-q { grid-template-columns: 420px minmax(0, 1fr); } }
+@media (max-width: 900px) { .cc-panel.is-empty { display: none; } }
+@media (max-width: 640px) {
+  .ps-tabs { flex-wrap: nowrap; overflow-x: auto; } .ps-stats { grid-template-columns: 1fr 1fr; }
+  .ps-end > div { width: 100%; } .ps-end .auth-button { width: 100%; } .ps-end #psDone { order: -1; }
+}
+.cc-main .cc-field :is(input, select) { font-weight: 400; }
+.ps-bt { max-width: 1200px; } .ps-q .cc-soft { margin-bottom: 10px; }
+@media (max-width: 640px) { .cc-table .is-on { background: var(--accent-soft); } }

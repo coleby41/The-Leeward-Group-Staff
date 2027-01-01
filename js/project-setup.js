@@ -296,6 +296,7 @@
         return true;
     }
 
+    const toTop = () => [document.querySelector(".cc-main"), document.scrollingElement, document.body].forEach(x => { x.scrollTop = 0; });
     // On a computer only the middle of the page scrolls; on a phone the whole page does.
     function goTo(h) {
         const main = document.querySelector(".cc-main");
@@ -349,11 +350,11 @@
             renderRail();
         });
         q.addEventListener("change", e => { if (e.target.id === "psOwner" && e.target.value) { S.owner = [...S.owner, e.target.value]; renderQuestions(); $("psOwner").focus(); } });
-        $("psNext").addEventListener("click", async () => { if (dirty() || !projectId) { if (!(await save("next"))) return; } view = "summary"; render(); document.querySelector(".cc-main").scrollTop = 0; });
+        $("psNext").addEventListener("click", async () => { if (dirty() || !projectId) { if (!(await save("next"))) return; } view = "summary"; render(); toTop(); });
         $("psBack").addEventListener("click", () => {
             if (kept && kept.some(x => x.source === "added" || x.source === "removed") && !confirm("Changing an answer works the list out again from the Cost Codes page. Codes you added or removed by hand stay that way. Keep going?")) return;
             if (kept) { S.add = kept.filter(x => x.source === "added").map(x => x.id); S.cut = kept.filter(x => x.source === "removed").map(x => x.id); S.owner = kept.filter(x => x.source === "owner").map(x => x.id); kept = null; }
-            view = "questions"; render(); document.querySelector(".cc-main").scrollTop = 0;
+            view = "questions"; render(); toTop();
         });
         $("psTabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; find = ""; $("psSearch").value = ""; renderSummary(); $("psTabs").querySelector(`[data-tab="${tab}"]`).focus(); } });
         $("psSearch").addEventListener("input", e => { find = e.target.value; renderSummary(); });

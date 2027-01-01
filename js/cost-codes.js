@@ -59,6 +59,7 @@
 
     function renderPanel() {
         const p = $("ccPanel");
+        p.classList.toggle("is-empty", !draft);
         if (!draft) { p.innerHTML = `<h2>Pick a cost code</h2><p class="cc-soft">Choose one from the list to see what it's linked to.</p>`; return; }
         const d = draft, isNew = !d.id, name = isNew || can("edit"), link = isNew || can("link"), dis = ok => (ok ? "" : "disabled");
         const c = cat.codes.find(x => x.id === d.id);
@@ -102,7 +103,13 @@
         $("ccUsed").textContent = error ? "Couldn't check" : !data.length ? "None yet" : data.length > 3 ? `${data.slice(0, 3).map(p => p.project_name).join(", ")} and ${data.length - 3} more` : data.map(p => p.project_name).join(", ");
     }
 
-    function pick(d) { setDraft(d); renderPanel(); renderList(); paintUsed(); if (window.matchMedia("(max-width: 900px)").matches) $("ccPanel").scrollIntoView({ block: "start" }); }
+    function pick(d) { setDraft(d); renderPanel(); renderList(); paintUsed(); if (window.matchMedia("(max-width: 900px)").matches) toPanel(); }
+    // On a tablet only the middle of the page scrolls; on a phone the whole page does.
+    function toPanel() {
+        const main = document.querySelector(".cc-main"), p = $("ccPanel");
+        if (main.scrollHeight > main.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(main).overflowY)) main.scrollTop += p.getBoundingClientRect().top - main.getBoundingClientRect().top - 12;
+        else p.scrollIntoView({ block: "start" });
+    }
 
     async function save() {
         const d = draft, code = d.code.trim(), name = d.name.trim();
