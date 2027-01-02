@@ -874,9 +874,23 @@
                     ${myTurn ? `<div class="po-decide" id="poDecide">
                         <button type="button" class="auth-button auth-button--secondary" data-po="reject" data-id="${r.id}">Reject…</button>
                         <button type="button" class="auth-button" data-po="approve" data-id="${r.id}">Approve</button></div>` : ""}
+                    ${r.status === "paid" && r.paid_at && Date.now() - new Date(r.paid_at) < 48 * 3600e3 && window.Permissions && window.Permissions.hasPermission("po.undo_paid") ? `<div class="po-decide"><label class="po-inline">Marked paid by mistake? Say why <input type="text" id="poUndoWhy" maxlength="300"></label><button type="button" class="auth-button auth-button--secondary" data-po="undo-paid" data-id="${r.id}">Undo it</button></div><p class="dr-muted">You have 48 hours from when it was marked paid. After that it's final.</p>` : ""}
                     ${canPay ? `<div class="po-decide"><label class="po-inline">Check # <input type="text" id="poCheckNo" maxlength="20"></label><button type="button" class="auth-button" data-po="paid" data-id="${r.id}">Mark paid</button></div>` : ""}
                 </section>
             </div>`;
+    }
+
+    async function undoPaid(id) {
+        const why = ($("poUndoWhy") || {}).value || "";
+        if (!why.trim()) { toast("Say why you're undoing it.", "error"); return; }
+        if (busy) return; busy = true;
+        try {
+            const { error } = await client().rpc("pay_undo_paid", { p_id: id, p_note: why.trim() });
+            if (error) throw error;
+            toast("Undone. It's approved and not paid.");
+            try { await client().functions.invoke("vendor-admin", { body: { action: "pay_undone", pay_request_id: id } }); } catch (e) {  }
+        } catch (e) { toast(e.message || "That didn't save. Try again.", "error"); }
+        finally { busy = false; await reload(); }
     }
 
     async function decide(id, decision, note) {
@@ -997,6 +1011,7 @@
         else if (a === "reject") openReject(b.dataset.id);
         else if (a === "reject-cancel") renderPRs();
         else if (a === "reject-send") { const n = $("poRejectNote").value.trim(); if (!n) { $("poRejectNote").focus(); return; } decide(b.dataset.id, "reject", n); }
+        else if (a === "undo-paid") undoPaid(b.dataset.id);
         else if (a === "paid") decide(b.dataset.id, "paid", ($("poCheckNo") || {}).value || "");
     }
     function onKey(e) { if (e.key === "Enter" && e.target.matches("tr[data-po]")) onClick(e); }

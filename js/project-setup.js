@@ -21,7 +21,7 @@
     const open = new Set();
 
     // The project's own details. They save on the project itself, so Edit project shows the same thing.
-    const DETAILS = ["name", "project_code", "site_address", "site_city", "site_state", "site_zip", "site_county", "owner_entity", "owner_name", "owner_phone", "owner_email", "lender_name", "contract_value", "start_date", "permit_number"];
+    const DETAILS = ["name", "project_code", "site_address", "site_city", "site_state", "site_zip", "site_county", "owner_entity", "owner_name", "owner_phone", "owner_email", "lender_name", "contract_value", "start_date", "permit_number", "bank_retainage_pct"];
     const NEEDED = [["name", "project name"], ["project_code", "project code"], ["site_address", "address"], ["owner_entity", "legal owner"]];
     let D = {}, savedD = {}, files = {}, pm = "", team = { members: [], staff: [], canChange: false }, coi = null, setupStatus = "", madeHere = false, leaving = false, locked = false, editing = false;
 
@@ -99,9 +99,9 @@
             ["Who's the project manager?", team.canChange && project.status !== "archived" ? `<select id="psPm" aria-label="Project manager">${lead ? "" : `<option value="">Pick someone, or leave for later</option>`}${lead && !who ? `<option value="${esc(lead.user_id)}" selected>${esc(project.project_manager_name || "Former staff")}</option>` : ""}${team.staff.map(s => `<option value="${esc(s.auth_user_id)}" ${lead && s.auth_user_id === lead.user_id ? "selected" : ""}>${esc(s.full_name || s.username)}</option>`).join("")}</select>`
                 : `<p class="ps-plain">${lead ? esc(who ? who.full_name || who.username : project.project_manager_name || "Already picked") : "Not picked yet"}. A Project Admin can change it.</p>`, "They sign the contracts."],
             ["Who owns it?", fields(box("owner_entity", "Legal owner", `data-wide placeholder="6828 Market St., LLC"`), box("owner_name", "Contact name"), box("owner_phone", "Contact phone", `inputmode="tel"`), box("owner_email", "Contact email", `inputmode="email"`)), "Use the exact legal name. It goes on contracts and lien waivers."],
-            ["Who's the lender?", fields(box("lender_name", "Lender", `placeholder="Dogwood Bank"`))],
+            ["Who's the lender?", fields(box("lender_name", "Lender", `placeholder="Dogwood Bank"`), box("bank_retainage_pct", "Bank holds back %", `inputmode="decimal" placeholder="5"`)), "Every bank is different. This is what the bank holds back on its draws to us, not what we hold from vendors."],
             ["What's the contract?", fields(box("contract_value", "Original contract ($)", `inputmode="decimal" placeholder="4,200,000"`), box("start_date", "Start date", `data-date`), box("permit_number", "Permit number", `placeholder="Optional"`)), "VPOs add to the contract on their own."],
-            ["How much retainage do we hold?", fields(`<label class="cc-field ps-in"><span>Retainage %</span><input type="text" inputmode="decimal" id="psRet" value="${esc(S.retainage ?? "")}" placeholder="10" autocomplete="off" ${locked ? "disabled" : ""}></label>`), locked ? "Bids have started. Change it on each contract." : "It fills in on each new contract. You can change it there, like for materials only."],
+            ["How much retainage do we hold from vendors?", fields(`<label class="cc-field ps-in"><span>Retainage %</span><input type="text" inputmode="decimal" id="psRet" value="${esc(S.retainage ?? "")}" placeholder="10" autocomplete="off" ${locked ? "disabled" : ""}></label>`), locked ? "Bids have started. Change it on each contract." : "It fills in on each new contract. You can change it there, like for materials only."],
             ...(may("projects.manage_bid_invites") && window.CoiTemplate && project.status !== "archived" ? [["Do you have the COI template?", fields(fileRow("coi", "application/pdf,.pdf", "COI template (PDF)", coi && coi.file && coi.file.file_name)), "The insurance this job needs. Vendors can't send a COI until it's here."]] : []),
             ["Do you have a cover photo?", fields(fileRow("cover", "image/*", "Cover photo", D.cover_photo_url ? "a photo" : ""))],
         ];
@@ -211,6 +211,8 @@
         if (canDetails()) {
             if (!String(D.name || "").trim()) throw fail("Give the project a name first.", at("name"));
             if (Number.isNaN(Number(D.contract_value || 0))) throw fail("The contract amount has to be a number.", at("contract_value"));
+            const bank = Number(D.bank_retainage_pct || 0);
+            if (Number.isNaN(bank) || bank < 0 || bank > 100) throw fail("What the bank holds back has to be a number from 0 to 100.", at("bank_retainage_pct"));
             if (at("start_date").validity.badInput) throw fail("Finish the start date, or clear it.", at("start_date"));
         }
         const pct = S.retainage === "" || S.retainage == null ? 0 : Number(S.retainage);
@@ -228,7 +230,7 @@
             history.replaceState({}, "", `${location.pathname}?id=${encodeURIComponent(projectId)}`);
         } else if (canDetails() && Object.keys(changes).length) {
             const { data, error } = await sb.from(PF.PROJECTS_TABLE).update(changes).eq("id", projectId).select("id");
-            if (error) throw error;
+            if (error) throw /went to the bank/.test(error.message) ? fail("A draw already went to the bank, so what the bank holds back can't change here.") : error;
             if (!data || !data.length) throw fail("The project details didn't save. You may not have permission to edit this project.");
         }
         Object.assign(savedD, Object.fromEntries(DETAILS.map(k => [k, D[k] ?? ""])));
@@ -353,7 +355,7 @@
             if (e.target.id === "psRet") S.retainage = e.target.value.replace(/[%\s]/g, "");
             if (!k) return;
             const v = e.target.value.trim();
-            D[k] = k === "contract_value" ? v.replace(/[$,\s]/g, "") : e.target.classList.contains("ps-up") ? v.toUpperCase() : v;
+            D[k] = k === "contract_value" ? v.replace(/[$,\s]/g, "") : k === "bank_retainage_pct" ? v.replace(/[%\s]/g, "") : e.target.classList.contains("ps-up") ? v.toUpperCase() : v;
             if (!busy) $("psRailMsg").textContent = "";
             renderRail();
         });
@@ -478,22 +480,23 @@
         const sb = window.supabaseClient;
         try {
             const none = { data: null }, had = !!projectId;
-            const [c, people, p, set, mine, areas, st, mem, tpl] = await Promise.all([
+            const [c, people, p, set, mine, areas, st, mem, tpl, bank] = await Promise.all([
                 R.load(),
                 sb.from("staff_users").select("id, full_name, username, active, auth_user_id").order("full_name"),
-                ...(!had ? [none, none, { data: [] }, { data: [] }, { data: false }, { data: [] }, null] : [
+                ...(!had ? [none, none, { data: [] }, { data: [] }, { data: false }, { data: [] }, null, none] : [
                 sb.from(PF.PROJECTS_READ_VIEW).select("*").eq("id", projectId).maybeSingle(),
                 sb.from("project_setups").select("*").eq("project_id", projectId).maybeSingle(),
                 sb.from("project_cost_codes").select("*").eq("project_id", projectId).order("cost_code"),
                 sb.from("bid_areas").select("*").eq("project_id", projectId).eq("kind", "building").order("sort_order"),
                 sb.rpc("project_bids_started", { p_project: projectId }),
                 sb.from("project_members").select("id, user_id, role").eq("project_id", projectId),
-                canSizes() && window.CoiTemplate ? window.CoiTemplate.load(projectId) : null]),
+                canSizes() && window.CoiTemplate ? window.CoiTemplate.load(projectId) : null,
+                sb.rpc("bank_retainage", { p_project: projectId })]),
             ]);
             const bad = [p, set, mine, areas, st].find(r => r.error);
             if (bad) throw bad.error;
             if (had && !p.data) return stop("That project wasn't found.");
-            cat = c; project = p.data || {}; started = !!st.data; locked = started || project.status === "archived"; areaCount = areas.data.length; coi = tpl; setupStatus = set.data ? set.data.status : "";
+            cat = c; project = { ...(p.data || {}), bank_retainage_pct: bank.data }; started = !!st.data; locked = started || project.status === "archived"; areaCount = areas.data.length; coi = tpl; setupStatus = set.data ? set.data.status : "";
             DETAILS.forEach(k => { D[k] = project[k] == null ? "" : String(project[k]); });
             D.start_date = D.start_date.slice(0, 10); D.cover_photo_url = project.cover_photo_url || null;
             savedD = { ...D };

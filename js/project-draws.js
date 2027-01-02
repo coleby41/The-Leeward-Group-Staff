@@ -242,6 +242,10 @@
             if (!period) { toast("Pick the period-to date first.", "error"); return; }
             return run("start the draw", async () => {
                 await reload();   // pay requests may have been approved since this tab loaded
+                if (state.lines.some(l => l.source === "bid") && !state.draws.some(d => !d.is_opening_balance && d.status !== "draft")) {
+                    const bank = await window.supabaseClient.rpc("bank_retainage", { p_project: project.id });
+                    if (!bank.error && bank.data == null) throw new Error("Set what the bank holds back first. It's on the Budget tab.");
+                }
                 const draw = await D().createDraw(state, project.id, { drawNumber: Number(btn.dataset.number), periodTo: period });
                 openDrawId = draw.id;
                 await reload();
@@ -428,7 +432,7 @@
         $("drLineDesc").value = line ? line.description : "";
         $("drLineTotal").value = line ? line.total_budget : "";
         $("drLineEquity").value = line ? line.equity_budget : "";
-        $("drLineRet").value = line ? line.retainage_pct : 5;
+        $("drLineRet").value = line ? line.retainage_pct : (state.lines.find(l => l.source === "bid") || { retainage_pct: 5 }).retainage_pct;
         $("drLineDelete").hidden = !line;
         $("drLineMsg").textContent = "";
         $("drLineOverlay").classList.remove("hidden");

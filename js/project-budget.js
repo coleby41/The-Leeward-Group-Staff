@@ -28,6 +28,8 @@
         out.areas = (parts.error ? await rows(sb().from("bid_areas").select("*").eq("project_id", pid)) : parts.data || []).sort((a, b) => KINDS[a.kind] - KINDS[b.kind] || a.sort_order - b.sort_order);
         out.codes = await rows(sb().from("bid_cost_codes").select("*").order("sort_order"));
         out.names = new Map(out.codes.map(c => [c.code, c.description]));
+        const bank = await sb().rpc("bank_retainage", { p_project: pid });
+        out.bank = bank.error ? undefined : bank.data;
         try {
             out.log = await rows(sb().from("contingency_log").select("*").eq("project_id", pid).order("seq"));
             views = await rows(sb().from("budget_views").select("id, owner_id, owner_name, name, shared, layout").order("name"));
@@ -220,6 +222,14 @@
             </div></div>`;
     }
 
+    // Every bank holds back a different percent, so it's set on each project.
+    function bankLine() {
+        if (x.bank === undefined || !x.areas.length) return "";
+        const can = ctx.can.manage_budget && !ctx.state.draws.some(d => !d.is_opening_balance && d.status !== "draft");
+        if (mode === "bank") return `<div class="pm-box pp-ask"><label class="cc-field">What the bank holds back on its draws (%)<input type="text" inputmode="decimal" id="pbBank" maxlength="6" value="${x.bank ?? ""}"></label><p class="pm-soft">This is the bank's retainage on this project. It doesn't change what we hold from vendors.</p><p class="pm-msg" id="pbErr" role="alert"></p><div class="cc-actions" style="flex-direction:row"><button type="button" class="auth-button" data-pb="bank-go">Save</button><button type="button" class="auth-button auth-button--secondary" data-pb="back">Cancel</button></div></div>`;
+        return `<p class="${x.bank == null ? "pm-warn" : "pm-soft"}">${x.bank == null ? "Nobody has set what the bank holds back on this project." : `The bank holds back ${Number(x.bank)}% on its draws.`} ${can ? `<button type="button" class="cc-link" data-pb="bank">${x.bank == null ? "Set it" : "Change it"}</button>` : ""}</p>`;
+    }
+
     function draw() {
         if (!root || !x) return;
         const f = figures();
@@ -233,6 +243,7 @@
             root.innerHTML = `<div class="pm">
                 <div class="pm-top"><h2>Budget</h2>${canAdd ? `<button type="button" class="auth-button" data-pb="add">Add a cost code</button>` : ""}</div>
                 <div class="pm-tabs" role="tablist" aria-label="Budget parts">${t("sum", "Summary")}${f.areas.map(a => t(a.id, a.name)).join("")}${f.cont ? t("cont", "Contingency") : ""}${t("all", "All lines")}</div>
+                ${tab === "sum" || tab === "all" ? bankLine() : ""}
                 ${tab === "sum" ? summary() : tab === "cont" ? contingency() : tab === "all" ? `<div id="pbAll"></div>` : part(f.areas.find(a => a.id === tab))}</div>`;
             if (tab === "all") ctx.allLines(root.querySelector("#pbAll"));
             const on = root.querySelector('.pm-tab[aria-selected="true"]'), bar = on && on.parentElement;
@@ -292,6 +303,12 @@
             await busy(b, async () => { const d = await rows(sb().from("budget_views").delete().eq("id", active).select("id")); if (!d.length) throw new Error("You can only delete your own views."); views = views.filter(w => w.id !== active); active = "std"; keep("view", active); draft = null; msg = "Deleted."; draw(); });
         } else if (a === "back") { mode = ""; form = null; draw(); }
         else if (a === "add") startAdd();
+        else if (a === "bank") { mode = "bank"; draw(); root.querySelector("#pbBank").focus(); }
+        else if (a === "bank-go") {
+            const p = num(root.querySelector("#pbBank").value.replace(/%/g, ""));
+            if (p === null || p < 0 || p > 100) return say("Enter a percent from 0 to 100, like 5.");
+            await busy(b, async () => { await call("bank_retainage_set", { p_project: ctx.project.id, p_pct: p }); mode = ""; await ctx.reload(); });
+        }
         else if (a === "cont-open") { mode = "cont"; draw(); top(); }
         else if (a === "cont-go") {
             const f = figures(), amount = num(root.querySelector("#pbCont").value), line = (root.querySelector('input[name="pbLine"]:checked') || {}).value || null, why = (root.querySelector("#pbWhy") || {}).value;

@@ -58,7 +58,7 @@ async function poLines(ctx: VendorContext, po: Row) {
   const out = lines.map((l) => {
     const history = changes.filter((c) => c.po_line_id === l.id).map((c) => ({
       ref: c.ref_number || ({ vpo: "Change order", bc: "Back charge", bc_credit: "Back charge", adjust: "Change" } as Row)[c.kind],
-      kind: c.kind, amount: Number(c.amount), note: c.note, at: c.created_at,
+      kind: c.kind, amount: Number(c.amount), note: String(c.kind).startsWith("bc") ? null : c.note, at: c.created_at,   // a back charge note can name the other vendor
     }));
     const change = r2(history.reduce((s, c) => s + c.amount, 0));
     const current = r2(Number(l.original_amount) + change);
@@ -415,7 +415,7 @@ export async function drawPo(ctx: VendorContext, body: Row): Promise<Response> {
   if (!po) return fail("not_found", 404);
   const { data: staff } = pm?.length ? await ctx.admin.from("staff_users").select("full_name").eq("auth_user_id", pm[0].user_id).maybeSingle() : { data: null };
   // Who did it on Leeward's side shows as the step, not the person.
-  const history = (hist.data || []).map((h: Row) => ({ ...h, who: h.side === "vendor" ? h.who : null, note: h.what === "change" ? String(h.note || "").split(":")[0] : h.note }));
+  const history = (hist.data || []).map((h: Row) => ({ ...h, who: h.side === "vendor" ? h.who : null, note: h.what === "change" ? String(h.note || "").split(":")[0] : ["unpaid", "voided", "restored"].includes(h.what) ? null : h.note }));
   return json({ ok: true, po, history, insured: insured(ctx.company), company: company(ctx), contact: staff?.full_name || null,
     project: { id: project?.id, name: project?.name || "", address: [project?.site_address, [project?.site_city, project?.site_state].filter(Boolean).join(", "), project?.site_zip].filter(Boolean).join(" ") } });
 }

@@ -6,6 +6,11 @@ alter table public.budget_lines add column if not exists is_contingency boolean 
 alter table public.budget_lines add column if not exists price_from text;
 alter table public.budget_lines add column if not exists vendor_name text;
 alter table public.budget_lines add column if not exists vpo_total numeric(14, 2) not null default 0;
+alter table public.budget_lines add column if not exists bc_total numeric(14, 2) not null default 0;  -- back charges in (+) or out (-)
+-- What the bank holds back on its draws. Every bank is different, so it's set on each project. Vendor retainage is separate.
+alter table public.projects add column if not exists bank_retainage_pct numeric(5, 2);
+alter table public.projects drop constraint if exists projects_bank_retainage_check;
+alter table public.projects add constraint projects_bank_retainage_check check (bank_retainage_pct between 0 and 100);
 alter table public.budget_lines drop constraint if exists budget_lines_price_from_check;
 alter table public.budget_lines add constraint budget_lines_price_from_check check (price_from is null or price_from in ('our', 'bid'));
 create unique index if not exists budget_lines_one_contingency on public.budget_lines (project_id) where is_contingency;
@@ -70,6 +75,38 @@ create or replace function public.budget_staff_name()
 returns text language sql stable security definer set search_path = public as $$
   select coalesce((select coalesce(nullif(btrim(full_name), ''), username) from public.staff_users where auth_user_id = auth.uid() limit 1), 'Staff') $$;
 
+-- Changing what the bank holds back changes the budget lines with it, until a draw has gone to the bank.
+create or replace function public.apply_bank_retainage()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.bank_retainage_pct is not distinct from old.bank_retainage_pct then return new; end if;
+  if exists (select 1 from public.draws where project_id = new.id and not is_opening_balance and status <> 'draft') then
+    if old.bank_retainage_pct is not null then raise exception 'A draw already went to the bank, so what the bank holds back can''t change here. Change it on the budget lines that need it.'; end if;
+    return new;
+  end if;
+  update public.budget_lines set retainage_pct = coalesce(new.bank_retainage_pct, 0), updated_at = now() where project_id = new.id and source in ('bid', 'vpo') and not is_contingency;
+  return new;
+end $$;
+drop trigger if exists projects_bank_retainage on public.projects;
+create trigger projects_bank_retainage after update on public.projects for each row execute function public.apply_bank_retainage();
+revoke all on function public.apply_bank_retainage() from public, anon, authenticated;
+
+create or replace function public.bank_retainage_set(p_project uuid, p_pct numeric)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.draws_can(p_project, 'manage_budget') then raise exception 'You don''t have permission to change the budget.'; end if;
+  if p_pct is null or p_pct < 0 or p_pct > 100 then raise exception 'Enter a percent from 0 to 100.'; end if;
+  update public.projects set bank_retainage_pct = round(p_pct, 2) where id = p_project;
+end $$;
+-- Read by staff who can see the budget but aren't on the project's team.
+create or replace function public.bank_retainage(p_project uuid)
+returns numeric language sql stable security definer set search_path = public as $$
+  select bank_retainage_pct from public.projects where id = p_project and public.is_active_staff() $$;
+revoke all on function public.bank_retainage(uuid) from public, anon;
+grant execute on function public.bank_retainage(uuid) to authenticated;
+revoke all on function public.bank_retainage_set(uuid, numeric) from public, anon;
+grant execute on function public.bank_retainage_set(uuid, numeric) to authenticated;
+
 -- Writes one log entry and moves the line to match. Only other functions here use it.
 create or replace function public.contingency_post(p_project uuid, p_kind text, p_what text, p_amount numeric, p_area uuid default null, p_code text default null, p_ref uuid default null)
 returns numeric language plpgsql security definer set search_path = public as $$
@@ -131,7 +168,7 @@ create or replace function public.budget_sync_from_bids(p_project uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   a record; w record; v_label text; v_top uuid; v_sec uuid; v_line public.budget_lines; v_amount numeric; v_from text; v_order int := 0; v_locked boolean; v_cont boolean;
-  v_added int := 0; v_updated int := 0; v_removed int := 0; v_ret numeric := 5; v_keep uuid[] := '{}'; v_drawn numeric; v_me uuid;
+  v_added int := 0; v_updated int := 0; v_removed int := 0; v_ret numeric; v_keep uuid[] := '{}'; v_drawn numeric; v_me uuid;
 begin
   -- Accepting a bid or adding a cost code updates the budget too, for people who can do those.
   if not (public.draws_can(p_project, 'manage_budget') or public.has_permission('bids.accept') or public.has_permission('budget.add_cost_code')) then return jsonb_build_object('skipped', 'permission'); end if;
@@ -144,9 +181,7 @@ begin
 
   v_locked := exists (select 1 from public.draws where project_id = p_project and not is_opening_balance and status <> 'draft');
   v_cont := exists (select 1 from public.budget_lines where project_id = p_project and is_contingency);
-  if to_regclass('public.project_setups') is not null then
-    select coalesce((select case when answers->>'retainage' ~ '^\d+(\.\d+)?$' then (answers->>'retainage')::numeric end from public.project_setups where project_id = p_project), 5) into v_ret;
-  end if;
+  select coalesce(bank_retainage_pct, 0) into v_ret from public.projects where id = p_project;
   select id into v_me from public.staff_users where auth_user_id = auth.uid() limit 1;
 
   for a in select * from public.bid_areas where project_id = p_project and enabled and id in (select area_id from _want) order by case kind when 'building' then 0 when 'site_work' then 1 when 'hardscape' then 2 else 3 end, sort_order loop
@@ -156,7 +191,7 @@ begin
         v_order := v_order + 1; v_amount := round(coalesce(w.accepted, w.our), 2); v_from := case when w.accepted is null then 'our' else 'bid' end;
         select * into v_line from public.budget_lines where project_id = p_project and bid_area_id = a.id and bid_building = v_label and bid_cost_code = w.cost_code;
         if found then
-          v_keep := v_keep || v_line.id; v_amount := v_amount + v_line.vpo_total;  -- signed VPOs stay on top of the price
+          v_keep := v_keep || v_line.id; v_amount := v_amount + v_line.vpo_total + v_line.bc_total;  -- VPOs and back charges stay on top of the price
           if v_line.total_budget <> v_amount then
             -- After a draw goes to the bank our own numbers are locked. An accepted bid still counts when contingency absorbs the difference.
             select coalesce(sum(equity_this_period + loan_this_period), 0) into v_drawn from public.draw_lines where budget_line_id = v_line.id;

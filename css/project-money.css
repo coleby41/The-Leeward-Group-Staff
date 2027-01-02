@@ -104,3 +104,5 @@
 .dt-file { position: relative; display: inline-flex; align-items: center; cursor: pointer; } .dt-file input[type="file"] { position: absolute; inset: 0; width: 100%; min-height: 0; height: 100%; padding: 0; opacity: 0; cursor: pointer; } .dt-file:focus-within { outline: 3px solid #7fb2d6; outline-offset: 2px; }
 .dt-table { table-layout: fixed; } .dt-table tbody > tr:not(.cc-div) > * { padding-block: 4px; } .dt-table .is-on > * { background: var(--accent-soft); } .dt-table .cc-div th { padding: 8px 12px; font-size: 14px; }
 .project-tab-count[hidden] { display: none; }
+.pp-which { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 640px) { .pm-table.pp-steps > tbody > tr > td { grid-column: 1 / -1; text-align: left; } .pm-table.pp-steps > tbody > tr > td:nth-child(3) { grid-row: 1; grid-column: 2; text-align: right; } }

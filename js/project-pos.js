@@ -20,7 +20,7 @@
     let view = "", sovId = "", poId = "", hist = null, showAll = new Set();
     const F = { q: "", part: "", code: "", vendor: "", st: "" };          // PO list
     const P = { tab: "", vendor: "", part: "", code: "", sort: "old" };   // pay requests
-    let asking = null, vform = null, vmsg = "", limit = 60;
+    let voiding = false, voided = [], asking = null, vform = null, vmsg = "", limit = 60;
 
     const place = p => [p.part, p.building ? p.building.replace(/^Bldg #?/, "Building ") : ""].filter(Boolean).join(" - ") || "Whole job";
     const codeOf = p => `${p.cost_code || ""} ${p.code_name || ""}`.trim();
@@ -35,10 +35,12 @@
     async function extra() {
         const pid = project.id, rows = async q => { const { data, error } = await q; if (error) { console.warn("[pos]", error.message); return []; } return data || []; };
         const src = await rows(sb().rpc("accepted_bids", { p_project: pid })), pk = src.packages || [], inv = src.invites || [];
-        const [t, c, names] = await Promise.all([
+        const [t, c, names, gone] = await Promise.all([
             rows(sb().from("draw_templates").select("cost_code")), rows(sb().from("budget_lines").select("total_budget").eq("project_id", pid).eq("is_contingency", true)),
             rows(sb().from("bid_cost_codes").select("code, description")),
+            rows(sb().from("purchase_orders").select("id, po_number, vendor_name, part_name, building_label, cost_code, sov_id, voided_at, voided_by_name, void_note").eq("project_id", pid).eq("kind", "building").eq("status", "void").order("po_number").limit(1000)),
         ]);
+        voided = gone;
         const byId = new Map(pk.map(p => [p.id, p]));
         signedIds = new Set((src.signed || []).map(String)); templates = new Set(t.map(x => x.cost_code)); cont = c[0] ? Number(c[0].total_budget) : null; codeNames = new Map(names.map(n => [n.code, n.description]));
         awards = inv.map(i => ({ ...i, pkg: byId.get(i.package_id), amount: Number(i.awarded_amount ?? i.bid_amount) || 0 }));
@@ -81,15 +83,33 @@
             <div class="pm-top"><h2>SOV and POs</h2><div>${has("po.templates") || can.manage ? `<a class="auth-button auth-button--secondary" href="/pages/draw-templates.html">Draw templates</a>` : ""}</div></div>
             ${S.building ? "" : `<p class="pm-warn">Run <b>supabase-pos-and-payments.sql</b> in Supabase to turn on POs for each building.</p>`}
             ${steps.length ? `<section class="cc-list"><h3>Vendors getting ready</h3><p class="pm-soft">The bid is accepted, the vendor approves the schedule of values, the contract is signed, then the POs are posted.</p>
-                <table class="pm-table"><thead><tr><th scope="col">Vendor</th><th scope="col">Cost codes</th><th scope="col" class="n">Amount</th><th scope="col">What's next</th><th scope="col"><span class="cc-sr">Action</span></th></tr></thead><tbody>
+                <table class="pm-table pp-steps"><thead><tr><th scope="col">Vendor</th><th scope="col">Cost codes</th><th scope="col" class="n">Amount</th><th scope="col">What's next</th><th scope="col"><span class="cc-sr">Action</span></th></tr></thead><tbody>
                 ${steps.map(r => `<tr><th scope="row">${esc(r.v.name)}</th><td class="pm-soft">${esc(r.what)}</td><td class="n"><b>${usd(r.amount)}</b></td><td class="${r.tone}">${esc(r.step)}</td><td class="n">${r.act}</td></tr>`).join("")}</tbody></table></section>` : ""}
             ${pos.length ? `<section class="cc-list"><div class="pm-top"><h3>Posted POs</h3><strong class="bs-sub">${usd(add(rows, p => p.total))}</strong></div>
                 <div class="pp-find"><input type="search" data-pf="q" value="${esc(F.q)}" placeholder="Search PO, building, code, vendor or check" aria-label="Search POs">${sel("vendor", "All vendors", uniq(p => p.vendor))}${sel("part", "All buildings", uniq(place))}${sel("code", "All cost codes", uniq(codeOf))}
                     <select data-pf="st" aria-label="Status"><option value="">Any status</option>${["submitted", "pm_approved", "approved", "wrong_amount", "rejected", "paid", "ready"].map(k => `<option value="${k}"${F.st === k ? " selected" : ""}>${ST[k][0]}</option>`).join("")}</select></div>
                 <table class="pm-table"><thead><tr><th scope="col">PO</th><th scope="col">Vendor and code</th><th scope="col">Where the draws are</th><th scope="col" class="n">Paid</th><th scope="col" class="n">Total</th></tr></thead><tbody>
                 ${rows.slice(0, limit).map(p => `<tr><th scope="row"><button type="button" class="cc-link" data-pp="po" data-id="${p.id}">${esc(p.po_number)}</button><br><span class="pm-soft">${esc(place(p))}</span></th><td>${esc(p.vendor)}<br><span class="pm-soft">${esc(codeOf(p))}</span></td><td>${summaryOf(p)}</td><td class="n pm-soft" data-l="Paid">${usd(paidOf(p))}</td><td class="n"><b>${usd(p.total)}</b></td></tr>`).join("") || `<tr><td colspan="5" class="pm-soft">Nothing matches.</td></tr>`}</tbody></table>
-                ${rows.length > limit ? `<button type="button" class="cc-link" data-pp="more">Show ${rows.length - limit} more</button>` : ""}</section>` : steps.length ? "" : `<p class="pm-empty">Nothing here yet. Accept a bid on the bid sheet and the vendor shows up here.</p>`}</div>`;
+                ${rows.length > limit ? `<button type="button" class="cc-link" data-pp="more">Show ${rows.length - limit} more</button>` : ""}</section>` : steps.length ? "" : `<p class="pm-empty">Nothing here yet. Accept a bid on the bid sheet and the vendor shows up here.</p>`}${voidedList()}</div>`;
     }
+    function voidedList() {
+        if (!voided.length) return "";
+        const back = id => has("po.void") && S.sovs.some(s => s.id === id && s.status === "posted");
+        return `<section class="cc-list"><h3>Voided POs</h3><p class="pm-soft">The vendor can't see or bill these.</p><table class="pm-table"><thead><tr><th scope="col">PO</th><th scope="col">Vendor and code</th><th scope="col">Why</th><th scope="col"><span class="cc-sr">Action</span></th></tr></thead><tbody>${voided.map(p => `<tr><th scope="row">${esc(p.po_number)}<br><span class="pm-soft">${esc(place({ part: p.part_name, building: p.building_label }))}</span></th><td>${esc(p.vendor_name)}<br><span class="pm-soft">${esc(`${p.cost_code || ""} ${codeNames.get(p.cost_code) || ""}`.trim())}</span></td><td>${esc(p.void_note || "")}<br><span class="pm-soft">${esc(p.voided_by_name || "")}, ${day(p.voided_at)}</span></td><td class="n">${back(p.sov_id) ? `<button type="button" class="cc-link" data-pp="unvoid" data-id="${p.id}">Put it back</button>` : ""}</td></tr>`).join("")}</tbody></table><p class="pm-msg" id="vdMsg" role="alert"></p></section>`;
+    }
+    function voidBox(p) {
+        if (!has("po.void") || p.status !== "active") return "";
+        const live = d => ["submitted", "pm_approved", "approved", "paid"].includes(d.state), mates = (S.building || []).filter(x => x.sov_id === p.sov_id), busyOne = mates.find(x => x.draws.some(live));
+        if (p.draws.some(live)) return `<p class="pm-soft">This PO can't be voided because a draw on it has been billed or paid.</p>`;
+        if (!voiding) return `<div class="cc-actions"><button type="button" class="cc-link cc-bad" data-pp="void-on">Void this PO</button></div>`;
+        return `<div class="pm-box pp-ask"><h3>Void this PO?</h3><p class="pm-soft">The vendor can't see it or bill it anymore, and we email them. VPOs on it come off and their money goes back. The accepted bid stays in the budget.</p>
+            ${mates.length > 1 ? `<fieldset class="pp-which"><legend class="cc-sr">Which POs</legend><label class="pm-radio"><input type="radio" name="vdAll" value="" checked><span>Only ${esc(p.po_number)}</span></label><label class="pm-radio"><input type="radio" name="vdAll" value="1"${busyOne ? " disabled" : ""}><span>All ${mates.length} of ${esc(p.vendor)}'s POs from this schedule of values${busyOne ? `. Not possible, ${esc(busyOne.po_number)} has been billed` : ""}</span></label></fieldset>` : ""}
+            <label class="cc-field">Why are you voiding it? Only staff see this<textarea rows="2" maxlength="1000" id="vdNote"></textarea></label><p class="pm-msg" id="vdErr" role="alert"></p>
+            <div class="cc-actions" style="flex-direction:row"><button type="button" class="auth-button" data-pp="void-go" data-id="${p.id}">Void it</button><button type="button" class="auth-button auth-button--secondary" data-pp="void-no">Keep it</button></div></div>`;
+    }
+    const undoUntil = d => new Date(new Date(d.paid_at).getTime() + 48 * 3600e3);
+    const canUndo = d => d.state === "paid" && d.paid_at && undoUntil(d) > new Date() && has("po.undo_paid");
+    const when = d => d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
     const paidOf = p => add(p.draws.filter(d => d.state === "paid"), d => d.asked_net);
     function summaryOf(p) {
         const hot = p.draws.filter(d => ["submitted", "pm_approved", "approved", "wrong_amount", "rejected"].includes(d.state)), paid = p.draws.filter(d => d.state === "paid").length;
@@ -123,13 +143,14 @@
 
     /* ---------- one PO ---------- */
     function poView(p) {
-        const HW = { posted: () => "Posted this PO", asked: h => `Approved draw ${h.draw}, ${usd(h.amount)}`, wrong: h => `Said draw ${h.draw} is the wrong amount: "${h.note}"`, pm_ok: h => `Project manager approved draw ${h.draw}`, acct_ok: h => `Accounting approved draw ${h.draw}`, rejected: h => `Sent draw ${h.draw} back: "${h.note}"`, answered: h => `Answered about draw ${h.draw}: "${h.note}"`, paid: h => `Paid draw ${h.draw}, ${usd(h.amount)}, ${h.note}`, vpo_sent: h => `Sent ${h.note}, ${usd(h.amount)} on draw ${h.draw}`, vpo_signed: h => `Signed ${h.note}, ${usd(h.amount)} on draw ${h.draw}`, vpo_declined: h => `Said no to ${h.note}`, vpo_canceled: h => `Canceled ${h.note}`, change: h => `${h.note}, ${usd(h.amount)} on draw ${h.draw}` };
+        const HW = { posted: () => "Posted this PO", asked: h => `Approved draw ${h.draw}, ${usd(h.amount)}`, wrong: h => `Said draw ${h.draw} is the wrong amount: "${h.note}"`, pm_ok: h => `Project manager approved draw ${h.draw}`, acct_ok: h => `Accounting approved draw ${h.draw}`, rejected: h => `Sent draw ${h.draw} back: "${h.note}"`, answered: h => `Answered about draw ${h.draw}: "${h.note}"`, paid: h => `Paid draw ${h.draw}, ${usd(h.amount)}, ${h.note}`, vpo_sent: h => `Sent ${h.note}, ${usd(h.amount)} on draw ${h.draw}`, vpo_signed: h => `Signed ${h.note}, ${usd(h.amount)} on draw ${h.draw}`, vpo_declined: h => `Said no to ${h.note}`, vpo_canceled: h => `Canceled ${h.note}`, change: h => `${h.note}, ${usd(h.amount)} on draw ${h.draw}`, unpaid: h => `Undid the payment on draw ${h.draw}, ${usd(h.amount)}, ${h.note}`, voided: h => `Voided this PO: "${h.note}"`, restored: () => "Put this PO back" };
         return `<div class="pm"><div><button type="button" class="cc-link" data-pp="back">Back</button><h2>${esc(p.po_number)}</h2><p class="pm-soft">${esc(place(p))}, ${esc(codeOf(p))}, ${esc(p.vendor)}</p></div>
             <div class="pm-stats"><div><span>PO total</span><strong>${usd(p.total)}</strong>${cents(p.total) !== cents(p.original) ? `<span>${usd(p.original)} before VPOs</span>` : ""}</div><div><span>Paid</span><strong>${usd(paidOf(p))}</strong></div><div><span>Approved by the vendor, not paid</span><strong>${usd(add(p.draws.filter(d => ["submitted", "pm_approved", "approved"].includes(d.state)), d => d.asked_net))}</strong></div><div><span>Retainage</span><strong>${Number(p.retainage_pct)}%</strong></div></div>
             <section class="cc-list"><table class="pm-table"><thead><tr><th scope="col">Draw</th><th scope="col" class="n">Full draw</th><th scope="col" class="n">Held</th><th scope="col" class="n">They get</th><th scope="col">Status</th></tr></thead><tbody>
                 ${p.draws.map(d => `<tr><th scope="row">${esc(drawName(d))}</th><td class="n pm-soft" data-l="Full">${d.retention ? "" : usd(d.full)}</td><td class="n pm-soft" data-l="Held">${d.retention || !Number(d.held) ? "" : usd(d.held)}</td><td class="n"><b>${usd(d.net)}</b></td><td><span class="${(ST[d.state] || ["", ""])[1]}">${esc(stateText(d))}</span></td></tr>`).join("")}</tbody>
                 <tfoot><tr><th scope="row">Total</th><td></td><td></td><td class="n">${usd(add(p.draws, d => d.net))}</td><td></td></tr></tfoot></table></section>
             ${p.status === "active" && (has("po.make_vpo") || can.manage) ? `<div class="cc-actions"><button type="button" class="auth-button auth-button--secondary" data-pp="vpo-on" data-id="${p.id}">Make a VPO on this PO</button></div>` : ""}
+            ${voidBox(p)}
             <section class="cc-list"><h3>History and comments</h3>${hist ? `<ul class="pp-log">${hist.map(h => `<li><span class="pm-soft">${day(h.at)}</span><b>${esc(h.who || "Leeward")}</b><span>${esc((HW[h.what] || (() => h.what))(h))}</span></li>`).join("")}</ul>` : `<p class="pm-soft">Loading</p>`}</section></div>`;
     }
 
@@ -153,7 +174,8 @@
     function payRow(p, d) {
         const id = d.request_id, mine = (d.state === "submitted" && can.pm_approve) || (d.state === "pm_approved" && can.acct_approve), on = asking && asking.id === id, bad = d.state === "approved" && expired(p.company_id);
         let act = "";
-        if (on) act = `<div class="pm-box pp-ask"><label class="cc-field">${asking.kind === "explain" ? "Explain it. The vendor sees this" : "Why are you sending it back? The vendor sees this"}<textarea rows="3" maxlength="1000" id="ppNote"></textarea></label><div class="cc-actions"><button type="button" class="auth-button" data-pp="${asking.kind}-go" data-id="${id}">${asking.kind === "explain" ? "Send to the vendor" : "Send back to vendor"}</button><button type="button" class="auth-button auth-button--secondary" data-pp="ask-no">Cancel</button></div></div>`;
+        if (on) act = `<div class="pm-box pp-ask"><label class="cc-field">${asking.kind === "undo" ? "Why are you undoing it? Only staff see this" : asking.kind === "explain" ? "Explain it. The vendor sees this" : "Why are you sending it back? The vendor sees this"}<textarea rows="3" maxlength="1000" id="ppNote"></textarea></label><div class="cc-actions"><button type="button" class="auth-button" data-pp="${asking.kind}-go" data-id="${id}">${asking.kind === "undo" ? "Undo the payment" : asking.kind === "explain" ? "Send to the vendor" : "Send back to vendor"}</button><button type="button" class="auth-button auth-button--secondary" data-pp="ask-no">Cancel</button></div></div>`;
+        else if (canUndo(d)) act = `<button type="button" class="cc-link" data-pp="undo" data-id="${id}">Undo, it was marked paid by mistake</button><p class="pm-soft">Until ${esc(when(undoUntil(d)))}</p>`;
         else if (mine) act = `<div class="cc-actions"><button type="button" class="auth-button" data-pp="approve" data-id="${id}">Approve</button><button type="button" class="auth-button auth-button--secondary" data-pp="reject" data-id="${id}">Reject</button></div>`;
         else if (d.state === "wrong_amount" && (can.pm_approve || can.manage || can.acct_approve)) act = `<div class="cc-actions"><button type="button" class="auth-button auth-button--secondary" data-pp="explain" data-id="${id}">Keep it and explain</button>${has("po.make_vpo") || can.manage ? `<button type="button" class="auth-button" data-pp="vpo-line" data-id="${d.id}">Make a VPO</button>` : ""}</div>`;
         else if (d.state === "approved" && has("po.mark_paid")) act = bad && !has("po.override_insurance") ? `<p class="cc-bad">Insurance expired. It can't be paid until they send a new COI.</p>` : `<div class="cc-actions pp-pay"><input type="text" id="ck_${id}" maxlength="40" placeholder="Check number" aria-label="Check number for ${esc(p.po_number)}">${bad ? `<label class="pm-radio"><input type="checkbox" id="ov_${id}"><span>Insurance expired. Pay it anyway</span></label>` : ""}<button type="button" class="auth-button" data-pp="paid" data-id="${id}">Mark paid</button></div>`;
@@ -220,7 +242,17 @@
 
     async function click(b) {
         const a = b.dataset.pp, id = b.dataset.id;
-        if (a === "back") { poId = ""; sovId = ""; draw(); }
+        if (["back", "po", "sov", "void-no"].includes(a)) voiding = false;
+        if (a === "void-on") { voiding = true; draw(); $("vdNote").focus(); }
+        else if (a === "void-no") draw();
+        else if (a === "void-go") {
+            const note = $("vdNote").value.trim(), all = !!(document.querySelector('input[name="vdAll"]:checked') || {}).value;
+            if (!note) { $("vdErr").textContent = "Say why first."; $("vdNote").focus(); return; }
+            await busy(b, "vdErr", async () => { const r = await call("po_void", { p_po: id, p_note: note, p_all: all }); voiding = false; poId = ""; toast(`${plural(r.count, "PO")} voided.`); tell({ action: "po_voided", po_id: id }); await reload(); scrollUp($("posRoot")); });
+        }
+        else if (a === "unvoid") { if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Put it back? Click again"; return; } await busy(b, "vdMsg", async () => { await call("po_unvoid", { p_po: id }); toast("The PO is back."); tell({ action: "po_voided", po_id: id }); await reload(); }); }
+        else if (a === "undo-go") { const t = $("ppNote").value.trim(); if (!t) { $(`er_${id}`).textContent = "Say why first."; $("ppNote").focus(); return; } await busy(b, `er_${id}`, async () => { await call("pay_undo_paid", { p_id: id, p_note: t }); asking = null; toast("Undone. It's back in Ready to pay."); tell({ action: "pay_undone", pay_request_id: id }); await reload(); }); }
+        else if (a === "back") { poId = ""; sovId = ""; draw(); }
         else if (a === "more") { limit += 100; draw(); }
         else if (a === "po") openPo(id);
         else if (a === "sov") { sovId = id; poId = ""; draw(); scrollUp($("posRoot")); }
@@ -234,7 +266,7 @@
         else if (a === "post") await busy(b, "ppMsg", async () => { const r = await call("po_post", { p_sov: id }); toast(`${plural(r.count, "PO")} posted, ${usd(r.total)}.`); tell({ action: "pos_posted", sov_id: id }); sovId = ""; await reload(); });
         else if (a === "ptab") { P.tab = id; limit = 60; asking = null; draw(); }
         else if (a === "approve") decide(b, id, "approve");
-        else if (a === "reject" || a === "explain") { asking = { id, kind: a }; draw(); $("ppNote").focus(); }
+        else if (a === "reject" || a === "explain" || a === "undo") { asking = { id, kind: a }; draw(); $("ppNote").focus(); }
         else if (a === "ask-no") { asking = null; draw(); }
         else if (a === "reject-go" || a === "explain-go") { const t = $("ppNote").value.trim(); if (!t) { $(`er_${id}`).textContent = "Write a note first."; $("ppNote").focus(); return; } decide(b, id, a.split("-")[0], t); }
         else if (a === "paid") { const ck = $(`ck_${id}`).value.trim(), ov = $(`ov_${id}`); if (!ck) { $(`er_${id}`).textContent = "Enter the check number."; $(`ck_${id}`).focus(); return; } if (ov && !ov.checked) { $(`er_${id}`).textContent = "Their insurance has expired. Check the box to pay anyway."; return; } decide(b, id, "paid", ck, ov && ov.checked); }

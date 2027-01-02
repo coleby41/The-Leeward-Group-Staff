@@ -1637,13 +1637,14 @@
             if (made) sectionId = made.id;
         }
         const what = String(vpo.change_in_scope || vpo.reason_for_report || "").trim().replace(/\s+/g, " ").slice(0, 80);
+        const { data: bank } = await sb.rpc("bank_retainage", { p_project: vpo.project_id });
         const { data: line, error } = await sb.from("budget_lines").insert({
             project_id: vpo.project_id,
             section_id: sectionId,
             description: `${vpo.vpo_number || "VPO"}${what ? " – " + what : ""}`,
             total_budget: Number(vpo.price),
             equity_budget: 0,
-            retainage_pct: 5,
+            retainage_pct: bank != null ? Number(bank) : 5,
             sort_order: (any[0].sort_order || 0) + 1,
             source: "vpo",
             vpo_id: vpo.id,

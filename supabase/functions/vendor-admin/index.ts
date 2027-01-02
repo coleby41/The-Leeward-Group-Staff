@@ -1,5 +1,5 @@
 import { CORS_HEADERS, json, requireStaffPermission, sendEmail, serviceClient } from "../_shared/bid-common.ts";
-import { payRequestNotify, poNotify, posPosted, vpoNotify } from "./po-notify.ts";
+import { payRequestNotify, payUndone, poNotify, posPosted, poVoided, vpoNotify } from "./po-notify.ts";
 import { renderApprovedEmail, renderProjectCoiEmail, renderRejectedEmail } from "../_shared/bid-email.ts";
 import { PORTAL_URL, type Row, TEAM_INVITE_LINK_HOURS, clean, createLoginLink, createPreviewSession, lang, normalizeEmail, contactsFor } from "../_shared/vendor-common.ts";
 
@@ -284,6 +284,8 @@ Deno.serve(async (req: Request) => {
   try {
     if (action === "po_notify") return await poNotify(req, body);
     if (action === "pos_posted") return await posPosted(req, body);
+    if (action === "po_voided") return await poVoided(req, body);
+    if (action === "pay_undone") return await payUndone(req, body);
     if (action === "vpo_notify") return await vpoNotify(req, body);
     if (action === "pay_request_notify") return await payRequestNotify(req, body);
   } catch (error) {

@@ -79,7 +79,7 @@
         if (!from.length) return false;
         const to = b.vendor_to_cr_back_id ? await vendorLines(b.project_id, b.vendor_to_cr_back_id, "bc") : [];
         const p = dialog(`Apply ${b.bc_number || "this back charge"} to the POs?`, `
-            <p class="auth-inline-copy">The money moves from ${esc(b.vendor_to_charge_name || "the charged vendor")} to whoever did the fix. The project budget doesn't change. If they've already billed past the new amount, the difference comes off their next payment.</p>
+            <p class="auth-inline-copy">The money moves from ${esc(b.vendor_to_charge_name || "the charged vendor")} to whoever did the fix, on their POs and in the budget. The total budget doesn't change. If they've already billed past the new amount, the difference comes off their next payment.</p>
             <form class="auth-form" onsubmit="return false">
                 <label class="auth-field">Take it from (${esc(b.vendor_to_charge_name || "")})<select data-from>${from.map(l => `<option value="${l.id}">${esc(l.label)}</option>`).join("")}</select></label>
                 <label class="auth-field">Give it to (${esc(b.vendor_to_cr_back_name || "who did the fix")})<select data-to>
@@ -92,12 +92,13 @@
         el._ok(async () => {
             const amt = Math.abs(num(el.querySelector("[data-amt]").value)), msg = el.querySelector("[data-msg]");
             if (!amt) { msg.textContent = "Enter an amount."; return; }
-            const { error } = await sb().rpc("po_apply_back_charge", {
+            const { data: res, error } = await sb().rpc("po_apply_back_charge", {
                 p_back_charge_id: b.id, p_from_line: el.querySelector("[data-from]").value, p_to_line: el.querySelector("[data-to]").value || null,
                 p_amount: amt, p_note: el.querySelector("[data-note]").value.trim() || null });
             if (error) { msg.textContent = /not_allowed/.test(error.message) ? "You don't have permission to change these POs. Ask the PM or Accounting to apply it from the PO page." : (/line_billed/.test(error.message) ? "That draw is already being paid. Pick a later one." : /below_zero/.test(error.message) ? "That's more than the draw is worth. Pick a bigger draw, or a smaller amount." : "Couldn't apply it. " + error.message); return; }
             el._finish(true);
-            toast(`${b.bc_number || "Back charge"} applied.`);
+            if (res && res.budget_moved === false) toast(`${b.bc_number || "Back charge"} applied to the POs. The budget line was already drawn from the bank, so the budget didn't move.`, "info");
+            else toast(`${b.bc_number || "Back charge"} applied.`);
             window.ProjectPO && window.ProjectPO.reload();
         });
         return p;
