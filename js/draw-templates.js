@@ -1,4 +1,4 @@
-// Draw templates: one for each cost code. Says how its price splits into draws.
+// SOV templates: one for each cost code. Says how its price splits into draws.
 (function () {
     "use strict";
     const $ = id => document.getElementById(id), sb = () => window.supabaseClient;
@@ -44,10 +44,10 @@
         const ready = codes.filter(c => tpl.has(c.code)).length, t = q.trim().toLowerCase();
         const list = codes.filter(c => (filter === "all" || (filter === "ready") === tpl.has(c.code)) && (!t || `${c.code} ${c.description} ${c.division_name}`.toLowerCase().includes(t)));
         let last = "";
-        $("dtBody").innerHTML = `<div class="cc-layout"><section class="cc-list"><div class="cc-pills" role="group" aria-label="Show">${[["all", "All", codes.length], ["ready", "Ready", ready], ["need", "Still needs draws", codes.length - ready]].map(([k, n, c]) => `<button type="button" class="cc-pill" data-dt="filter" data-id="${k}" aria-pressed="${filter === k}">${n} ${c}</button>`).join("")}</div>
+        $("dtBody").innerHTML = `<div class="cc-layout"><section class="cc-list"><div class="cc-pills" role="group" aria-label="Show">${[["all", "All", codes.length], ["ready", "Ready", ready], ["need", "Still needs a template", codes.length - ready]].map(([k, n, c]) => `<button type="button" class="cc-pill" data-dt="filter" data-id="${k}" aria-pressed="${filter === k}">${n} ${c}</button>`).join("")}</div>
             <input type="search" id="dtFind" value="${esc(q)}" placeholder="Search cost codes" aria-label="Search cost codes">
             <table class="pm-table dt-table"><thead><tr><th scope="col">Cost code</th><th scope="col">Draws</th></tr></thead><tbody>
-            ${list.map(c => { const d = c.division_code === last ? "" : `<tr class="cc-div"><th colspan="2" scope="rowgroup">${esc(c.division_code)} ${esc(c.division_name)}</th></tr>`, s = tpl.get(c.code); last = c.division_code; return `${d}<tr class="${open === c.code && !load ? "is-on" : ""}"><th scope="row"><button type="button" class="cc-link" data-dt="open" data-id="${esc(c.code)}">${esc(c.code)} ${esc(c.description)}</button></th><td class="${s ? "pm-soft" : "pm-ours"}">${s ? `${s.length}${material(c.description) ? "" : " + retainage"}: ${esc(s.map(x => x.name).join(", "))}` : "Needs draws"}</td></tr>`; }).join("") || `<tr><td colspan="2" class="pm-soft">Nothing matches.</td></tr>`}</tbody></table></section>${panel()}</div>`;
+            ${list.map(c => { const d = c.division_code === last ? "" : `<tr class="cc-div"><th colspan="2" scope="rowgroup">${esc(c.division_code)} ${esc(c.division_name)}</th></tr>`, s = tpl.get(c.code); last = c.division_code; return `${d}<tr class="${open === c.code && !load ? "is-on" : ""}"><th scope="row"><button type="button" class="cc-link" data-dt="open" data-id="${esc(c.code)}">${esc(c.code)} ${esc(c.description)}</button></th><td class="${s ? "pm-soft" : "pm-ours"}">${s ? `${s.length}${material(c.description) ? "" : " + retainage"}: ${esc(s.map(x => x.name).join(", "))}` : "Needs a template"}</td></tr>`; }).join("") || `<tr><td colspan="2" class="pm-soft">Nothing matches.</td></tr>`}</tbody></table></section>${panel()}</div>`;
         ok = "";
     }
 
@@ -69,9 +69,9 @@
         else if (a === "add") { steps.push({ name: "", pct: "" }); draw(); const n = document.querySelectorAll("[data-n]"); n[n.length - 1].focus(); }
         else if (a === "off") { steps.splice(Number(b.dataset.i), 1); draw(); }
         else if (a === "save") { msg = check(steps); if (msg) { draw(); return; } await busy(b, async () => { const list = steps.map(s => ({ name: s.name.trim(), pct: pct(s.pct) })); await save([{ code: open, steps: list }]); pick(open); ok = "Saved."; draw(); }); }
-        else if (a === "clear") { if (!confirm("Delete this template? New schedules of values for this code will need draws.")) return; await busy(b, async () => { await save([{ code: open, steps: [] }]); pick(open); ok = "Deleted."; draw(); }); }
+        else if (a === "clear") { if (!confirm("Delete this template? New schedules of values for this code will need a new one.")) return; await busy(b, async () => { await save([{ code: open, steps: [] }]); pick(open); ok = "Deleted."; draw(); }); }
         else if (a === "load-no") { load = null; msg = ""; draw(); }
-        else if (a === "load-go") await busy(b, async () => { const n = load.good.length; await save(load.good); load = null; if (open) pick(open); ok = `Saved ${n}.`; draw(); if (!open && window.showToast) window.showToast(`Saved ${n} draw templates.`, { type: "success" }); });
+        else if (a === "load-go") await busy(b, async () => { const n = load.good.length; await save(load.good); load = null; if (open) pick(open); ok = `Saved ${n}.`; draw(); if (!open && window.showToast) window.showToast(`Saved ${n} SOV template${n === 1 ? "" : "s"}.`, { type: "success" }); });
     }
 
     const xlsx = () => window.XLSX ? Promise.resolve(window.XLSX) : new Promise((y, n) => { const s = document.createElement("script"); s.src = XLSX_URL; s.onload = () => y(window.XLSX); s.onerror = () => n(new Error("The spreadsheet tool didn't load. Check your internet and try again.")); document.head.append(s); });
@@ -80,7 +80,7 @@
         const X = await xlsx(), rows = [["Cost code", "Cost code name", "Draw name", "Percent"]];
         codes.forEach(c => (tpl.get(c.code) || [{ name: "", pct: "" }, { name: "", pct: "" }, { name: "", pct: "" }]).forEach(s => rows.push([c.code, c.description, s.name, s.pct === "" ? "" : Number(s.pct)])));
         const ws = X.utils.aoa_to_sheet(rows); ws["!cols"] = [{ wch: 11 }, { wch: 38 }, { wch: 30 }, { wch: 9 }];
-        const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "Draws"); X.writeFile(wb, "Leeward draw templates.xlsx");
+        const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "Draws"); X.writeFile(wb, "Leeward SOV templates.xlsx");
     }
     function read(rows) {
         const head = rows.findIndex(r => r.some(c => /cost\s*code|^code$/i.test(String(c)))), H = (rows[head] || []).map(c => String(c).trim().toLowerCase());
@@ -124,7 +124,7 @@
         can = window.Permissions.hasPermission("po.templates");
         if (!can && !window.Permissions.hasPermission("po.view") && !window.Permissions.hasPermission("po.manage")) { $("dtLoading").hidden = true; $("restrictedView").style.display = ""; return; }
         const [c, t] = await Promise.all([sb().from("bid_cost_codes").select("*").eq("active", true).order("sort_order").order("code"), sb().from("draw_templates").select("cost_code, steps")]);
-        if (c.error || t.error) { $("dtLoading").textContent = t.error ? "Draw templates aren't set up yet. Run supabase-pos-and-payments.sql in Supabase, then reload." : "The cost codes didn't load. Reload the page."; $("dtLoading").classList.add("cc-bad"); return; }
+        if (c.error || t.error) { $("dtLoading").textContent = t.error ? "SOV templates aren't set up yet. Run supabase-pos-and-payments.sql in Supabase, then reload." : "The cost codes didn't load. Reload the page."; $("dtLoading").classList.add("cc-bad"); return; }
         codes = c.data; tpl = new Map(t.data.map(x => [x.cost_code, x.steps]));
         const want = new URLSearchParams(location.search).get("code"); if (want && codes.some(x => x.code === want)) pick(want);
         $("dtLoading").hidden = true; $("dtBody").hidden = false; $("dtTop").hidden = !can; wire(); draw();

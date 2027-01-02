@@ -14,7 +14,7 @@ begin
   end if;
 end $$;
 insert into public.permissions (key, category, page_label, label, description, governed_by, sort_order) values
-  ('po.templates', 'Purchase Orders', 'Draw Templates', 'Set Up Draw Templates', 'Say how each cost code''s price splits into draws', 'workgroup', 97)
+  ('po.templates', 'Purchase Orders', 'SOV Templates', 'Set Up SOV Templates', 'Say how each cost code''s price splits into draws', 'workgroup', 97)
 on conflict (key) do update set category = excluded.category, page_label = excluded.page_label, label = excluded.label, description = excluded.description, governed_by = excluded.governed_by, sort_order = excluded.sort_order;
 do $$
 begin
@@ -45,7 +45,7 @@ create or replace function public.draw_templates_save(p_list jsonb)
 returns integer language plpgsql security definer set search_path = public as $$
 declare t jsonb; s jsonb; v_sum numeric; n int := 0; v_steps jsonb;
 begin
-  if not public.has_permission('po.templates') then raise exception 'You don''t have permission to change draw templates.'; end if;
+  if not public.has_permission('po.templates') then raise exception 'You don''t have permission to change SOV templates.'; end if;
   if jsonb_typeof(coalesce(p_list, 'null')) <> 'array' then raise exception 'Nothing to save.'; end if;
   for t in select * from jsonb_array_elements(p_list) loop
     if not exists (select 1 from public.bid_cost_codes where code = t->>'code') then raise exception 'There''s no cost code %.', t->>'code'; end if;
