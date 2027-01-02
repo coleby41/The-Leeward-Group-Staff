@@ -106,3 +106,6 @@
 .project-tab-count[hidden] { display: none; }
 .pp-which { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 4px; }
 @media (max-width: 640px) { .pm-table.pp-steps > tbody > tr > td { grid-column: 1 / -1; text-align: left; } .pm-table.pp-steps > tbody > tr > td:nth-child(3) { grid-row: 1; grid-column: 2; text-align: right; } }
+.bd-parts { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 16px 0 20px; } .bd-parts[hidden] { display: none; }
+.bd-parts .pm-warn { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; } .bd-parts .pm-warn p { margin: 0; } .bd-parts .pm-warn .auth-button { flex: none; width: auto; }
+@media (max-width: 700px) { .bd-parts .pm-warn { flex-direction: column; align-items: stretch; } .bd-parts .pm-warn .auth-button { width: 100%; } }

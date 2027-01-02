@@ -158,6 +158,7 @@
         <button type="button" role="tab" class="pm-tab" data-bd-tab="sheet" aria-selected="true">Bid sheet</button>
         <button type="button" role="tab" class="pm-tab" data-bd-tab="invites" aria-selected="false">Invites</button>
     </div>
+    <div id="bdParts" class="bd-parts" hidden></div>
     <div id="bdResultsView" class="hidden">
         <div class="hm-head"><div><h1 class="hm-greeting">Bid sheet</h1></div></div>
         <div class="cc-main" id="bsRoot"><p class="cc-soft">Loading the bids</p></div>
@@ -451,7 +452,7 @@
     <div class="popup bl-setup-popup" role="dialog" aria-modal="true" aria-labelledby="bdSetupTitle">
         <div class="bl-popup-head">
             <div>
-                <h2 id="bdSetupTitle">Set up buildings</h2>
+                <h2 id="bdSetupTitle">Buildings and parts</h2>
                 <p class="auth-inline-copy">Vendors price each building type once per building; totals are multiplied by the number of buildings. You can change this any time.</p>
                 <p class="auth-inline-copy">Just one building, like a church? Add one building type, set <strong>Buildings</strong> to 1, and leave Units blank. Units and square feet are optional.</p>
             </div>
@@ -463,8 +464,8 @@
         <form class="auth-form" id="bdSetupForm" novalidate>
             <h3 class="bl-subhead">Building types</h3>
             <div id="bdSetupRows"></div>
-            <button type="button" class="bl-dashed-btn" id="bdSetupAddBtn">+ Add building type</button>
-            <h3 class="bl-subhead">Site-wide sections</h3>
+            <button type="button" class="bl-dashed-btn" id="bdSetupAddBtn">Add a building type</button>
+            <h3 class="bl-subhead">Other parts of the project</h3>
             <p class="auth-inline-copy">Priced once for the whole site. Check the ones this project has.</p>
             <div class="bl-switches">
                 <label class="form-toggle-row"><input type="checkbox" id="bdSection_site_work"><span>Site Work</span></label>
@@ -474,7 +475,7 @@
             <p class="auth-message" id="bdSetupMessage" role="status"></p>
             <div class="popup-buttons">
                 <button type="button" class="auth-button auth-button--secondary" id="bdSetupCancelBtn">Cancel</button>
-                <button type="submit" class="auth-button" id="bdSetupSaveBtn">Save buildings</button>
+                <button type="submit" class="auth-button" id="bdSetupSaveBtn">Save</button>
             </div>
         </form>
     </div>

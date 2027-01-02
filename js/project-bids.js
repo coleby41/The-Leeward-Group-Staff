@@ -125,6 +125,44 @@
         const mine = all.filter(a => a.kind === part);
         return mine.length || setupType ? mine : all;
     }
+    // Site work, hardscape and amenities are one price for the site. When a code needs one of those and the project
+    // doesn't have it, vendors get asked by building, so staff are warned and can add it.
+    function missingParts() {
+        const inPlay = new Set(packages.filter(p => p.status === "open").flatMap(p => p.cost_codes || []));
+        if (sheet) sheet.sel.forEach((set, code) => { if (set.size) inPlay.add(code); });
+        return SECTIONS.filter(k => !shownAreas().some(a => a.kind === k.kind))
+            .map(k => ({ ...k, codes: visibleCodes().filter(c => inPlay.has(c) && partBy.get(c) === k.kind) })).filter(k => k.codes.length);
+    }
+    function renderParts(hide) {
+        const box = $("bdParts"); box.hidden = hide; if (hide) return;
+        const names = l => `${l.slice(0, 3).map(codeLabel).join(", ")}${l.length > 3 ? ` and ${l.length - 3} more` : ""}`;
+        box.innerHTML = missingParts().map(k => `<div class="pm-warn"><p>${setupType ? `<b>This project doesn't have ${esc(k.name)} yet.</b> ${esc(names(k.codes))} ${k.codes.length === 1 ? "goes" : "go"} there, so add it to give the price a place in the budget.` : `<b>${esc(names(k.codes))} should be one price, but vendors are asked for a price on each building.</b> ${k.codes.length === 1 ? "It goes" : "They go"} under ${esc(k.name)}, and this project doesn't have that part yet.`}</p>${canManage ? `<button type="button" class="auth-button auth-button--secondary" data-part-add="${k.kind}">Add ${esc(k.name)}</button>` : `<p>Ask someone who manages bids to add it.</p>`}</div>`).join("")
+            + (canManage && !reviewing ? `<button type="button" class="bl-link-btn" data-part-edit>Add a building or part</button>` : "");
+    }
+    // After a part is added: open invites for its codes ask for one price, unless a vendor already priced them by building.
+    async function onePrice(kinds) {
+        let fixed = 0, kept = 0;
+        for (const pkg of packages) {
+            const code = (pkg.cost_codes || [])[0];
+            if (pkg.status !== "open" || (pkg.cost_codes || []).length !== 1 || !kinds.includes(partBy.get(code))) continue;
+            const want = pricedAreas(code).map(a => a.id), have = pkg.area_ids || [], mine = new Set(pkgInvites(pkg).map(i => i.id));
+            if (!want.length || (have.length === want.length && want.every(id => have.includes(id)))) continue;
+            if (prices.some(p => mine.has(p.invite_id)) || pkgInvites(pkg).some(i => i.status === "bid_received" || i.bid_amount != null)) { kept++; continue; }
+            const { data, error } = await client().from("bid_packages").update({ area_ids: want }).eq("id", pkg.id).eq("status", "open").select("id");
+            if (error || !data || !data.length) kept++; else { pkg.area_ids = want; fixed++; }
+        }
+        return (fixed ? ` ${plural(fixed, "open invite")} now ask${fixed === 1 ? "s" : ""} for one price.` : "") + (kept ? ` ${plural(kept, "invite")} stayed the same because a vendor already priced ${kept === 1 ? "it" : "them"}.` : "");
+    }
+    async function addPart(btn) {
+        const i = SECTIONS.findIndex(k => k.kind === btn.dataset.partAdd), k = SECTIONS[i], row = areas.find(a => a.kind === k.kind);
+        btn.disabled = true; btn.textContent = "Adding";
+        const res = row ? await client().from("bid_areas").update({ enabled: true }).eq("id", row.id).select("id")
+            : await client().from("bid_areas").insert({ project_id: project.id, kind: k.kind, name: k.name, building_count: 1, enabled: true, sort_order: 100 + i }).select("id");
+        if (res.error || !res.data || !res.data.length) { toast(res.error ? `Couldn't add it: ${res.error.message}` : "You don't have permission to add parts.", "error"); await load(); return; }
+        await load();
+        const said = await onePrice([k.kind]);
+        render(); toast(`${k.name} added.${said}`);
+    }
     const budgetAreas = code => { const a = pricedAreas(code); return a.length ? a : shownAreas(); };
     const areaFacts = a => {
         if (isSection(a)) return a.name;
@@ -307,6 +345,7 @@
         $("bdReviewView").classList.toggle("hidden", !sheet || !reviewing);
         $("bdSetupView").classList.toggle("hidden", !setup);
         $("bdCards").classList.toggle("hidden", !!pkg || setup || reviewing);
+        renderParts(!!pkg || setup || !areas.some(a => a.kind === "building"));
         if (pkg) renderPackage(pkg);
         else if (results) renderResults();
         else if (setup) renderSetupSteps();
@@ -972,8 +1011,11 @@
             return;
         }
         closeOverlay("bdSetupOverlay");
-        toast("Buildings saved");
+        const before = new Set(shownAreas().map(a => a.kind));
         await load();
+        const added = SECTIONS.map(s => s.kind).filter(k => !before.has(k) && shownAreas().some(a => a.kind === k));
+        toast(`Saved.${added.length ? await onePrice(added) : ""}`);
+        render();
         if (afterSetup) { const fn = afterSetup; afterSetup = null; fn(); }
     }
 
@@ -1429,7 +1471,7 @@
         $("bdSheetSetupNote").classList.toggle("hidden", sheetReady);
         const areasShown = shownAreas();
         $("bdSheetBuildings").innerHTML = areas.length
-            ? `Buildings: ${areasShown.map(a => esc(areaFacts(a))).join(" · ")}${canManage ? ` · <button type="button" class="bl-link-btn" data-sheet-setup>Edit</button>` : ""}`
+            ? `Buildings: ${areasShown.map(a => esc(areaFacts(a))).join(" · ")}${canManage ? ` · <button type="button" class="bl-link-btn" data-sheet-setup>Add or change</button>` : ""}`
             : `<strong>Set up the buildings first</strong> so budgets and prices can be per building.${canManage ? ` <button type="button" class="bl-link-btn" data-sheet-setup>Set up buildings</button>` : ""}`;
         if (!$("bdSheetDueDate").value) {
             const d = new Date(); d.setDate(d.getDate() + 14);
@@ -1696,6 +1738,7 @@
     }
 
     function renderReview() {
+        renderParts(false);
         const v = sheetVendors, st = sheet, all = reviewGroups(), going = all.filter(g => !st.skip.has(g.id));
         const d = sheetDefaults();
         $("bdRevKicker").textContent = [project.name || "Project", setupType ? setupType.name : ""].filter(Boolean).join(", ");
@@ -2109,6 +2152,10 @@
         $("bdBidCancelBtn").addEventListener("click", () => closeOverlay("bdBidOverlay"));
 
         $("bdSetupForm").addEventListener("submit", saveSetup);
+        $("bdParts").addEventListener("click", e => {
+            const add = e.target.closest("[data-part-add]");
+            if (add) addPart(add); else if (e.target.closest("[data-part-edit]")) openSetup();
+        });
         $("bdSetupCancelBtn").addEventListener("click", () => { afterSetup = null; closeOverlay("bdSetupOverlay"); });
         // Typing the building numbers fills in how many.
         $("bdSetupRows").addEventListener("input", e => {
